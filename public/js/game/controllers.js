@@ -2,28 +2,35 @@
 // HumanController reads the gamepad/keyboard, AIController thinks for itself.
 // A future NetworkController (online play) would plug in the same way.
 
+// slot: null = every device (1 player); 0 / 1 = that player's devices (2 players).
 export class HumanController {
-  constructor(input) {
+  constructor(input, slot = null) {
     this.input = input;
+    this.slot = slot;
     this.isHuman = true;
   }
+  // Button that fires the power move, for the HUD hint.
+  get powerHint() {
+    const x = this.slot == null ? null : this.input.slots[this.slot];
+    return x ? x.power : 'RS / U';
+  }
   getIntent() {
-    const s = this.input.state;
+    const s = this.slot == null ? this.input.state : this.input.players[this.slot];
     return {
       moveX: s.moveX,
       moveY: s.moveY,
       block: s.block,
-      attack: s.jab ? 'jab' : s.cross ? 'cross' : s.hook ? 'hook' : s.upper ? 'upper' : null,
+      attack: s.power ? 'power' : s.jab ? 'jab' : s.cross ? 'cross' : s.hook ? 'hook' : s.upper ? 'upper' : null,
       slip: s.slipL ? -1 : s.slipR ? 1 : 0,
-      mash: s.mash,
     };
   }
 }
 
 const DIFFICULTY = {
-  easy:   { reaction: 0.34, aggression: 0.40, block: 0.30, slip: 0.08, punish: 0.20, toughness: 0.8 },
-  normal: { reaction: 0.22, aggression: 0.62, block: 0.50, slip: 0.18, punish: 0.45, toughness: 1.0 },
-  hard:   { reaction: 0.13, aggression: 0.82, block: 0.68, slip: 0.30, punish: 0.75, toughness: 1.4 },
+  // powerUse: chance per second of firing a ready power move when in range
+  easy:   { reaction: 0.34, aggression: 0.40, block: 0.30, slip: 0.08, punish: 0.20, powerUse: 0.25 },
+  normal: { reaction: 0.22, aggression: 0.62, block: 0.50, slip: 0.18, punish: 0.45, powerUse: 0.5 },
+  hard:   { reaction: 0.13, aggression: 0.82, block: 0.68, slip: 0.30, punish: 0.75, powerUse: 0.9 },
 };
 
 const COMBOS = [
@@ -38,7 +45,6 @@ export class AIController {
   constructor(difficulty = 'normal') {
     this.isHuman = false;
     this.cfg = DIFFICULTY[difficulty] || DIFFICULTY.normal;
-    this.toughness = this.cfg.toughness;
     this.combo = [];
     this.attackCD = rand(0.5, 1.2);
     this.strafeDir = Math.random() < 0.5 ? -1 : 1;
@@ -53,7 +59,7 @@ export class AIController {
 
   getIntent(me, opp, dt) {
     const c = this.cfg;
-    const intent = { moveX: 0, moveY: 0, block: false, attack: null, slip: 0, mash: false };
+    const intent = { moveX: 0, moveY: 0, block: false, attack: null, slip: 0 };
     const dx = opp.pos.x - me.pos.x, dz = opp.pos.z - me.pos.z;
     const dist = Math.hypot(dx, dz);
     const tired = me.stamina < 25;
@@ -91,7 +97,14 @@ export class AIController {
       if (Math.random() < c.aggression) this.combo = [...COMBOS[Math.floor(Math.random() * COMBOS.length)]];
       this.attackCD = rand(0.35, 1.3) / (0.4 + c.aggression);
     }
-    if (this.combo.length && me.canAct && !me.buffer) {
+    // Power move: when the meter is full and the opponent is in reach. Smart
+    // fighters save it for when the opponent is open (recovering or not blocking).
+    const powerRange = dist < me.powerMove.reach + (me.powerMove.dash > 3 ? 1.6 : 0.1);
+    if (me.powerReady && me.canAct && !me.buffer && powerRange && !tired) {
+      const open = opp.attackPhase === 'recovery' || opp.state === 'hitstun' ? 3 : opp.blocking ? 0.3 : 1;
+      if (Math.random() < c.powerUse * open * dt) { intent.attack = 'power'; this.combo = []; }
+    }
+    if (!intent.attack && this.combo.length && me.canAct && !me.buffer) {
       intent.attack = this.combo.shift();
     }
 
@@ -103,7 +116,7 @@ export class AIController {
     intent.moveY = Math.max(-1, Math.min(1, (dist - desired) * 1.8));
     intent.moveX = this.strafeDir * (0.45 + 0.2 * c.aggression);
 
-    // Stay off the ropes: steer toward the center if close to the edge.
+    // Stay off the barrier: steer toward the center if close to the edge.
     const edge = Math.max(Math.abs(me.pos.x), Math.abs(me.pos.z));
     if (edge > 2.8) {
       const fx = dx / (dist || 1), fz = dz / (dist || 1);
@@ -113,4 +126,33 @@ export class AIController {
     }
     return intent;
   }
+}
+
+// Used by the Create Fighter preview: walks into range and throws the power
+// move whenever asked (fire()), so you can see what you built.
+export class PreviewController {
+  constructor() { this.isHuman = false; this.pending = false; this.wait = 0; }
+  fire() { this.pending = true; this.wait = 0; }
+  getIntent(me, opp, dt) {
+    const intent = { moveX: 0, moveY: 0, block: false, attack: null, slip: 0 };
+    const dist = Math.hypot(opp.pos.x - me.pos.x, opp.pos.z - me.pos.z);
+    const m = me.powerMove;
+    // Comet Dash covers ground by itself, so wait farther back to show it off.
+    const want = m.dash > 3 ? 2.6 : Math.min(1.5, m.reach - 0.2);
+    intent.moveY = Math.max(-1, Math.min(1, (dist - want) * 2));
+    this.wait -= dt;
+    if (this.pending && me.canAct && Math.abs(dist - want) < 0.35 && this.wait <= 0) {
+      me.meter = 100;
+      intent.attack = 'power';
+      this.pending = false;
+      this.wait = 0.4;
+    }
+    return intent;
+  }
+}
+
+// A sparring partner that just stands there.
+export class DummyController {
+  constructor() { this.isHuman = false; }
+  getIntent() { return { moveX: 0, moveY: 0, block: false, attack: null, slip: 0 }; }
 }

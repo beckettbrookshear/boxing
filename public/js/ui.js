@@ -2,6 +2,9 @@
 // Sized for a TV across the room (big text, title-safe margins).
 
 const $ = (id) => document.getElementById(id);
+// Names are typed by players, so escape them before putting them in HTML.
+export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+export const hex = (n) => '#' + n.toString(16).padStart(6, '0');
 
 export class Menu {
   // items: [{ label: string | () => string, action?, left?, right? }]
@@ -57,9 +60,13 @@ export class UI {
 
   showHud(on) { this.hud.classList.toggle('hidden', !on); }
 
-  setNames(a, b) {
-    $('p1name').textContent = a.name;
-    $('p2name').textContent = b.name;
+  setNames(a, b, twoPlayer = false) {
+    $('p1name').textContent = twoPlayer ? `P1 · ${a.name}` : a.name;
+    $('p2name').textContent = twoPlayer ? `${b.name} · P2` : b.name;
+    [a, b].forEach((f, i) => {
+      for (const el of [$(`p${i + 1}pw`).parentElement, $(`p${i + 1}pwname`)]) el.style.setProperty('--pcolor', hex(f.powerMove.color));
+    });
+    this.readyShown = [null, null];
   }
 
   updateHud(match) {
@@ -71,16 +78,22 @@ export class UI {
       $(`p${n}hp`).style.width = hp + '%';
       $(`p${n}trail`).style.width = this.trail[i] + '%';
       $(`p${n}st`).style.width = f.stamina + '%';
-      $(`p${n}kd`).textContent = '●'.repeat(f.roundKnockdowns);
+      $(`p${n}kd`).textContent = '●'.repeat(match.wins[i]) + '○'.repeat(Math.max(0, match.winsNeeded - match.wins[i]));
       $(`p${n}hp`).classList.toggle('low', hp < 30);
+      $(`p${n}pw`).style.width = f.meter + '%';
+      const ready = f.powerReady;
+      if (this.readyShown[i] !== ready) {
+        this.readyShown[i] = ready;
+        $(`p${n}pw`).parentElement.classList.toggle('ready', ready);
+        $(`p${n}pwname`).classList.toggle('ready', ready);
+        const how = match.c[i].isHuman && match.c[i].powerHint ? ` — ${match.c[i].powerHint}` : '';
+        $(`p${n}pwname`).textContent = ready ? `★ ${f.powerMove.name} ready${how}` : f.powerMove.name;
+      }
     });
     const t = Math.ceil(match.clock);
     $('timer').textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
     $('timer').classList.toggle('urgent', match.clock <= 10 && match.phase === 'fight');
-    $('round').textContent = `ROUND ${match.round}/${match.rounds}`;
-    const mash = match.phase === 'knockdown' && match.downed === a && match.c[0].isHuman;
-    $('getup').classList.toggle('hidden', !mash);
-    if (mash) $('getupbar').style.width = Math.min(100, match.getUpProgress * 100) + '%';
+    $('round').textContent = `ROUND ${match.round}`;
   }
 
   resetTrail() { this.trail = [100, 100]; }
@@ -97,6 +110,11 @@ export class UI {
 
   clearBanner() { this.banner.className = ''; this.sub.className = ''; }
 
+  flashPower(name, color, by) {
+    this.flash(name, by, 1100, 'power');
+    this.banner.style.setProperty('--pcolor', hex(color));
+  }
+
   popup(text, side = 0, cls = '') {
     const d = document.createElement('div');
     d.className = `popup side${side} ${cls}`;
@@ -105,39 +123,45 @@ export class UI {
     setTimeout(() => d.remove(), 900);
   }
 
-  setPad(name, blocked = false) {
+  // slots: in 2-player mode, the two players' device labels.
+  setPad(name, blocked = false, slots = null) {
     const el = $('pad-status');
-    el.textContent = name ? '🎮 Controller connected'
-      : blocked ? '⌨ Keyboard only — this view blocks controllers; open http://localhost:8080 in Chrome/Edge to use one'
+    el.textContent = slots ? `P1: ${slots[0]}   ·   P2: ${slots[1]}`
+      : name ? '🎮 Controller connected'
+      : blocked ? '⌨ Keyboard only — this view blocks controllers; open this page in Chrome/Edge to use one'
       : '⌨ Keyboard — connect an Xbox controller and press any button';
     el.classList.toggle('connected', !!name);
   }
 
-  showResult(match, playerIndex = 0) {
+  // twoPlayer: announce the winning player instead of "YOU WIN / YOU LOSE".
+  showResult(match, playerIndex = 0, twoPlayer = false) {
     const r = match.result;
     const me = match.f[playerIndex], them = match.f[1 - playerIndex];
     let title;
     if (!r.winner) title = 'DRAW';
+    else if (twoPlayer) title = `PLAYER ${match.f.indexOf(r.winner) + 1} WINS!`;
     else title = r.winner === me ? 'YOU WIN!' : 'YOU LOSE';
     $('result-title').textContent = title;
-    $('result-title').className = !r.winner ? '' : r.winner === me ? 'win' : 'lose';
-    let how = '';
-    if (r.method === 'KO' || r.method === 'TKO') how = `${r.method} — Round ${r.round}, ${fmt(r.time)}`;
-    else if (r.method === 'Decision') how = `Unanimous decision (${r.detail})`;
-    else how = `Scorecards even (${r.detail})`;
+    $('result-title').className = !r.winner ? '' : twoPlayer || r.winner === me ? 'win' : 'lose';
+    const how = r.method === 'KO' ? `Rounds ${r.detail} · K.O. in round ${r.round}, ${fmt(r.time)}`
+      : r.method === 'Time' ? `Rounds ${r.detail} · won on time in round ${r.round}`
+      : `Rounds ${r.detail}`;
     $('result-method').textContent = how;
 
     const acc = (f) => f.stats.thrown ? Math.round(f.stats.landed / f.stats.thrown * 100) : 0;
     const rows = [
-      ['Punches landed', me.stats.landed, them.stats.landed],
-      ['Punches thrown', me.stats.thrown, them.stats.thrown],
+      ['Rounds won', match.wins[playerIndex], match.wins[1 - playerIndex]],
+      ['Attacks landed', me.stats.landed, them.stats.landed],
+      ['Attacks thrown', me.stats.thrown, them.stats.thrown],
       ['Accuracy', acc(me) + '%', acc(them) + '%'],
       ['Damage dealt', Math.round(me.stats.damage), Math.round(them.stats.damage)],
-      ['Knockdowns', me.stats.knockdowns, them.stats.knockdowns],
+      ['Power moves landed', me.stats.powerLanded, them.stats.powerLanded],
+      ['K.O.s', me.stats.kos, them.stats.kos],
     ];
-    match.scores.forEach((s, i) => rows.push([`Round ${i + 1} score`, s.a, s.b]));
+    const mark = (log, side) => (log.winner === side || log.winner === -1 ? (log.how === 'KO' ? 'K.O.' : log.how === 'Draw' ? 'Draw' : 'Time') + (log.perfect && log.winner === side ? ' ★' : '') : '–');
+    match.roundLog.forEach((log, i) => rows.push([`Round ${i + 1}`, mark(log, playerIndex), mark(log, 1 - playerIndex)]));
     $('result-stats').innerHTML =
-      `<tr><th></th><th>${me.name}</th><th>${them.name}</th></tr>` +
+      `<tr><th></th><th>${esc(me.name)}</th><th>${esc(them.name)}</th></tr>` +
       rows.map(([k, x, y]) => `<tr><td>${k}</td><td>${x}</td><td>${y}</td></tr>`).join('');
   }
 }

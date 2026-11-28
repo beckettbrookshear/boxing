@@ -1,6 +1,6 @@
 // Service worker: caches the game so it works offline and can be installed as an app.
 // Bump VERSION whenever you ship changes.
-const VERSION = 'v3';
+const VERSION = 'v7';
 const CACHE = `blockbrawl-${VERSION}`;
 const ADDONS = [
   'postprocessing/EffectComposer.js', 'postprocessing/Pass.js', 'postprocessing/ShaderPass.js',
@@ -11,8 +11,8 @@ const ADDONS = [
 const FILES = [
   './', './index.html', './css/style.css', './manifest.webmanifest',
   './js/main.js', './js/input.js', './js/audio.js', './js/ui.js',
-  './js/game/fighter.js', './js/game/match.js', './js/game/controllers.js',
-  './js/render/blocky.js', './js/render/smooth.js', './js/render/hd.js',
+  './js/game/fighter.js', './js/game/match.js', './js/game/controllers.js', './js/game/powers.js',
+  './js/render/blocky.js', './js/render/smooth.js', './js/render/hd.js', './js/render/knockdown.js',
   './vendor/three.module.js', ...ADDONS,
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',
 ];

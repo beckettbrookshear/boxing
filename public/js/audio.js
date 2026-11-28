@@ -71,6 +71,30 @@ export class Sound {
     this.noiseBurst({ freq: 600, q: 0.6, dur: 0.12, gain: 0.12, type: 'highpass' });
   }
 
+  // Rising charge as a power move winds up.
+  powerUp() {
+    if (!this.ok) return;
+    this.tone({ freq: 160, endFreq: 760, dur: 0.38, gain: 0.3, type: 'sawtooth' });
+    this.tone({ freq: 240, endFreq: 1140, dur: 0.38, gain: 0.15, type: 'square' });
+    this.noiseBurst({ freq: 1800, q: 0.7, dur: 0.35, gain: 0.25 });
+  }
+
+  // Heavy boom when a power move connects.
+  powerHit(final = true) {
+    if (!this.ok) return;
+    this.punch(final ? 1.7 : 0.9);
+    if (!final) return;
+    this.tone({ freq: 95, endFreq: 30, dur: 0.5, gain: 0.8 });
+    this.noiseBurst({ freq: 350, q: 0.5, dur: 0.4, gain: 0.6, type: 'lowpass' });
+  }
+
+  // Short chime when the power meter fills.
+  powerReady() {
+    if (!this.ok) return;
+    this.tone({ freq: 660, endFreq: 660, dur: 0.12, gain: 0.18, type: 'triangle' });
+    this.tone({ freq: 990, endFreq: 990, dur: 0.2, gain: 0.18, type: 'triangle', delay: 0.1 });
+  }
+
   bell(times = 1) {
     if (!this.ok) return;
     for (let i = 0; i < times; i++) {

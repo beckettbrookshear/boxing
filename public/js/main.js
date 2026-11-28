@@ -1,27 +1,59 @@
 import { Input } from './input.js';
 import { Sound } from './audio.js';
-import { UI, Menu } from './ui.js';
+import { UI, Menu, esc, hex } from './ui.js';
 import { Fighter } from './game/fighter.js';
 import { Match } from './game/match.js';
-import { HumanController, AIController } from './game/controllers.js';
+import { HumanController, AIController, PreviewController, DummyController } from './game/controllers.js';
+import { STYLES, ELEMENTS, STAT_MIN, STAT_MAX, STAT_BUDGET, DEFAULT_POWER, pointsUsed, cleanPower, buildPowerMove } from './game/powers.js';
 import { BlockyRenderer } from './render/blocky.js';
 import { SmoothRenderer } from './render/smooth.js';
 import { HDRenderer } from './render/hd.js';
 
 // ------------------------------------------------------------------ roster
-const PLAYER = {
-  name: 'YOU', colors: { skin: 0xe0ac69, trunks: 0xc81e1e, gloves: 0xd42020, shoes: 0xffffff, hair: 0x2a1a0a, mouthguard: 0x3366ff },
-};
+// Every fighter has a signature power move (see game/powers.js).
 const OPPONENTS = [
-  { name: 'Brick Malone', nickname: 'The Wall', colors: { skin: 0x8d5524, trunks: 0x1e3cc8, gloves: 0x1e40d4, shoes: 0x111111, hair: 0x111111 }, chin: 1.25, power: 0.95, speed: 0.92 },
-  { name: 'Cubic Carl', nickname: 'Square Jaw', colors: { skin: 0xffdbac, trunks: 0x1a9a4a, gloves: 0x22aa55, shoes: 0x222222, hair: 0xd8b040 }, chin: 1, power: 1, speed: 1.05 },
-  { name: 'Voxel Vega', nickname: 'The Pixel Puncher', colors: { skin: 0xc68642, trunks: 0x7a22aa, gloves: 0xeeeeee, shoes: 0x7a22aa, hair: 0x331100 }, chin: 0.9, power: 1.15, speed: 1.1 },
+  { name: 'Brick Malone', nickname: 'The Wall', colors: { skin: 0x8d5524, trunks: 0x1e3cc8, gloves: 0x1e40d4, shoes: 0x111111, hair: 0x111111 }, chin: 1.25, power: 0.95, speed: 0.92,
+    powerMove: { name: 'Wrecking Ball', style: 'tornado', element: 'wind', power: 4, speed: 2, reach: 4 } },
+  { name: 'Cubic Carl', nickname: 'Square Jaw', colors: { skin: 0xffdbac, trunks: 0x1a9a4a, gloves: 0x22aa55, shoes: 0x222222, hair: 0xd8b040 }, chin: 1, power: 1, speed: 1.05,
+    powerMove: { name: 'Ice Cube Uppercut', style: 'rocket', element: 'ice', power: 4, speed: 3, reach: 3 } },
+  { name: 'Voxel Vega', nickname: 'The Pixel Puncher', colors: { skin: 0xc68642, trunks: 0x7a22aa, gloves: 0xeeeeee, shoes: 0x7a22aa, hair: 0x331100 }, chin: 0.9, power: 1.15, speed: 1.1,
+    powerMove: { name: 'Pixel Storm', style: 'rush', element: 'lightning', power: 3, speed: 5, reach: 2 } },
 ];
 
+// Palettes for the Create Fighter screen
+const SKINS = [['Light', 0xffdbac], ['Fair', 0xf1c27d], ['Tan', 0xe0ac69], ['Bronze', 0xc68642], ['Brown', 0x8d5524], ['Deep', 0x5c3a1e]];
+const HAIRS = [['Black', 0x111111], ['Brown', 0x2a1a0a], ['Blonde', 0xd8b040], ['Red', 0xa8401a], ['Gray', 0x9a9a9a], ['Bald', null]];
+const KIT = [['Red', 0xc81e1e], ['Blue', 0x1e3cc8], ['Green', 0x1a9a4a], ['Purple', 0x7a22aa], ['Gold', 0xd8a400], ['Orange', 0xe06010],
+  ['Pink', 0xe04a9a], ['Teal', 0x10a0a0], ['Black', 0x1a1a1a], ['White', 0xeeeeee]];
+
+// Your custom fighter, saved on this device.
+const CUSTOM_KEY = 'blockbrawl.custom';
+const custom = loadCustom();
+function loadCustom() {
+  let c = {};
+  try { c = JSON.parse(localStorage.getItem(CUSTOM_KEY) || '{}') || {}; } catch { c = {}; }
+  const colors = { skin: 0xe0ac69, hair: 0x2a1a0a, trunks: 0xc81e1e, gloves: 0xd42020, ...(c.colors || {}) };
+  return { name: String(c.name || 'YOU').slice(0, 16), colors, powerMove: cleanPower(c.powerMove || DEFAULT_POWER) };
+}
+const saveCustom = () => localStorage.setItem(CUSTOM_KEY, JSON.stringify(custom));
+const customDef = () => ({
+  name: custom.name, nickname: 'Custom',
+  colors: { ...custom.colors, shoes: 0xffffff, mouthguard: 0x3366ff },
+  powerMove: custom.powerMove,
+});
+
 const SETTINGS_KEY = 'blockbrawl.settings';
-const settings = Object.assign({ difficulty: 'normal', rounds: 3, roundTime: 90, opponent: 0 }, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'));
+const settings = Object.assign({ difficulty: 'normal', rounds: 3, roundTime: 60, opponent: 0, fighter: -1, players: 1 }, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'));
+if (!(settings.fighter >= -1 && settings.fighter < OPPONENTS.length)) settings.fighter = -1;
+if (settings.players !== 2) settings.players = 1;
+// Rounds are "best of" and timed in seconds; old saves used 1-3 minute rounds.
+if (![1, 3, 5].includes(settings.rounds)) settings.rounds = 3;
+if (![30, 60, 99].includes(settings.roundTime)) settings.roundTime = 60;
 const saveSettings = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 const cycle = (arr, cur, d) => arr[(arr.indexOf(cur) + d + arr.length) % arr.length];
+// -1 is your custom fighter; 0..n are the roster.
+const fighterDef = (i) => (i === -1 ? customDef() : OPPONENTS[i]);
+const FIGHTER_CHOICES = [-1, ...OPPONENTS.map((_, i) => i)];
 
 // ------------------------------------------------------------------ systems
 const input = new Input();
@@ -66,18 +98,41 @@ function setGraphics(dir) {
   saveSettings();
   createRenderer();
 }
-const human = new HumanController(input);
+const human = new HumanController(input);               // 1 player: any device
+const versus = [new HumanController(input, 0), new HumanController(input, 1)]; // 2 players
 
-const app = { screen: 'title', match: null, camMode: 'fight', resultT: 0 };
+// twoP is fixed when a fight starts. Each mode remembers its own camera:
+// 2 players start on the broadcast view, since "behind fighter" favors player 1.
+const app = { screen: 'title', match: null, twoP: false, cams: { 1: 'fight', 2: 'side' }, resultT: 0 };
+Object.defineProperty(app, 'camMode', {
+  get() { return this.cams[this.twoP ? 2 : 1]; },
+  set(v) { this.cams[this.twoP ? 2 : 1] = v; },
+});
 createRenderer();
 
 function makeMatch(demo) {
-  const oppDef = demo ? OPPONENTS[Math.floor(Math.random() * OPPONENTS.length)] : OPPONENTS[settings.opponent];
-  const a = new Fighter(demo ? OPPONENTS[(OPPONENTS.indexOf(oppDef) + 1) % OPPONENTS.length] : PLAYER);
-  const b = new Fighter(oppDef);
+  let aDef, bDef;
+  if (demo) {
+    // Any two different fighters, sometimes including yours.
+    const pool = [...FIGHTER_CHOICES].sort(() => Math.random() - 0.5);
+    aDef = fighterDef(pool[0]);
+    bDef = fighterDef(pool[1]);
+  } else {
+    aDef = fighterDef(settings.fighter);
+    bDef = OPPONENTS[settings.opponent];
+    // Mirror match: give the opponent a different kit so you can tell them apart.
+    if (settings.fighter === settings.opponent) {
+      bDef = { ...bDef, name: `${bDef.name} II`, colors: { ...bDef.colors, trunks: 0x1a1a1a, gloves: 0xd8a400 } };
+    }
+  }
+  const a = new Fighter(aDef);
+  const b = new Fighter(bDef);
+  const twoP = !demo && settings.players === 2;
   const m = new Match({
     fighters: [a, b],
-    controllers: [demo ? new AIController('normal') : human, new AIController(demo ? 'normal' : settings.difficulty)],
+    controllers: demo ? [new AIController('normal'), new AIController('normal')]
+      : twoP ? versus
+        : [human, new AIController(settings.difficulty)],
     rounds: demo ? 3 : settings.rounds,
     roundTime: demo ? 45 : settings.roundTime,
     demo,
@@ -86,14 +141,19 @@ function makeMatch(demo) {
   m.on((e) => renderer.effect(e));
   if (!demo) {
     m.on(onMatchEvent);
-    ui.setNames(a, b);
+    ui.setNames(a, b, twoP);
   }
   m.start();
   return m;
 }
 
 function onMatchEvent(e, m) {
-  const isMe = (f) => f === m.f[0];
+  const side = (f) => m.f.indexOf(f); // 0 = left HUD (player 1), 1 = right
+  // Rumble the controller of whoever drives fighter f (only player 1 vs the CPU).
+  const feel = (f, strong, weak, ms) => {
+    if (app.twoP) input.rumble(strong, weak, ms, m.f.indexOf(f));
+    else if (f === m.f[0]) input.rumble(strong, weak, ms);
+  };
   switch (e.type) {
     case 'roundIntro':
       ui.resetTrail();
@@ -104,86 +164,121 @@ function onMatchEvent(e, m) {
       sound.bell(1);
       sound.cheer(0.6);
       break;
+    case 'powerStart':
+      ui.flashPower(e.move.name, e.move.color, e.attacker.name);
+      sound.powerUp();
+      sound.cheer(0.9);
+      feel(e.attacker, 0.3, 0.6, 250);
+      break;
+    case 'powerReady':
+      ui.popup('POWER READY!', side(e.fighter), 'counter');
+      if (app.twoP || side(e.fighter) === 0) sound.powerReady();
+      feel(e.fighter, 0.15, 0.5, 120);
+      break;
     case 'hit': {
       const strength = e.damage / 10;
+      if (e.power) {
+        const last = e.hitIndex >= e.hits - 1;
+        sound.powerHit(last);
+        if (last) sound.cheer(1.4);
+        feel(e.defender, last ? 1 : 0.5, 1, last ? 400 : 90);
+        feel(e.attacker, 0.3, 0.6, last ? 200 : 60);
+        if (e.counter && last) ui.popup('COUNTER!', side(e.attacker), 'counter');
+        break;
+      }
       sound.punch(Math.min(1.5, strength));
-      if (e.counter) { ui.popup('COUNTER!', isMe(e.attacker) ? 0 : 1, 'counter'); sound.cheer(0.5); }
-      if (isMe(e.defender)) input.rumble(0.4 + strength * 0.4, 0.6, 140 + strength * 60);
-      else input.rumble(0.1, 0.3 + strength * 0.2, 60);
+      if (e.counter) { ui.popup('COUNTER!', side(e.attacker), 'counter'); sound.cheer(0.5); }
+      feel(e.defender, 0.4 + strength * 0.4, 0.6, 140 + strength * 60);
+      feel(e.attacker, 0.1, 0.3 + strength * 0.2, 60);
       break;
     }
     case 'block':
       sound.block();
-      if (e.guardBreak) ui.popup('GUARD BREAK!', isMe(e.attacker) ? 0 : 1, 'counter');
-      if (isMe(e.defender)) input.rumble(0.05, 0.25, 50);
+      if (e.guardBreak) ui.popup('GUARD BREAK!', side(e.attacker), 'counter');
+      feel(e.defender, 0.05, 0.25, 50);
       break;
     case 'whiff': sound.whoosh(); break;
     case 'slipped':
       sound.whoosh();
-      ui.popup('SLIP!', isMe(e.defender) ? 0 : 1);
+      ui.popup('SLIP!', side(e.defender));
       break;
-    case 'knockdown':
-      ui.flash('DOWN!', '', 1200, 'ko');
-      sound.cheer(1.5);
-      input.rumble(1, 1, 400);
-      break;
-    case 'count':
-      ui.flash(String(e.count), e.count >= 8 ? 'GET UP!' : '', 800, 'count');
-      sound.tick();
-      break;
-    case 'getup':
-      ui.flash(`${e.defender.name} is up!`, '', 1200);
-      sound.cheer(0.8);
-      break;
-    case 'resume': ui.flash('FIGHT!', '', 700, 'fight'); break;
     case 'tenSeconds': ui.popup('10 SECONDS', 2); break;
     case 'ko':
-      ui.flash(e.method === 'TKO' ? 'T.K.O.!' : 'K.O.!', `${e.winner.name} wins`, 3400, 'ko');
+      ui.flash('K.O.!', e.perfect ? 'PERFECT!' : '', 2300, 'ko');
       sound.bell(3);
       sound.cheer(2);
-      input.rumble(1, 1, 700);
+      // Knocked to the ground: a heavy hit, then a second thud as the body
+      // lands on the floor (the fall plays in slow motion). The winner gets a light buzz.
+      feel(e.loser, 1, 1, 450);
+      setTimeout(() => feel(e.loser, 0.8, 0.5, 400), 900);
+      feel(e.winner, 0.2, 0.4, 200);
       break;
-    case 'roundEnd':
+    case 'timeUp':
+      ui.flash('TIME!', '', 1400, 'ko');
       sound.bell(2);
-      ui.flash(`END OF ROUND ${e.round}`, `Judges: ${e.score.a} – ${e.score.b}`, 3000);
       break;
-    case 'rest':
-      ui.flash('CORNER BREAK', `Round ${e.next} up next`, 2800);
+    case 'roundEnd': {
+      const w = e.winner;
+      const score = `${e.wins[0]} – ${e.wins[1]}`;
+      const title = !w ? 'DRAW ROUND' : e.matchOver ? `${w.name.toUpperCase()} WINS!` : `${w.name.toUpperCase()} TAKES ROUND ${e.round}`;
+      ui.flash(title, e.perfect ? `Perfect! · ${score}` : score, 2700);
+      if (w) sound.cheer(1.2);
       break;
+    }
     case 'over':
-      if (e.result.method === 'Decision' || e.result.method === 'Draw') {
-        const w = e.result.winner;
-        ui.flash(w ? `${w.name.toUpperCase()} WINS` : 'DRAW', e.result.method === 'Draw' ? 'Scorecards even' : `By decision ${e.result.detail}`, 2800);
-      }
-      app.resultT = 3;
+      if (!e.result.winner) ui.flash('DRAW', `Rounds ${e.result.detail}`, 2800);
+      app.resultT = 1.5;
       break;
   }
 }
 
 // ------------------------------------------------------------------ menus
 const DIFFS = ['easy', 'normal', 'hard'];
-const ROUNDS = [1, 3, 5];
-const TIMES = [60, 90, 120, 180];
+const ROUNDS = [1, 3, 5];       // best of
+const TIMES = [30, 60, 99];     // seconds
 
-const titleMenu = new Menu(document.getElementById('title-menu'), [
+const moveTag = (def) => `<small>★ ${esc(cleanPower(def.powerMove).name)}</small>`;
+
+const versusMode = () => settings.players === 2;
+function setPlayers() {
+  settings.players = versusMode() ? 1 : 2;
+  saveSettings();
+  syncTitleItems();
+}
+// The CPU difficulty row only applies to 1 player.
+function syncTitleItems() {
+  const cur = titleMenu.items[titleMenu.index];
+  titleMenu.items = TITLE_ITEMS.filter((it) => !(it.cpuOnly && versusMode()));
+  titleMenu.index = Math.max(0, titleMenu.items.indexOf(cur));
+}
+
+const TITLE_ITEMS = [
   { label: 'Start Fight', action: startFight },
-  { label: () => `Opponent: ${OPPONENTS[settings.opponent].name}`,
+  { label: () => `Players: ${versusMode() ? '2 (Versus)' : '1 (vs CPU)'}`, left: setPlayers, right: setPlayers },
+  { label: () => `${versusMode() ? 'P1 Fighter' : 'Fighter'}: ${esc(fighterDef(settings.fighter).name)} ${moveTag(fighterDef(settings.fighter))}`,
+    left: () => { settings.fighter = cycle(FIGHTER_CHOICES, settings.fighter, -1); saveSettings(); },
+    right: () => { settings.fighter = cycle(FIGHTER_CHOICES, settings.fighter, 1); saveSettings(); } },
+  { label: 'Create Fighter', action: () => goto('create') },
+  { label: () => `${versusMode() ? 'P2 Fighter' : 'Opponent'}: ${esc(OPPONENTS[settings.opponent].name)} ${moveTag(OPPONENTS[settings.opponent])}`,
     left: () => { settings.opponent = (settings.opponent + OPPONENTS.length - 1) % OPPONENTS.length; saveSettings(); },
     right: () => { settings.opponent = (settings.opponent + 1) % OPPONENTS.length; saveSettings(); } },
-  { label: () => `Difficulty: ${settings.difficulty.toUpperCase()}`,
+  { cpuOnly: true,
+    label: () => `Difficulty: ${settings.difficulty.toUpperCase()}`,
     left: () => { settings.difficulty = cycle(DIFFS, settings.difficulty, -1); saveSettings(); },
     right: () => { settings.difficulty = cycle(DIFFS, settings.difficulty, 1); saveSettings(); } },
-  { label: () => `Rounds: ${settings.rounds}`,
+  { label: () => (settings.rounds === 1 ? 'Rounds: 1' : `Rounds: Best of ${settings.rounds}`),
     left: () => { settings.rounds = cycle(ROUNDS, settings.rounds, -1); saveSettings(); },
     right: () => { settings.rounds = cycle(ROUNDS, settings.rounds, 1); saveSettings(); } },
-  { label: () => `Round Length: ${settings.roundTime / 60} min`,
+  { label: () => `Round Time: ${settings.roundTime}s`,
     left: () => { settings.roundTime = cycle(TIMES, settings.roundTime, -1); saveSettings(); },
     right: () => { settings.roundTime = cycle(TIMES, settings.roundTime, 1); saveSettings(); } },
   { label: () => `Graphics: ${settings.graphics.toUpperCase()}`, left: () => setGraphics(-1), right: () => setGraphics(1) },
   { label: 'Controls', action: () => goto('controls') },
   // Embedded views (like VS Code's Simple Browser) don't allow fullscreen.
   ...(document.fullscreenEnabled ? [{ label: 'Toggle Fullscreen', action: toggleFullscreen }] : []),
-]);
+];
+const titleMenu = new Menu(document.getElementById('title-menu'),
+  TITLE_ITEMS.filter((it) => !(it.cpuOnly && versusMode())));
 
 const pauseMenu = new Menu(document.getElementById('pause-menu'), [
   { label: 'Resume', action: resume },
@@ -194,21 +289,150 @@ const pauseMenu = new Menu(document.getElementById('pause-menu'), [
 
 const resultMenu = new Menu(document.getElementById('result-menu'), [
   { label: 'Rematch', action: startFight },
-  { label: 'Next Opponent', action: () => { settings.opponent = (settings.opponent + 1) % OPPONENTS.length; saveSettings(); startFight(); } },
+  { label: () => (app.twoP ? 'Next P2 Fighter' : 'Next Opponent'), action: () => { settings.opponent = (settings.opponent + 1) % OPPONENTS.length; saveSettings(); startFight(); } },
   { label: 'Main Menu', action: toTitle },
 ]);
 
+// ------------------------------------------------------------------ create fighter
+// Edits your custom fighter, with a live preview in the arena: you against a
+// sparring partner who just stands there and takes it.
+const $ = (id) => document.getElementById(id);
+const pm = () => custom.powerMove;
+const swatch = (c) => (c == null ? '' : `<span class="swatch" style="background:${hex(c)}"></span>`);
+const pick = (palette, cur, d) => {
+  const vals = palette.map((p) => p[1]);
+  const i = Math.max(0, vals.indexOf(cur));
+  return vals[(i + d + vals.length) % vals.length];
+};
+const paletteName = (palette, cur) => (palette.find((p) => p[1] === cur) || palette[0])[0];
+
+const colorItem = (label, key, palette) => ({
+  label: () => `${label}: ${paletteName(palette, custom.colors[key])}${swatch(custom.colors[key])}`,
+  left: () => { custom.colors[key] = pick(palette, custom.colors[key], -1); changed({ look: true }); },
+  right: () => { custom.colors[key] = pick(palette, custom.colors[key], 1); changed({ look: true }); },
+});
+const statItem = (label, key) => ({
+  label: () => `${label}: <span class="pips">${'●'.repeat(pm()[key])}${'○'.repeat(STAT_MAX - pm()[key])}</span>`,
+  left: () => { if (pm()[key] > STAT_MIN) { pm()[key]--; changed(); } },
+  right: () => { if (pm()[key] < STAT_MAX && pointsUsed(pm()) < STAT_BUDGET) { pm()[key]++; changed(); } },
+});
+const STYLE_KEYS = Object.keys(STYLES), ELEMENT_KEYS = Object.keys(ELEMENTS);
+
+const createMenu = new Menu($('create-menu'), [
+  { label: () => `Name: ${esc(custom.name)}`, action: () => editText('Fighter name', 16, () => custom.name, (v) => { custom.name = v || 'YOU'; }) },
+  colorItem('Skin', 'skin', SKINS),
+  colorItem('Hair', 'hair', HAIRS),
+  // Saved as 'trunks' / 'gloves' (the original names) so existing fighters keep their colors.
+  colorItem('Shorts', 'trunks', KIT),
+  colorItem('Hand Wraps', 'gloves', KIT),
+  { label: () => `Power Move: ${esc(pm().name)}`, action: () => editText('Power move name', 20, () => pm().name, (v) => { pm().name = v; }) },
+  { label: () => `Move Style: ${STYLES[pm().style].label}`,
+    left: () => { pm().style = cycle(STYLE_KEYS, pm().style, -1); changed({ demo: true }); },
+    right: () => { pm().style = cycle(STYLE_KEYS, pm().style, 1); changed({ demo: true }); } },
+  { label: () => `Element: ${ELEMENTS[pm().element].label}${swatch(ELEMENTS[pm().element].color)}`,
+    left: () => { pm().element = cycle(ELEMENT_KEYS, pm().element, -1); changed({ demo: true }); },
+    right: () => { pm().element = cycle(ELEMENT_KEYS, pm().element, 1); changed({ demo: true }); } },
+  statItem('Power', 'power'),
+  statItem('Speed', 'speed'),
+  statItem('Reach', 'reach'),
+  { label: 'Test Power Move', action: () => app.previewCtl && app.previewCtl.fire() },
+  { label: 'Save & Back', action: leaveCreate },
+], { onBack: leaveCreate });
+
+function changed({ look = false, demo = false } = {}) {
+  custom.powerMove = cleanPower(custom.powerMove);
+  saveCustom();
+  const m = app.match;
+  if (app.screen === 'create' && m) {
+    const f = m.f[0];
+    f.name = custom.name;
+    f.setPowerMove(custom.powerMove);
+    if (look) { f.colors = customDef().colors; renderer.setFighters(...m.f); }
+    if (demo) app.previewCtl.fire();
+  }
+  updateCreateInfo();
+}
+
+function updateCreateInfo() {
+  const d = pm(), mv = buildPowerMove(d), s = STYLES[d.style], el = ELEMENTS[d.element];
+  const left = STAT_BUDGET - pointsUsed(d);
+  $('create-info').innerHTML =
+    `<b>${s.label}:</b> ${s.desc}<br>` +
+    `<b>${el.label}:</b> ${el.desc}<br>` +
+    `Damage ${Math.round(mv.damage)}${mv.hits > 1 ? ` (${mv.hits} hits)` : ''} · Windup ${mv.windup.toFixed(2)}s · Reach ${mv.reach.toFixed(2)} · ` +
+    `<b>${left} point${left === 1 ? '' : 's'} left</b>`;
+}
+
+// Text entry uses a real text box, so the Xbox and phones show their on-screen keyboard.
+let editDone = null;
+function editText(label, max, get, set) {
+  const box = $('text-edit'), inp = $('text-input');
+  $('text-label').textContent = label;
+  inp.maxLength = max;
+  inp.value = get();
+  box.classList.remove('hidden');
+  app.editing = true;
+  editDone = (save) => {
+    if (!app.editing) return;
+    app.editing = false;
+    editDone = null;
+    box.classList.add('hidden');
+    if (save) { set(inp.value.trim().slice(0, max)); changed(); }
+    inp.blur();
+    createMenu.render();
+  };
+  inp.onkeydown = (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); editDone && editDone(true); }
+    if (e.key === 'Escape') { e.preventDefault(); editDone && editDone(false); }
+  };
+  inp.onblur = () => editDone && editDone(true);
+  setTimeout(() => { inp.focus(); inp.select(); }, 0);
+}
+
+function startPreview() {
+  const a = new Fighter(customDef());
+  const b = new Fighter({ name: 'Sparring Partner', colors: { skin: 0xc68642, trunks: 0x555555, gloves: 0x777777, shoes: 0x222222, hair: 0x111111 }, powerMove: { name: '-', style: 'haymaker', element: 'shadow' } });
+  app.previewCtl = new PreviewController();
+  const m = new Match({ fighters: [a, b], controllers: [app.previewCtl, new DummyController()], rounds: 1, roundTime: 99999, demo: true });
+  renderer.setFighters(a, b);
+  m.on((e) => {
+    renderer.effect(e);
+    if (e.type === 'powerStart') sound.powerUp();
+    if (e.type === 'hit') { if (e.power) sound.powerHit(e.hitIndex >= e.hits - 1); else sound.punch(1); }
+    if (e.type === 'block') sound.block();
+  });
+  m.start();
+  app.match = m;
+  app.previewCtl.fire();
+}
+
+function leaveCreate() {
+  if (editDone) editDone(true);
+  saveCustom();
+  settings.fighter = -1; // you built them, so fight as them
+  saveSettings();
+  toTitle();
+}
+
 function goto(screen) {
   app.screen = screen;
-  ui.show({ title: 'title', controls: 'controls', paused: 'pause', result: 'result', fight: 'none' }[screen]);
+  ui.show({ title: 'title', controls: 'controls', create: 'create', paused: 'pause', result: 'result', fight: 'none' }[screen]);
   ui.showHud(screen === 'fight' || screen === 'paused');
-  if (screen === 'title') titleMenu.render();
+  if (screen === 'create') {
+    ui.clearBanner();
+    startPreview();
+    createMenu.index = 0;
+    createMenu.render();
+    updateCreateInfo();
+  }
+  if (screen === 'title') { syncTitleItems(); titleMenu.render(); }
   if (screen === 'paused') { pauseMenu.index = 0; pauseMenu.render(); }
   if (screen === 'result') { resultMenu.index = 0; resultMenu.render(); }
 }
 
 function startFight() {
   sound.unlock();
+  app.twoP = versusMode();
   app.match = makeMatch(false);
   app.resultT = 0;
   ui.clearBanner();
@@ -219,6 +443,7 @@ function resume() { goto('fight'); }
 
 function toTitle() {
   ui.clearBanner();
+  app.twoP = false;
   app.match = makeMatch(true);
   goto('title');
 }
@@ -240,8 +465,10 @@ function frame(now) {
   last = now;
   const s = input.poll(dt);
   if (s.anyPress) sound.unlock();
-  const padKey = input.padName + (input.gamepadBlocked ? '#blocked' : '');
-  if (padShown !== padKey) { padShown = padKey; ui.setPad(input.padName, input.gamepadBlocked); }
+  // With 2 players set up, show who plays on what (it changes as controllers connect).
+  const showSlots = app.twoP || (versusMode() && (app.screen === 'title' || app.screen === 'controls'));
+  const padKey = input.padName + (input.gamepadBlocked ? '#blocked' : '') + (showSlots ? input.slotSummary : '');
+  if (padShown !== padKey) { padShown = padKey; ui.setPad(input.padName, input.gamepadBlocked, showSlots ? input.slots.map((x) => x.label) : null); }
   updateFocusOverlay();
 
   const m = app.match;
@@ -255,6 +482,20 @@ function frame(now) {
       if (s.back || s.confirm) goto('title');
       m.update(dt);
       break;
+    case 'create':
+      if (app.editing) {
+        // Typing: the text box has the keyboard. A controller's Menu or View button finishes.
+        if ((s.pause || s.camToggle) && editDone) editDone(true);
+      } else if (s.hook || s.power) {
+        app.previewCtl.fire(); // X / L / RS / U: show the move again
+      } else {
+        createMenu.handle(s);
+      }
+      if (app.screen !== 'create') break; // left the screen this frame
+      m.f[0].meter = 100;           // keep the fists glowing
+      m.f[1].hp = m.f[1].maxHp;     // the sparring partner never goes down
+      m.update(dt);
+      break;
     case 'fight':
       if (s.pause || s.disconnected) { goto('paused'); break; }
       if (s.camToggle) app.camMode = app.camMode === 'fight' ? 'side' : 'fight';
@@ -262,7 +503,7 @@ function frame(now) {
       ui.updateHud(m);
       if (m.phase === 'over') {
         app.resultT -= dt;
-        if (app.resultT <= 0) { ui.showResult(m); goto('result'); }
+        if (app.resultT <= 0) { ui.showResult(m, 0, app.twoP); goto('result'); }
       }
       break;
     case 'paused':
@@ -275,7 +516,7 @@ function frame(now) {
       break;
   }
 
-  const mode = app.screen === 'title' || app.screen === 'controls' ? 'orbit' : app.camMode;
+  const mode = app.screen === 'title' || app.screen === 'controls' ? 'orbit' : app.screen === 'create' ? 'side' : app.camMode;
   renderer.render(app.screen === 'paused' ? 0 : dt, { mode, match: app.match });
 }
 
@@ -298,8 +539,12 @@ focusEl.addEventListener('pointerdown', () => { window.focus(); focusEl.classLis
 for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => sound.unlock());
 
 toTitle();
-// Dev shortcut: index.html?autostart jumps straight into a fight.
-if (new URLSearchParams(location.search).has('autostart')) startFight();
+// Dev shortcut: index.html?autostart jumps straight into a fight (?autostart=2 for 2 players).
+const auto = new URLSearchParams(location.search).get('autostart');
+if (auto !== null) {
+  if (auto === '2') settings.players = 2; // this visit only; not saved
+  startFight();
+}
 requestAnimationFrame(frame);
 
 // Offline / installable app support (needs https or localhost)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Play Block Brawl Boxing in its own app window.
+"""Play Block Brawlers in its own app window.
 
     python3 play.py
 
@@ -23,7 +23,7 @@ import server  # the game's own server (server.py in this folder)
 # keeps its saved settings, and doesn't touch your normal Chrome.
 PROFILE = os.path.join(
     os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share")),
-    "block-brawl-boxing", "browser-profile",
+    "block-brawl-boxing", "browser-profile",  # old name kept so saved fighters carry over
 )
 BROWSERS = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser",
             "microsoft-edge", "brave-browser"]
@@ -61,7 +61,7 @@ def open_window(url):
                 "--no-first-run",
                 "--no-default-browser-check",
                 "--autoplay-policy=no-user-gesture-required",
-                "--class=BlockBrawlBoxing",
+                "--class=BlockBrawlers",
             ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     firefox = shutil.which("firefox")
     if firefox:
@@ -76,7 +76,7 @@ def main():
     port = free_port()
     httpd = start_server(port)
     url = f"http://localhost:{port}/"
-    print(f"Block Brawl Boxing is running at {url}")
+    print(f"Block Brawlers is running at {url}")
     window = open_window(url)
     try:
         if window is not None and window.args[0] != shutil.which("firefox"):

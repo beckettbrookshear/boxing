@@ -5,8 +5,9 @@
 // methods: setFighters(), effect(), excite(), resize(), render(). Gameplay code
 // never touches Three.js, so nothing else needs to change.
 import * as THREE from '../../vendor/three.module.js';
+import { downPose, mix } from './knockdown.js';
 
-export const v = (x, y, z) => new THREE.Vector3(x, y, z);
+export const v =(x, y, z) => new THREE.Vector3(x, y, z);
 const Z_AXIS = v(0, 0, 1);
 export const WAIST_Y = 1.05;
 
@@ -23,6 +24,22 @@ const MOVE_POSE = {
   hook:  { hand: 'L', wind: v(-0.62, 0.6, 0.2), ext: v(0.2, 0.7, 0.75), twist: 0.6, lean: 0.1, mid: v(-0.5, 0.66, 0.8) },
   upper: { hand: 'R', wind: v(0.26, 0.05, 0.3), ext: v(0.04, 0.82, 0.6), twist: -0.3, lean: -0.04, dip: 0.12 },
 };
+
+// Power move poses, one per style in game/powers.js.
+//   wind/ext: striking glove at the end of the windup / at full extension
+//   twist/lean: torso rotation during windup (W) and strike (A)
+const POWER_POSE = {
+  haymaker: { hand: 'R', wind: v(0.42, 1.05, -0.3), ext: v(0, 0.6, 1.15), twistW: 0.9, twistA: -0.8, leanW: -0.15, leanA: 0.32 },
+  rocket:   { hand: 'R', wind: v(0.22, -0.05, 0.3), ext: v(0.03, 1.35, 0.45), twistW: 0.3, twistA: -0.35, leanW: 0.28, leanA: -0.18, dipW: 0.32, jump: 0.55 },
+  tornado:  { hand: 'L', wind: v(-0.62, 0.7, 0.05), ext: v(0.35, 0.72, 0.85), twistW: 0, twistA: 0.7, leanW: 0.05, leanA: 0.12, spin: true },
+  comet:    { hand: 'R', wind: v(0.32, 0.5, -0.25), ext: v(0.02, 0.7, 1.2), twistW: 0.5, twistA: -0.5, leanW: 0.12, leanA: 0.45, other: v(-0.3, 0.45, -0.2) },
+  rush:     { hand: 'L', wind: v(-0.13, 0.62, 0.32), ext: v(-0.05, 0.68, 1.05), twistW: 0, twistA: 0, leanW: 0.22, leanA: 0.25, rush: true },
+};
+
+// Leg dimensions and standing stance; each tier can override legConfig().
+//   hipY: hip joint height in the model; thighLen/shinLen/foot: hip->knee->ankle->sole
+//   thigh/knee: stance angles; swing/kneeSwing: walk cycle; twist: torso turn in stance
+const BLOCKY_LEGS = { hipY: 0.92, thighLen: 0.5, shinLen: 0.34, foot: 0.08, thigh: 0, knee: 0, swing: 0.5, kneeSwing: 0.5, twist: 0 };
 
 const ease = (t) => t * t * (3 - 2 * t);
 const clamp01 = (t) => Math.max(0, Math.min(1, t));
@@ -47,11 +64,14 @@ export class BlockyRenderer {
     this.shake = 0;
     this.excitement = 0.2;
     this.time = 0;
+    this.fxBoost = 1;    // brightness of power-move sparks (HD raises it so they bloom)
+    this.gloveGlow = 0.8; // how brightly gloves light up with a power move
 
     this.buildLights();
     this.buildArena();
     this.buildCrowd();
     this.buildParticles();
+    this.buildPowerFx();
     this.models = [];
     this.onResize = () => this.resize();
     this.resize();
@@ -106,7 +126,7 @@ export class BlockyRenderer {
     floor.receiveShadow = true;
     s.add(floor);
 
-    // Ring platform + apron
+    // Arena platform
     const apron = new THREE.Mesh(new THREE.BoxGeometry(9.4, 0.8, 9.4), std(0x1b2a6b));
     apron.position.y = -0.43; // top just under the mat, so they don't z-fight
     apron.receiveShadow = true;
@@ -117,35 +137,10 @@ export class BlockyRenderer {
     mat.receiveShadow = true;
     s.add(mat);
 
-    // Corner posts: red, blue, and two white neutral corners
-    const postColors = [0xd02020, 0xffffff, 0x2040d0, 0xffffff];
-    const corners = [[-4.2, -4.2], [4.2, -4.2], [4.2, 4.2], [-4.2, 4.2]];
-    corners.forEach(([x, z], i) => {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.7, 0.22), std(0x999999, { metalness: 0.6, roughness: 0.4 }));
-      post.position.set(x, 0.85, z);
-      post.castShadow = true;
-      s.add(post);
-      const pad = new THREE.Mesh(new THREE.BoxGeometry(0.34, 1.1, 0.34), std(postColors[i]));
-      pad.position.set(x, 0.95, z);
-      s.add(pad);
-    });
+    // Arena edge: corner pillars and a glowing energy barrier (no ring ropes)
+    this.buildBarrier((w, h, d) => new THREE.BoxGeometry(w, h, d), std);
 
-    // Ropes
-    const ropeMat = std(0xeeeeee, { roughness: 0.5 });
-    const ropeColors = [0xdd2222, 0xeeeeee, 0x2244dd];
-    [0.55, 0.95, 1.35].forEach((y, ri) => {
-      for (let i = 0; i < 4; i++) {
-        const [x1, z1] = corners[i], [x2, z2] = corners[(i + 1) % 4];
-        const len = Math.hypot(x2 - x1, z2 - z1);
-        const rope = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, len), ri === 1 ? ropeMat : std(ropeColors[ri]));
-        rope.position.set((x1 + x2) / 2, y, (z1 + z2) / 2);
-        rope.rotation.y = Math.atan2(x2 - x1, z2 - z1);
-        rope.castShadow = true;
-        s.add(rope);
-      }
-    });
-
-    // Steps & ringside tables
+    // Commentary table
     const table = new THREE.Mesh(new THREE.BoxGeometry(4, 0.7, 0.9), std(0x222222));
     table.position.set(0, -0.45, 5.6);
     s.add(table);
@@ -180,6 +175,68 @@ export class BlockyRenderer {
     }
   }
 
+  // Pillars at the four corners and a see-through energy wall between them,
+  // standing where the fighters' bodies meet the arena limit (ARENA_HALF in match.js).
+  // box(w, h, d) makes the pillar shapes; std(color, extra) makes materials.
+  buildBarrier(box, std) {
+    const s = this.scene;
+    const E = 4.2;
+    const corners = [[-E, -E], [E, -E], [E, E], [-E, E]];
+    // Red and blue sides for the two fighters; gold on the neutral corners.
+    const glowColors = [0xff3b2f, 0xffc23a, 0x3b7bff, 0xffc23a];
+    const stone = std(0x2a2d36, { roughness: 0.6, metalness: 0.3 });
+    corners.forEach(([x, z], i) => {
+      const pillar = new THREE.Mesh(box(0.42, 1.3, 0.42), stone);
+      pillar.position.set(x, 0.65, z);
+      pillar.castShadow = true;
+      pillar.receiveShadow = true;
+      s.add(pillar);
+      const cap = new THREE.Mesh(box(0.46, 0.14, 0.46), new THREE.MeshBasicMaterial({ color: glowColors[i] }));
+      cap.position.set(x, 1.36, z);
+      s.add(cap);
+      const band = new THREE.Mesh(box(0.44, 0.06, 0.44), new THREE.MeshBasicMaterial({ color: glowColors[i] }));
+      band.position.set(x, 0.3, z);
+      s.add(band);
+    });
+    const wallMat = new THREE.MeshBasicMaterial({
+      map: this.barrierTexture(), color: 0x66ccff, transparent: true, opacity: 0.55,
+      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+    });
+    const lineMat = new THREE.MeshBasicMaterial({ color: 0x7fd8ff });
+    for (let i = 0; i < 4; i++) {
+      const [x1, z1] = corners[i], [x2, z2] = corners[(i + 1) % 4];
+      const len = Math.hypot(x2 - x1, z2 - z1) - 0.42;
+      const rot = Math.atan2(x2 - x1, z2 - z1) - Math.PI / 2;
+      const wall = new THREE.Mesh(new THREE.PlaneGeometry(len, 1.2), wallMat);
+      wall.position.set((x1 + x2) / 2, 0.6, (z1 + z2) / 2);
+      wall.rotation.y = rot;
+      wall.renderOrder = 2;
+      s.add(wall);
+      const line = new THREE.Mesh(new THREE.BoxGeometry(len, 0.03, 0.05), lineMat);
+      line.position.set((x1 + x2) / 2, 0.02, (z1 + z2) / 2);
+      line.rotation.y = rot;
+      s.add(line);
+    }
+  }
+
+  // Faint at the top, bright at the floor, with scan lines.
+  barrierTexture() {
+    const c = document.createElement('canvas');
+    c.width = 4; c.height = 128;
+    const g = c.getContext('2d');
+    const grd = g.createLinearGradient(0, 0, 0, 128);
+    grd.addColorStop(0, 'rgba(255,255,255,0)');
+    grd.addColorStop(0.7, 'rgba(255,255,255,0.18)');
+    grd.addColorStop(1, 'rgba(255,255,255,0.6)');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, 4, 128);
+    g.fillStyle = 'rgba(255,255,255,0.12)';
+    for (let y = 0; y < 128; y += 8) g.fillRect(0, y, 4, 2);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
   matTexture() {
     const c = document.createElement('canvas');
     c.width = c.height = 512;
@@ -198,7 +255,8 @@ export class BlockyRenderer {
     g.font = 'bold 34px sans-serif';
     g.textAlign = 'center';
     g.fillText('BLOCK', 256, 250);
-    g.fillText('BRAWL', 256, 290);
+    g.font = 'bold 30px sans-serif';
+    g.fillText('BRAWLERS', 256, 290);
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 4;
@@ -329,6 +387,97 @@ export class BlockyRenderer {
     }
   }
 
+  // ---------------------------------------------------------------- power-move effects
+  // Colored sparks (each has its own material so it can take the move's element
+  // color) and expanding shockwave rings.
+  buildPowerFx() {
+    this.pfx = [];
+    const geo = this.particleGeometry();
+    for (let i = 0; i < 160; i++) {
+      const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xffffff }));
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.pfx.push({ mesh, vel: v(0, 0, 0), life: 0, max: 1, grav: 0, size: 1 });
+    }
+    this.pfxIndex = 0;
+    this.rings = [];
+    const ringGeo = new THREE.RingGeometry(0.32, 0.42, 48);
+    for (let i = 0; i < 4; i++) {
+      const mesh = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, side: THREE.DoubleSide, depthWrite: false }));
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.rings.push({ mesh, t: 1, dur: 0.45, grow: 8 });
+    }
+    this.ringIndex = 0;
+    this._fxPos = v(0, 0, 0);
+  }
+
+  sparks(pos, color, count, speed, { life = 0.45, grav = 4, size = 1.4, up = 0.4 } = {}) {
+    for (let i = 0; i < count; i++) {
+      const p = this.pfx[this.pfxIndex++ % this.pfx.length];
+      p.mesh.position.copy(pos);
+      p.vel.set((Math.random() - 0.5) * speed, (Math.random() - 0.5 + up) * speed, (Math.random() - 0.5) * speed);
+      p.max = p.life = life * (0.6 + Math.random() * 0.6);
+      p.grav = grav;
+      p.size = size * (0.6 + Math.random() * 0.8);
+      p.mesh.material.color.setHex(color).multiplyScalar(this.fxBoost);
+      p.mesh.visible = true;
+    }
+  }
+
+  shockwave(pos, color, { dur = 0.45, grow = 8 } = {}) {
+    const r = this.rings[this.ringIndex++ % this.rings.length];
+    r.mesh.position.copy(pos);
+    r.mesh.material.color.setHex(color).multiplyScalar(this.fxBoost);
+    r.mesh.visible = true;
+    r.t = 0; r.dur = dur; r.grow = grow;
+  }
+
+  updatePowerFx(dt) {
+    for (const p of this.pfx) {
+      if (p.life <= 0) continue;
+      p.life -= dt;
+      p.vel.y -= p.grav * dt;
+      p.mesh.position.addScaledVector(p.vel, dt);
+      p.mesh.scale.setScalar(p.size * Math.max(0.05, p.life / p.max));
+      if (p.life <= 0) p.mesh.visible = false;
+    }
+    for (const r of this.rings) {
+      if (r.t >= r.dur) continue;
+      r.t += dt;
+      const k = Math.min(1, r.t / r.dur);
+      r.mesh.scale.setScalar(1 + k * r.grow);
+      r.mesh.material.opacity = 1 - k;
+      r.mesh.lookAt(this.camera.position); // always face the viewer
+      if (r.t >= r.dur) r.mesh.visible = false;
+    }
+    if (!this.fighters) return;
+    // Gloves glow in the power move's color: pulsing when ready, full blast while it's thrown.
+    // Needs model.gloveMat (the glove material) from buildFighter.
+    this.fighters.forEach((f, i) => {
+      const m = this.models[i];
+      if (!m.gloveMat) return;
+      const powering = f.state === 'attack' && f.move && f.move.isPower;
+      const glow = powering ? 1 : f.powerReady && !f.isDown ? 0.3 + 0.2 * Math.sin(f.time * 8) : 0;
+      m.gloveMat.emissive.setHex(f.powerMove.color).multiplyScalar(glow * this.gloveGlow);
+    });
+    // Trails from the gloves during a power move, and a simmer when one is ready.
+    if (dt <= 0) return;
+    this.fighters.forEach((f, i) => {
+      const m = this.models[i];
+      const color = f.powerMove.color;
+      const striking = f.state === 'attack' && f.move && f.move.isPower && f.attackPhase !== 'recovery';
+      const ready = f.powerReady && !f.isDown && f.state !== 'attack';
+      if (!striking && !(ready && Math.random() < dt * 10)) return;
+      for (const arm of m.arms) {
+        if (striking && f.move.style !== 'rush' && f.move.style !== 'tornado' && arm.hand !== f.move.hand) continue;
+        arm.glove.getWorldPosition(this._fxPos);
+        if (striking) this.sparks(this._fxPos, color, 2, 1.2, { life: 0.35, grav: 0, size: 1.6, up: 0 });
+        else this.sparks(this._fxPos, color, 1, 0.6, { life: 0.5, grav: -1.5, size: 1, up: 0.6 });
+      }
+    });
+  }
+
   // ---------------------------------------------------------------- fighters
   setFighters(a, b) {
     for (const m of this.models) { this.scene.remove(m.root); m.dispose(); }
@@ -341,7 +490,7 @@ export class BlockyRenderer {
     const c = f.colors;
     const mats = [];
     const mat = (color, extra) => { const m = new THREE.MeshStandardMaterial({ color, roughness: 0.65, flatShading: true, ...extra }); mats.push(m); return m; };
-    const skin = mat(c.skin), trunks = mat(c.trunks), glove = mat(c.gloves, { roughness: 0.35 });
+    const skin = mat(c.skin), trunks = mat(c.trunks), glove = mat(c.gloves, { roughness: 0.9 }); // cloth hand wraps
     const shoe = mat(c.shoes || 0x111111), hair = mat(c.hair || 0x222222), white = mat(0xffffff), black = mat(0x111111);
     const box = (w, h, d, m, parent, x = 0, y = 0, z = 0) => {
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
@@ -356,17 +505,21 @@ export class BlockyRenderer {
     const body = new THREE.Group();
     root.add(body);
 
-    // Legs
-    const legs = [-1, 1].map((side) => {
+    // Legs: hip -> knee
+    const legParts = [-1, 1].map((side) => {
       const hip = new THREE.Group();
       hip.position.set(side * 0.16, 0.92, 0);
       body.add(hip);
-      box(0.22, 0.5, 0.24, skin, hip, 0, -0.3, 0);
-      box(0.22, 0.38, 0.24, skin, hip, 0, -0.68, 0);
-      box(0.25, 0.12, 0.34, shoe, hip, 0, -0.86, 0.04);
-      box(0.24, 0.14, 0.26, white, hip, 0, -0.76, 0); // socks
-      return hip;
+      box(0.22, 0.5, 0.24, skin, hip, 0, -0.27, 0);
+      const knee = new THREE.Group();
+      knee.position.y = -0.5;
+      hip.add(knee);
+      box(0.22, 0.38, 0.24, skin, knee, 0, -0.18, 0);
+      box(0.25, 0.12, 0.34, shoe, knee, 0, -0.36, 0.04);
+      box(0.24, 0.14, 0.26, white, knee, 0, -0.26, 0); // socks
+      return { hip, knee };
     });
+    const legs = legParts.map((l) => l.hip);
 
     // Trunks
     box(0.52, 0.34, 0.32, trunks, body, 0, 0.92, 0);
@@ -390,23 +543,57 @@ export class BlockyRenderer {
     box(0.06, 0.05, 0.02, black, head, 0.08, 0.13, 0.165);
     box(0.14, 0.04, 0.02, c.mouthguard ? mat(c.mouthguard) : white, head, 0, 0.0, 0.165);
 
-    // Arms (upper + fore segments stretched between points) and gloves
+    // Arms (upper + fore segments stretched between points) and wrapped fists
     const seg = () => { const m = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 1), skin); m.castShadow = true; torso.add(m); return m; };
     const arms = ['L', 'R'].map((hand) => {
-      const g = box(0.24, 0.24, 0.28, glove, torso);
-      box(0.18, 0.06, 0.2, white, g, 0, 0, -0.17); // cuff
+      const g = box(0.18, 0.18, 0.2, glove, torso);
+      box(0.15, 0.15, 0.12, glove, g, 0, 0, -0.15); // wrapped wrist
       return { hand, upper: seg(), fore: seg(), glove: g, cur: (hand === 'L' ? POSE.guardL : POSE.guardR).clone() };
     });
 
     const model = {
-      root, body, torso, head, legs, arms, mats, hitMats: [skin, trunks],
-      walk: 0, fallen: 0, lean: 0, twist: 0, headX: 0, headY: 0, slip: 0, dip: 0,
+      root, body, torso, head, legs, legParts, arms, mats, hitMats: [skin, trunks], gloveMat: glove,
+      walk: 0, fallen: 0, dw: 0, lean: 0, twist: 0, headX: 0, headY: 0, slip: 0, dip: 0,
       dispose() { root.traverse((o) => o.geometry && o.geometry.dispose()); mats.forEach((m) => m.dispose()); },
     };
     return model;
   }
 
-  poseFighter(m, f, dt) {
+  legConfig() { return BLOCKY_LEGS; }
+  shoulder(hand) { return hand === 'L' ? POSE.shoulderL : POSE.shoulderR; }
+
+  // Standing pose: stance angles plus walk cycle; hips lowered so the planted foot stays down.
+  standPose(m, f, dt, cfg) {
+    m.walk += dt * f.speed * 6;
+    const crouch = f.blocking ? 1.3 : 1, swing = Math.min(1, f.speed / 2);
+    const legs = [0, 1].map((i) => {
+      const ph = m.walk + i * Math.PI;
+      return [cfg.thigh * crouch + Math.sin(ph) * cfg.swing * swing,
+        cfg.knee * crouch + Math.max(0, Math.cos(ph)) * cfg.kneeSwing * swing];
+    });
+    let hipH = 0;
+    for (const [th, kn] of legs) hipH = Math.max(hipH, cfg.thighLen * Math.cos(th) + cfg.shinLen * Math.cos(th + kn) + cfg.foot);
+    return {
+      hipH, hipZ: 0, pitch: 0, roll: 0, lean: 0.06, head: 0, headY: 0,
+      tL: legs[0][0], kL: legs[0][1], tR: legs[1][0], kR: legs[1][1],
+      L: POSE.guardL.toArray(), R: POSE.guardR.toArray(),
+    };
+  }
+
+  // Upper arm + forearm stretched between shoulder, a guessed elbow and the glove.
+  placeArm(arm, sh, g) {
+    const len = sh.distanceTo(g);
+    const bend = clamp01(1 - len / 1.1);
+    const side = arm.hand === 'L' ? -1 : 1;
+    const elbow = sh.clone().lerp(g, 0.5).add(v(side * 0.14 * bend, -0.2 * bend, -0.06 * bend));
+    placeSeg(arm.upper, sh, elbow);
+    placeSeg(arm.fore, elbow, g);
+    if (arm.elbow) arm.elbow.position.copy(elbow);
+    arm.glove.position.copy(g);
+    arm.glove.quaternion.copy(arm.fore.quaternion);
+  }
+
+  poseFighter(m, f, dt, match) {
     const t = f.time;
     m.root.position.set(f.pos.x, 0, f.pos.z);
     m.root.rotation.y = f.yaw;
@@ -414,10 +601,13 @@ export class BlockyRenderer {
     // Defaults
     let L = POSE.guardL, R = POSE.guardR;
     let lean = 0.06, twist = 0, headX = 0, headY = 0, slip = 0, dip = 0;
-    let snap = false;
+    let snap = false, snapHand = null, spin = 0, jump = 0;
     const bob = Math.sin(t * 7) * 0.025;
 
-    if (f.state === 'attack' && f.move) {
+    if (f.state === 'attack' && f.move && f.move.isPower) {
+      ({ L, R, twist, lean, dip, spin, jump, snapHand } = powerPose(f));
+      snap = true;
+    } else if (f.state === 'attack' && f.move) {
       const mp = MOVE_POSE[f.moveType];
       const mv = f.move, at = f.stateT;
       const guard = mp.hand === 'L' ? POSE.guardL : POSE.guardR;
@@ -437,6 +627,7 @@ export class BlockyRenderer {
       lean = 0.06 + mp.lean * k;
       dip = (mp.dip || 0) * (at < mv.windup ? ease(at / mv.windup) : k * 0.3);
       snap = true;
+      snapHand = mp.hand;
     } else if (f.blocking) {
       L = POSE.blockL; R = POSE.blockR; lean = 0.18; dip = 0.04;
     } else if (f.state === 'slip') {
@@ -445,8 +636,9 @@ export class BlockyRenderer {
     } else if (f.state === 'hitstun' && f.lastHit) {
       const k = clamp01(1 - f.stateT / Math.max(0.01, f.stunTime));
       const type = f.lastHit.type;
-      headX = -(type === 'upper' ? 0.8 : 0.45) * k;
-      lean = -0.25 * k;
+      const big = f.lastHit.power;
+      headX = -(type === 'upper' || big ? 0.85 : 0.45) * k;
+      lean = (big ? -0.42 : -0.25) * k;
       if (type === 'hook') headY = 0.6 * k;
       L = POSE.guardL.clone().add(v(-0.1, -0.15, -0.1));
       R = POSE.guardR.clone().add(v(0.1, -0.15, -0.1));
@@ -454,51 +646,64 @@ export class BlockyRenderer {
       L = POSE.winL.clone().add(v(0, Math.sin(t * 6) * 0.05, 0));
       R = POSE.winR.clone().add(v(0, Math.cos(t * 6) * 0.05, 0));
       lean = -0.1;
-    } else if (f.isDown || f.state === 'getup') {
-      L = POSE.guardL.clone().add(v(-0.3, -0.3, -0.2));
-      R = POSE.guardR.clone().add(v(0.3, -0.3, -0.2));
     }
 
-    // Fall / get-up
-    let fallTarget = f.isDown ? 1 : 0;
-    if (f.state === 'getup') fallTarget = 1 - clamp01(f.stateT / 0.8);
-    m.fallen = damp(m.fallen, fallTarget, f.isDown ? 6 : 10, dt);
-    m.root.rotation.x = -m.fallen * Math.PI / 2 * 0.98;
-    m.root.position.y = m.fallen * 0.16;
+    // Lower body: standing stance + walk cycle, or the knockdown / get-up keyframes
+    // (render/knockdown.js), blended in smoothly so nothing snaps.
+    const cfg = this.legConfig();
+    const stand = this.standPose(m, f, dt, cfg);
+    const downish = f.isDown || f.state === 'getup';
+    m.dw = damp(m.dw, downish ? 1 : 0, 12, dt);
+    let P = stand;
+    if (downish) {
+      const effort = match && match.downed === f && f.state === 'down' ? match.getUpProgress || 0 : 0;
+      const K = downPose(f, effort, stand, this.time);
+      P = mix(stand, K, m.dw);
+      // Crossfade over a state change (e.g. K.O. -> get up) so the body never snaps.
+      if (m.kState !== f.state) { m.kFrom = m.kLast || P; m.kState = f.state; m.kT = 0; }
+      m.kT += dt;
+      if (m.kT < 0.3) P = mix(m.kFrom, P, ease(m.kT / 0.3));
+      m.kLast = P;
+      lean = K.lean; headX = K.head; headY = K.headY;
+      twist = 0; slip = 0; dip = 0; snap = false;
+      L = v(...K.L); R = v(...K.R);
+    }
+    const live = 1 - m.dw; // 1 = on their feet
+    m.fallen = clamp01(-P.pitch / 1.5);
 
-    m.lean = damp(m.lean, lean, 16, dt);
+    m.root.rotation.x = 0;
+    m.root.rotation.y = f.yaw + spin;
+    m.root.position.y = jump;
+
+    m.lean = damp(m.lean, lean, downish ? 10 : 16, dt);
     m.twist = damp(m.twist, twist, snap ? 30 : 14, dt);
-    m.headX = damp(m.headX, headX, 20, dt);
-    m.headY = damp(m.headY, headY, 20, dt);
+    m.headX = damp(m.headX, headX, downish ? 10 : 20, dt);
+    m.headY = damp(m.headY, headY, downish ? 8 : 20, dt);
     m.slip = damp(m.slip, slip, 20, dt);
     m.dip = damp(m.dip, dip, 18, dt);
 
-    m.torso.rotation.set(m.lean, m.twist, m.slip);
+    m.torso.rotation.set(m.lean, m.twist + cfg.twist * live, m.slip);
     m.head.rotation.set(m.headX, m.headY, 0);
-    m.body.position.y = (f.isDown ? 0 : bob) - m.dip;
 
-    // Legs: walk cycle scales with speed
-    m.walk += dt * f.speed * 6;
-    const sw = Math.min(1, f.speed / 2) * 0.5;
-    m.legs[0].rotation.x = Math.sin(m.walk) * sw;
-    m.legs[1].rotation.x = -Math.sin(m.walk) * sw;
+    // Body pivots around the hips: tip it, then put the hips where the pose says.
+    m.body.rotation.set(P.pitch, P.roll, 0);
+    _hip.set(0, cfg.hipY, 0).applyEuler(m.body.rotation);
+    m.body.position.set(-_hip.x, P.hipH - _hip.y + live * (bob - m.dip), P.hipZ - _hip.z);
+
+    m.legParts.forEach((lp, i) => {
+      const th = i ? P.tR : P.tL, kn = i ? P.kR : P.kL;
+      lp.hip.rotation.x = th;
+      if (lp.knee) lp.knee.rotation.x = kn;
+      // Keep feet flat on the canvas (or relaxed, toes up, when lying down)
+      if (lp.ankle) lp.ankle.rotation.x = Math.max(-0.6, Math.min(0.8, -(P.pitch + th + kn)));
+    });
 
     // Arms
     for (const arm of m.arms) {
       const target = arm.hand === 'L' ? L : R;
-      if (snap && ((arm.hand === 'L') === (MOVE_POSE[f.moveType].hand === 'L'))) arm.cur.copy(target);
-      else arm.cur.lerp(target, 1 - Math.exp(-22 * dt));
-      const sh = arm.hand === 'L' ? POSE.shoulderL : POSE.shoulderR;
-      const g = arm.cur;
-      const len = sh.distanceTo(g);
-      const bend = clamp01(1 - len / 1.1);
-      const side = arm.hand === 'L' ? -1 : 1;
-      const elbow = sh.clone().lerp(g, 0.5).add(v(side * 0.14 * bend, -0.2 * bend, -0.06 * bend));
-      placeSeg(arm.upper, sh, elbow);
-      placeSeg(arm.fore, elbow, g);
-      if (arm.elbow) arm.elbow.position.copy(elbow);
-      arm.glove.position.copy(g);
-      arm.glove.quaternion.copy(arm.fore.quaternion);
+      if (snap && arm.hand === snapHand) arm.cur.copy(target);
+      else arm.cur.lerp(target, 1 - Math.exp(-(downish ? 12 : 22) * dt));
+      this.placeArm(arm, this.shoulder(arm.hand), arm.cur);
     }
 
     // Hit flash
@@ -514,6 +719,29 @@ export class BlockyRenderer {
   // Visual reaction to gameplay events
   effect(e) {
     if (!this.fighters) return;
+    if (e.type === 'powerStart') {
+      const i = this.fighters.indexOf(e.attacker);
+      const chest = this.headWorld(i).add(v(0, -0.45, 0));
+      this.sparks(chest, e.move.color, 36, 3.5, { grav: -2, up: 0.3 });
+      this.shockwave(chest, e.move.color, { dur: 0.5, grow: 6 });
+      this.shake = Math.max(this.shake, 0.06);
+      this.excitement = Math.min(1, this.excitement + 0.3);
+      return;
+    }
+    if (e.type === 'hit' && e.power) {
+      const i = this.fighters.indexOf(e.defender);
+      const at = this.headWorld(i);
+      const last = e.hitIndex >= e.hits - 1;
+      const speed = e.power.element === 'lightning' ? 9 : e.power.element === 'ice' ? 3.5 : 6;
+      this.sparks(at, e.power.color, last ? 50 : 14, speed, { grav: e.power.element === 'wind' ? -3 : 5 });
+      this.shockwave(at, e.power.color, { dur: last ? 0.5 : 0.25, grow: last ? 10 : 4 });
+      this.shake = Math.max(this.shake, last ? 0.4 : 0.12);
+      this.excitement = Math.min(1, this.excitement + (last ? 0.6 : 0.15));
+    }
+    if (e.type === 'block' && e.power) {
+      const i = this.fighters.indexOf(e.defender);
+      this.shockwave(this.headWorld(i).add(v(0, -0.15, 0)), e.power.color, { dur: 0.3, grow: 5 });
+    }
     if (e.type === 'hit') {
       const i = this.fighters.indexOf(e.defender);
       const big = e.type === 'hit' && (e.counter || e.damage > 9);
@@ -524,7 +752,7 @@ export class BlockyRenderer {
       const i = this.fighters.indexOf(e.defender);
       this.burst(this.headWorld(i).add(v(0, -0.15, 0)), 5, 2);
       this.shake = Math.max(this.shake, 0.03);
-    } else if (e.type === 'knockdown' || e.type === 'ko') {
+    } else if (e.type === 'ko') {
       this.shake = 0.4;
       this.excitement = 1;
     }
@@ -543,12 +771,11 @@ export class BlockyRenderer {
       const dx = bx - ax, dz = bz - az, d = Math.hypot(dx, dz) || 1;
       const fx = dx / d, fz = dz / d, rx = -fz, rz = fx;
       const phase = match && match.phase;
-      if ((phase === 'ko' || phase === 'knockdown') && match.downed !== undefined) {
-        const down = phase === 'ko' ? match.result.loser : match.downed;
-        const p = down.pos;
+      if (phase === 'ko' && match.downed) {
+        const p = match.downed.pos;
         pos = v(p.x + rx * 3 - fx * 1.5, 1.6, p.z + rz * 3 - fz * 1.5);
         look = v(p.x, 0.4, p.z);
-      } else if (phase === 'over' || phase === 'roundEnd' || phase === 'rest') {
+      } else if (phase === 'over' || phase === 'roundEnd') {
         const mx = (ax + bx) / 2, mz = (az + bz) / 2;
         const ang = this.time * 0.25;
         pos = v(mx + Math.sin(ang) * 5, 2.6, mz + Math.cos(ang) * 5);
@@ -576,10 +803,11 @@ export class BlockyRenderer {
 
   render(dt, { mode = 'fight', match = null } = {}) {
     this.time += dt;
-    if (this.fighters) this.fighters.forEach((f, i) => this.poseFighter(this.models[i], f, dt));
+    if (this.fighters) this.fighters.forEach((f, i) => this.poseFighter(this.models[i], f, dt, match));
     this.updateParticles(dt);
     this.updateCrowd(dt);
     this.updateCamera(dt, mode, match);
+    this.updatePowerFx(dt);
     this.draw();
   }
 
@@ -587,8 +815,74 @@ export class BlockyRenderer {
   draw() { this.renderer.render(this.scene, this.camera); }
 }
 
+// Pose for a fighter in the middle of a power move (f.move.isPower).
+// Returns glove targets L/R, torso twist/lean/dip, a whole-body spin (added to
+// yaw), a jump height (added to root y), and which hand to snap exactly.
+export function powerPose(f) {
+  const mv = f.move, at = f.stateT;
+  const P = POWER_POSE[mv.style] || POWER_POSE.haymaker;
+  const kw = clamp01(at / mv.windup);
+  const ka = clamp01((at - mv.windup) / mv.active);
+  const kr = clamp01((at - mv.windup - mv.active) / mv.recovery);
+  const phase = at < mv.windup ? 'wind' : at < mv.windup + mv.active ? 'active' : 'recover';
+  let L = POSE.guardL, R = POSE.guardR, hand = P.hand;
+  let pos, twist, lean, dip = 0, spin = 0, jump = 0;
+
+  if (P.rush && phase === 'active') {
+    // Alternating flurry: one punch per hit, out and back.
+    const n = mv.hits || 6;
+    const i = Math.min(n - 1, Math.floor(ka * n)), frac = ka * n - i;
+    hand = i % 2 ? 'R' : 'L';
+    const guard = hand === 'L' ? POSE.guardL : POSE.guardR;
+    const ext = v(hand === 'L' ? -0.08 : 0.06, 0.62 + 0.06 * (i % 3), 1.05);
+    pos = guard.clone().lerp(ext, Math.sin(Math.PI * frac));
+    twist = (hand === 'L' ? 0.35 : -0.35) * Math.sin(Math.PI * frac);
+    lean = 0.06 + P.leanA;
+    dip = 0.08;
+  } else {
+    const guard = hand === 'L' ? POSE.guardL : POSE.guardR;
+    if (phase === 'wind') {
+      const k = ease(kw);
+      pos = guard.clone().lerp(P.wind, k);
+      twist = P.twistW * k;
+      lean = 0.06 + P.leanW * k;
+      dip = (P.dipW || 0) * k;
+      if (P.rush) { L = POSE.blockL; R = POSE.blockR; pos = hand === 'L' ? L : R; }
+      if (P.spin) {
+        spin = Math.PI * 2 * k;
+        // Arms flung wide while spinning
+        const s = Math.sin(Math.PI * kw);
+        L = POSE.guardL.clone().lerp(v(-0.6, 0.7, 0.05), s);
+        R = POSE.guardR.clone().lerp(v(0.6, 0.7, 0.05), s);
+      }
+    } else if (phase === 'active') {
+      pos = P.wind.clone().lerp(P.ext, ease(Math.min(1, ka * 1.6)));
+      twist = P.twistA;
+      lean = 0.06 + P.leanA;
+      dip = (P.dipW || 0) * (1 - ease(Math.min(1, ka * 2)));
+    } else {
+      const k = 1 - ease(kr);
+      pos = guard.clone().lerp(P.ext, k);
+      twist = P.twistA * k;
+      lean = 0.06 + P.leanA * k;
+    }
+    if (P.other) {
+      const o = phase === 'recover' ? 1 - ease(kr) : phase === 'active' ? 1 : ease(kw);
+      const og = hand === 'L' ? POSE.guardR : POSE.guardL;
+      if (hand === 'L') R = og.clone().lerp(P.other, o); else L = og.clone().lerp(P.other, o);
+    }
+    if (P.jump && phase !== 'wind') {
+      const jt = clamp01((at - mv.windup) / (mv.active + mv.recovery * 0.7));
+      jump = Math.sin(Math.PI * jt) * P.jump;
+    }
+  }
+  if (hand === 'L') L = pos; else R = pos;
+  return { L, R, twist, lean, dip, spin, jump, snapHand: hand };
+}
+
+const _hip = new THREE.Vector3();
 const _dir = new THREE.Vector3();
-function placeSeg(mesh, a, b) {
+export function placeSeg(mesh, a, b) {
   _dir.subVectors(b, a);
   const len = Math.max(0.01, _dir.length());
   mesh.position.copy(a).addScaledVector(_dir, 0.5);

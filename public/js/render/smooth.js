@@ -47,7 +47,7 @@ export class SmoothRenderer extends BlockyRenderer {
 
   buildLights() {
     super.buildLights();
-    // Colored rim lights from the red and blue corners give the boxers shape.
+    // Colored rim lights from the red and blue corners give the fighters shape.
     for (const [color, x, z] of [[0xff5544, -6, -6], [0x4477ff, 6, 6]]) {
       const rim = new THREE.SpotLight(color, 1.6, 0, 0.5, 0.8, 0);
       rim.position.set(x, 6, z);
@@ -71,34 +71,16 @@ export class SmoothRenderer extends BlockyRenderer {
     // Polished arena floor
     add(new THREE.BoxGeometry(60, 0.2, 60), std(0x101115, { roughness: 0.35, metalness: 0.2 }), 0, -0.9, 0, false);
 
-    // Ring apron with printed skirt
+    // Arena platform with printed skirt
     const skirt = std(0xffffff, { map: this.skirtTexture(), roughness: 0.6 });
     // Top sits just under the mat (y = -0.03) so the two surfaces don't z-fight.
     add(roundedBox(9.4, 0.8, 9.4, 0.06, 3), [skirt, skirt, std(0x1b2a6b), std(0x1b2a6b), skirt, skirt], 0, -0.43, 0, false);
     add(roundedBox(9.1, 0.08, 9.1, 0.035, 3), new THREE.MeshStandardMaterial({ map: this.matTexture(), roughness: 0.85 }), 0, -0.04, 0, false);
 
-    // Posts with padded turnbuckle covers
-    const postColors = [0xd02020, 0xf2f2f2, 0x2040d0, 0xf2f2f2];
-    const corners = [[-4.2, -4.2], [4.2, -4.2], [4.2, 4.2], [-4.2, 4.2]];
-    const steel = std(0xb0b4bc, { metalness: 0.8, roughness: 0.3 });
-    corners.forEach(([x, z], i) => {
-      add(new THREE.CylinderGeometry(0.09, 0.1, 1.75, 16), steel, x, 0.87, z);
-      add(new THREE.SphereGeometry(0.1, 16, 8), steel, x, 1.75, z);
-      add(roundedBox(0.36, 1.05, 0.36, 0.1), std(postColors[i], { roughness: 0.4 }), x, 0.95, z);
-    });
+    // Arena edge: corner pillars and a glowing energy barrier
+    this.buildBarrier((w, h, d) => roundedBox(w, h, d, Math.min(0.06, h / 3)), std);
 
-    // Round ropes, slightly sagging between posts
-    const ropeColors = [0xdd2222, 0xf2f2f2, 0x2244dd];
-    [0.55, 0.95, 1.35].forEach((y, ri) => {
-      const m = std(ropeColors[ri], { roughness: 0.45 });
-      for (let i = 0; i < 4; i++) {
-        const [x1, z1] = corners[i], [x2, z2] = corners[(i + 1) % 4];
-        const curve = new THREE.QuadraticBezierCurve3(v(x1, y, z1), v((x1 + x2) / 2, y - 0.06, (z1 + z2) / 2), v(x2, y, z2));
-        add(new THREE.TubeGeometry(curve, 24, 0.04, 8), m, 0, 0, 0);
-      }
-    });
-
-    // Ringside: steps, announcer table with monitors, stools
+    // Arena side: stools, commentary table with monitors
     for (const [x, z, color] of [[-4.6, -4.6, 0xd02020], [4.6, 4.6, 0x2040d0]]) {
       add(new THREE.CylinderGeometry(0.22, 0.25, 0.5, 16), std(0x222226), x * 1.12, -0.55, z * 1.12);
       add(new THREE.CylinderGeometry(0.26, 0.26, 0.06, 16), std(color), x * 1.12, -0.28, z * 1.12);
@@ -167,7 +149,7 @@ export class SmoothRenderer extends BlockyRenderer {
       g.fillStyle = grd; g.fillRect(0, 0, w, h);
       g.fillStyle = '#ffd23f'; g.fillRect(0, 0, w, 6);
       g.font = 'italic 900 54px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-      g.fillStyle = '#ffffff'; g.fillText('BLOCK BRAWL  ★  BOXING', w / 2, h / 2 + 4);
+      g.fillStyle = '#ffffff'; g.fillText('BLOCK BRAWLERS  ★  FIGHT NIGHT', w / 2, h / 2 + 4);
     });
   }
 
@@ -189,8 +171,7 @@ export class SmoothRenderer extends BlockyRenderer {
     const track = (m) => { mats.push(m); return m; };
     const skin = track(new THREE.MeshStandardMaterial({ color: c.skin, roughness: 0.5 }));
     const trunks = track(new THREE.MeshPhysicalMaterial({ color: c.trunks, roughness: 0.35, sheen: 1, sheenColor: new THREE.Color(c.trunks).lerp(new THREE.Color(0xffffff), 0.5), sheenRoughness: 0.4 }));
-    const glove = track(new THREE.MeshPhysicalMaterial({ color: c.gloves, roughness: 0.3, clearcoat: 0.8, clearcoatRoughness: 0.2 }));
-    const trim = track(new THREE.MeshStandardMaterial({ color: c.gloves === 0xeeeeee ? c.trunks : 0xffffff, roughness: 0.5 }));
+    const glove = track(new THREE.MeshStandardMaterial({ color: c.gloves, roughness: 0.85 })); // cloth hand wraps
     const white = track(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 }));
     const shoe = track(new THREE.MeshStandardMaterial({ color: c.shoes || 0x111111, roughness: 0.4 }));
     const hairM = c.hair != null ? track(new THREE.MeshStandardMaterial({ color: c.hair, roughness: 0.85 })) : null;
@@ -212,20 +193,24 @@ export class SmoothRenderer extends BlockyRenderer {
     const body = new THREE.Group();
     root.add(body);
 
-    // Legs (each swings from the hip)
-    const legs = [-1, 1].map((side) => {
+    // Legs: hip -> knee (posed every frame by poseFighter)
+    const legParts = [-1, 1].map((side) => {
       const hip = new THREE.Group();
       hip.position.set(side * 0.14, 0.92, 0);
       body.add(hip);
       part(new THREE.CylinderGeometry(0.135, 0.125, 0.24, 16), trunks, hip, 0, -0.1, 0).scale.z = 0.95; // trunk leg
       part(new THREE.CapsuleGeometry(0.1, 0.26, 4, 12), skin, hip, 0, -0.3, 0);                          // thigh
-      part(new THREE.SphereGeometry(0.085, 12, 10), skin, hip, 0, -0.5, 0.01);                            // knee
-      part(new THREE.CapsuleGeometry(0.08, 0.2, 4, 12), skin, hip, 0, -0.63, -0.01).scale.z = 1.1;      // calf
-      part(new THREE.CylinderGeometry(0.083, 0.08, 0.12, 14), white, hip, 0, -0.76, 0);                  // sock
-      part(roundedBox(0.18, 0.12, 0.32, 0.055), shoe, hip, 0, -0.86, 0.04);                              // shoe
-      part(roundedBox(0.185, 0.03, 0.325, 0.015), white, hip, 0, -0.915, 0.04);                          // sole
-      return hip;
+      const knee = new THREE.Group();
+      knee.position.y = -0.5;
+      hip.add(knee);
+      part(new THREE.SphereGeometry(0.085, 12, 10), skin, knee, 0, 0, 0.01);                              // knee
+      part(new THREE.CapsuleGeometry(0.08, 0.2, 4, 12), skin, knee, 0, -0.13, -0.01).scale.z = 1.1;     // calf
+      part(new THREE.CylinderGeometry(0.083, 0.08, 0.12, 14), white, knee, 0, -0.26, 0);                 // sock
+      part(roundedBox(0.18, 0.12, 0.32, 0.055), shoe, knee, 0, -0.36, 0.04);                             // shoe
+      part(roundedBox(0.185, 0.03, 0.325, 0.015), white, knee, 0, -0.415, 0.04);                         // sole
+      return { hip, knee };
     });
+    const legs = legParts.map((l) => l.hip);
 
     // Trunks + waistband
     const tr = part(new THREE.CylinderGeometry(0.27, 0.25, 0.3, 24), trunks, body, 0, 0.94, 0);
@@ -268,17 +253,16 @@ export class SmoothRenderer extends BlockyRenderer {
       hair.rotation.x = -0.25;
     }
 
-    // Arms + gloves (positions driven every frame by poseFighter)
+    // Arms + wrapped fists (positions driven every frame by poseFighter)
     const seg = (geo) => { const m = new THREE.Mesh(geo, skin); m.castShadow = true; torso.add(m); return m; };
     const arms = ['L', 'R'].map((hand) => {
       const inner = hand === 'L' ? 1 : -1;
       const g = new THREE.Group();
       torso.add(g);
-      part(new THREE.SphereGeometry(0.13, 20, 16), glove, g, 0, 0, 0.03).scale.set(0.95, 1, 1.18);
-      const thumb = part(new THREE.CapsuleGeometry(0.042, 0.09, 4, 10), glove, g, inner * 0.1, 0.03, 0.05);
+      part(roundedBox(0.17, 0.15, 0.18, 0.06), glove, g, 0, 0, 0.02);
+      const thumb = part(new THREE.CapsuleGeometry(0.032, 0.06, 4, 10), skin, g, inner * 0.075, 0.01, 0.04);
       thumb.rotation.x = PI / 2.4;
-      part(new THREE.CylinderGeometry(0.1, 0.085, 0.13, 18).rotateX(PI / 2), glove, g, 0, 0, -0.12);
-      part(new THREE.CylinderGeometry(0.102, 0.102, 0.035, 18).rotateX(PI / 2), trim, g, 0, 0, -0.15);
+      part(new THREE.CylinderGeometry(0.068, 0.062, 0.13, 18).rotateX(PI / 2), glove, g, 0, 0, -0.1); // wrapped wrist
       return {
         hand,
         upper: seg(limb(0.085, 0.07)),
@@ -290,8 +274,8 @@ export class SmoothRenderer extends BlockyRenderer {
     });
 
     return {
-      root, body, torso, head, legs, arms, mats, hitMats: [skin, trunks],
-      walk: 0, fallen: 0, lean: 0, twist: 0, headX: 0, headY: 0, slip: 0, dip: 0,
+      root, body, torso, head, legs, legParts, arms, mats, hitMats: [skin, trunks], gloveMat: glove,
+      walk: 0, fallen: 0, dw: 0, lean: 0, twist: 0, headX: 0, headY: 0, slip: 0, dip: 0,
       dispose() { root.traverse((o) => o.geometry && o.geometry.dispose()); mats.forEach((m) => m.dispose()); },
     };
   }

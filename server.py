@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tiny static server for Block Brawl Boxing (Python standard library only).
+"""Tiny static server for Block Brawlers (Python standard library only).
 
     python3 server.py              # serves on port 8080, all network interfaces
     PORT=3000 python3 server.py
@@ -68,7 +68,7 @@ def lan_ip():
 
 if __name__ == "__main__":
     with Server((HOST, PORT), partial(Handler, directory=ROOT)) as httpd:
-        print("Block Brawl Boxing is running!")
+        print("Block Brawlers is running!")
         print(f"  This computer:     http://localhost:{PORT}")
         print(f"  Xbox / other devices on your network: http://{lan_ip()}:{PORT}")
         print("Press Ctrl+C to stop.")

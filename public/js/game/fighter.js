@@ -1,5 +1,6 @@
 // Fighter simulation. Pure game logic: no rendering code lives here, so the
 // graphics layer can be swapped (blocky -> high detail) without touching gameplay.
+import { buildPowerMove, cleanPower, METER_MAX } from './powers.js';
 
 export const MOVES = {
   //        windup  active  recovery  dmg  stamina reach  stun   push  blockMult
@@ -11,10 +12,10 @@ export const MOVES = {
 
 export const SLIP_TIME = 0.32;
 export const SLIP_INVULN = 0.24;
-export const GETUP_TIME = 1.1;
+export const GETUP_TIME = 1.8; // after a K.O., long enough to roll to one knee and stand (render/knockdown.js)
 
 export class Fighter {
-  constructor({ name, nickname = '', colors, power = 1, speed = 1, chin = 1 }) {
+  constructor({ name, nickname = '', colors, power = 1, speed = 1, chin = 1, powerMove }) {
     this.name = name;
     this.nickname = nickname;
     this.colors = colors;
@@ -22,17 +23,38 @@ export class Fighter {
     this.speedMult = speed;
     this.chin = chin;     // damage taken divisor
     this.maxHp = 140;
+    this.setPowerMove(powerMove);
     this.resetForFight();
+  }
+
+  // def: { name, style, element, power, speed, reach } (see powers.js)
+  setPowerMove(def) {
+    this.powerDef = cleanPower(def);
+    this.powerMove = buildPowerMove(this.powerDef);
+  }
+
+  get powerReady() { return this.meter >= METER_MAX; }
+
+  addMeter(amount, match) {
+    if (this.meter >= METER_MAX) return;
+    this.meter = Math.min(METER_MAX, this.meter + amount);
+    if (this.meter >= METER_MAX && match) match.emit('powerReady', { fighter: this });
   }
 
   resetForFight() {
     this.hp = this.maxHp;
     this.stamina = 100;
-    this.totalKnockdowns = 0;
-    this.roundKnockdowns = 0;
+    this.meter = 0;
     this.attackId = 0;
-    this.stats = { thrown: 0, landed: 0, damage: 0, knockdowns: 0 };
+    this.stats = { thrown: 0, landed: 0, damage: 0, kos: 0, powerLanded: 0 };
     this.resetPosition(0, 0);
+  }
+
+  // Fresh health and stamina for a new round. The power meter carries over.
+  resetForRound(x, z) {
+    this.hp = this.maxHp;
+    this.stamina = 100;
+    this.resetPosition(x, z);
   }
 
   resetPosition(x, z) {
@@ -44,7 +66,7 @@ export class Fighter {
     this.stateT = 0;
     this.move = null;
     this.moveType = null;
-    this.attackResolved = false;
+    this.hitsDone = 0;
     this.buffer = null;
     this.blocking = false;
     this.slipDir = 0;
@@ -70,30 +92,50 @@ export class Fighter {
 
   get slipInvulnerable() { return this.state === 'slip' && this.stateT < SLIP_INVULN; }
 
-  startAttack(type) {
-    const m = MOVES[type];
+  startAttack(type, match) {
+    if (type === 'power') {
+      if (!this.powerReady) return false;
+      this.meter = 0;
+    }
+    const m = type === 'power' ? this.powerMove : MOVES[type];
     this.move = m;
     this.moveType = type;
-    this.attackResolved = false;
+    this.hitsDone = 0;
+    this.connected = false;
     this.stamina = Math.max(0, this.stamina - m.stamina);
     this.attackId++;
     this.stats.thrown++;
     this.setState('attack');
+    if (type === 'power' && match) match.emit('powerStart', { attacker: this, move: m });
+    return true;
+  }
+
+  // When hit number i (0-based) of the current move connects.
+  hitTime(i) {
+    const m = this.move, n = m.hits || 1;
+    return m.windup + m.active * (n === 1 ? (m.hitAt || 0) : i / n);
   }
 
   // Returns the damage actually applied.
-  takeHit(damage, type, fromX, fromZ, counter) {
-    const move = MOVES[type];
+  takeHit(damage, move, fromX, fromZ, counter, type) {
     const dealt = damage / this.chin;
     this.hp -= dealt;
     this.stunTime = move.stun * (counter ? 1.35 : 1);
     this.setState('hitstun');
-    const k = move.push * 6;
-    this.vel.x = fromX * k;
-    this.vel.z = fromZ * k;
+    this.knock(fromX, fromZ, move.push * 6);
     this.hitFlash = 1;
-    this.lastHit = { type, counter };
+    this.lastHit = { type, counter, power: !!move.isPower };
     return dealt;
+  }
+
+  // Knockback along direction (nx, nz): the speed along that line becomes
+  // `speed` (or stays, if already moving away faster), while sideways momentum
+  // is kept, so a fighter hit mid-strafe carries on drifting sideways.
+  knock(nx, nz, speed) {
+    const along = this.vel.x * nx + this.vel.z * nz;
+    const add = Math.max(0, speed - along);
+    this.vel.x += nx * add;
+    this.vel.z += nz * add;
   }
 
   // intent: { moveX, moveY, block, attack, slip }
@@ -116,9 +158,9 @@ export class Fighter {
     switch (this.state) {
       case 'idle': {
         if (this.buffer && !intent.block) {
-          this.startAttack(this.buffer.type);
+          const started = this.startAttack(this.buffer.type, match);
           this.buffer = null;
-          break;
+          if (started) break;
         }
         if (intent.slip && this.slipCD <= 0 && this.stamina >= 6) {
           this.slipDir = intent.slip;
@@ -135,11 +177,18 @@ export class Fighter {
       }
       case 'attack': {
         const m = this.move, t = this.stateT;
-        if (!this.attackResolved && t >= m.windup) {
-          this.attackResolved = true;
+        while (this.hitsDone < (m.hits || 1) && t >= this.hitTime(this.hitsDone)) {
+          this.hitsDone++;
           match.resolveHit(this, opp, m, this.moveType);
+          if (this.state !== 'attack') break; // e.g. the round ended on this hit
         }
-        if (t < m.windup + m.active) { tvx = fx * 1.1; tvz = fz * 1.1; }
+        if (this.state !== 'attack') break;
+        // Step in while striking; power moves can lunge much farther. Don't run
+        // through an opponent who is right on top of us.
+        if (t < m.windup + m.active && (!m.isPower || t >= m.windup * 0.6)) {
+          const k = m.isPower ? m.dash * (dist < 1.1 ? 0.2 : 1) : 1.1;
+          tvx = fx * k; tvz = fz * k;
+        }
         this.stamina += 2 * dt;
         if (t >= m.windup + m.active + m.recovery) this.setState('idle');
         break;
@@ -179,7 +228,7 @@ export class Fighter {
       let diff = target - this.yaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      this.yaw += diff * Math.min(1, dt * 12);
+      this.yaw += diff * (1 - Math.exp(-12 * dt));
     }
     this.stamina = Math.max(0, Math.min(100, this.stamina));
   }

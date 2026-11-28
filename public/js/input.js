@@ -1,34 +1,74 @@
-// Unified input: Xbox controller (standard Gamepad API mapping) + keyboard fallback.
+// Unified input: Xbox controllers (standard Gamepad API mapping) + keyboard.
 //
 // Xbox "standard" mapping:
 //   0 A   1 B   2 X   3 Y   4 LB   5 RB   6 LT   7 RT
 //   8 View   9 Menu   10 LS   11 RS   12-15 D-pad up/down/left/right
 //   axes 0/1 = left stick, 2/3 = right stick
+//
+// `state` merges every device (menus, and the player in 1-player mode).
+// `players[0]` / `players[1]` are the two players' own inputs for 2-player mode:
+//   2+ controllers -> controller 1 vs controller 2
+//   1 controller   -> controller vs keyboard
+//   no controller  -> two players share the keyboard (left half vs right half)
 
-const BTN = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, VIEW: 8, MENU: 9, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
+const BTN = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, VIEW: 8, MENU: 9, LS: 10, RS: 11, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
+const isTyping = (e) => e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA');
 const DEADZONE = 0.22;
 const NAV_REPEAT_DELAY = 0.38;
 const NAV_REPEAT_RATE = 0.12;
 
 // Keys we never want the browser to act on (scrolling, etc.)
-const BLOCKED_KEYS = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab']);
+const BLOCKED_KEYS = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab', 'Quote', 'Slash']);
+
+// Keyboard layouts. `full` is one player on the whole keyboard; `left` and
+// `right` split it so two people can play side by side.
+export const KEYMAPS = {
+  full: {
+    label: '⌨ Keyboard', power: 'U',
+    keys: {
+      up: ['KeyW', 'ArrowUp'], down: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'],
+      jab: ['KeyJ'], cross: ['KeyK'], hook: ['KeyL'], upper: ['KeyI'],
+      block: ['Space', 'ShiftLeft', 'ShiftRight'], slipL: ['KeyQ'], slipR: ['KeyE'], power: ['KeyU'],
+    },
+  },
+  left: {
+    label: '⌨ Keyboard left (WASD)', power: 'V',
+    keys: {
+      up: ['KeyW'], down: ['KeyS'], left: ['KeyA'], right: ['KeyD'],
+      jab: ['KeyF'], cross: ['KeyG'], hook: ['KeyR'], upper: ['KeyT'],
+      block: ['Space', 'ShiftLeft'], slipL: ['KeyQ'], slipR: ['KeyE'], power: ['KeyV'],
+    },
+  },
+  right: {
+    label: '⌨ Keyboard right (arrows)', power: 'Enter',
+    keys: {
+      up: ['ArrowUp'], down: ['ArrowDown'], left: ['ArrowLeft'], right: ['ArrowRight'],
+      jab: ['KeyJ'], cross: ['KeyK'], hook: ['KeyL'], upper: ['KeyI'],
+      block: ['KeyM', 'ShiftRight'], slipL: ['KeyU'], slipR: ['KeyO'], power: ['Enter', 'NumpadEnter'],
+    },
+  },
+};
 
 export class Input {
   constructor() {
     this.keys = new Set();
     this.keysDown = new Set();
-    this.prevButtons = [];
+    this.prevButtons = new Map(); // gamepad index -> last frame's buttons
+    this.pads = [];
     this.pad = null;
     this.padName = '';
     this.justDisconnected = false;
     this.nav = { dir: null, t: 0 };
     this.state = emptyState();
+    this.players = [emptyState(), emptyState()];
+    this.slots = [{ label: '', pad: null }, { label: '', pad: null }];
     this.gamepadBlocked = false;
 
     // Old Xbox Edge: stop the controller from driving a mouse cursor.
     try { if ('gamepadInputEmulation' in navigator) navigator.gamepadInputEmulation = 'gamepad'; } catch { /* ignore */ }
 
     window.addEventListener('keydown', (e) => {
+      if (isTyping(e)) return; // typing a name: the keys belong to the text box
       if (BLOCKED_KEYS.has(e.code)) e.preventDefault();
       if (!e.repeat) this.keysDown.add(e.code);
       this.keys.add(e.code);
@@ -38,7 +78,7 @@ export class Input {
     window.addEventListener('gamepaddisconnected', () => { this.justDisconnected = true; });
   }
 
-  findPad() {
+  findPads() {
     // Embedded views (e.g. VS Code's Simple Browser) can block the Gamepad API
     // and make getGamepads() throw; fall back to keyboard instead of crashing.
     let pads = [];
@@ -46,83 +86,103 @@ export class Input {
       pads = navigator.getGamepads ? navigator.getGamepads() : [];
     } catch {
       this.gamepadBlocked = true;
-      return null;
+      return [];
     }
-    let best = null;
-    for (const p of pads) {
-      if (!p || !p.connected) continue;
-      if (!best || p.mapping === 'standard') best = p;
-      if (p.mapping === 'standard') break;
+    // Some drivers list one controller twice (standard + raw); prefer standard ones.
+    const list = [...pads].filter((p) => p && p.connected);
+    const std = list.filter((p) => p.mapping === 'standard');
+    return (std.length ? std : list).sort((a, b) => a.index - b.index);
+  }
+
+  // One controller's fight + menu buttons for this frame.
+  readPad(pad) {
+    const btns = [];
+    for (let i = 0; i < 17; i++) {
+      const b = pad.buttons[i];
+      btns[i] = !!b && (b.pressed || b.value > 0.5);
     }
-    return best;
+    const prev = this.prevButtons.get(pad.index) || [];
+    this.prevButtons.set(pad.index, btns);
+    const edge = (i) => btns[i] && !prev[i];
+
+    const s = emptyState();
+    const ax = pad.axes[0] || 0, ay = pad.axes[1] || 0;
+    const mag = Math.hypot(ax, ay);
+    if (mag > DEADZONE) {
+      const scale = Math.min(1, (mag - DEADZONE) / (1 - DEADZONE)) / mag;
+      s.moveX = ax * scale;
+      s.moveY = -ay * scale;
+    }
+    if (btns[BTN.LEFT]) s.moveX = -1;
+    if (btns[BTN.RIGHT]) s.moveX = 1;
+    if (btns[BTN.UP]) s.moveY = 1;
+    if (btns[BTN.DOWN]) s.moveY = -1;
+    s.block = btns[BTN.LT] || btns[BTN.RT];
+    s.jab = edge(BTN.A);
+    s.cross = edge(BTN.B);
+    s.hook = edge(BTN.X);
+    s.upper = edge(BTN.Y);
+    s.slipL = edge(BTN.LB);
+    s.slipR = edge(BTN.RB);
+    s.power = edge(BTN.RS);
+    s.pause = edge(BTN.MENU);
+    s.camToggle = edge(BTN.VIEW);
+    s.confirm = edge(BTN.A);
+    s.back = edge(BTN.B);
+    s.anyPress = btns.some((b, i) => b && !prev[i]);
+
+    let dir = null;
+    if (ay < -0.6 || btns[BTN.UP]) dir = 'up';
+    else if (ay > 0.6 || btns[BTN.DOWN]) dir = 'down';
+    else if (ax < -0.6 || btns[BTN.LEFT]) dir = 'left';
+    else if (ax > 0.6 || btns[BTN.RIGHT]) dir = 'right';
+    return { s, dir };
+  }
+
+  // One keyboard layout's fight buttons for this frame.
+  readKeys(map, pressed) {
+    const k = map.keys;
+    const held = (codes) => codes.some((c) => this.keys.has(c));
+    const hit = (codes) => codes.some((c) => pressed.has(c));
+    const s = emptyState();
+    if (held(k.left)) s.moveX = -1;
+    if (held(k.right)) s.moveX = 1;
+    if (held(k.up)) s.moveY = 1;
+    if (held(k.down)) s.moveY = -1;
+    if (s.moveX && s.moveY) { s.moveX *= Math.SQRT1_2; s.moveY *= Math.SQRT1_2; }
+    s.block = held(k.block);
+    s.jab = hit(k.jab);
+    s.cross = hit(k.cross);
+    s.hook = hit(k.hook);
+    s.upper = hit(k.upper);
+    s.slipL = hit(k.slipL);
+    s.slipR = hit(k.slipR);
+    s.power = hit(k.power);
+    return s;
   }
 
   poll(dt) {
-    const pad = this.findPad();
-    this.pad = pad;
-    this.padName = pad ? pad.id : '';
-
-    const btns = [];
-    for (let i = 0; i < 17; i++) {
-      const b = pad && pad.buttons[i];
-      btns[i] = !!b && (b.pressed || b.value > 0.5);
-    }
-    const prev = this.prevButtons;
-    const edge = (i) => btns[i] && !prev[i];
-    this.prevButtons = btns;
+    const pads = this.findPads();
+    this.pads = pads;
+    this.pad = pads[0] || null;
+    this.padName = this.pad ? this.pad.id : '';
+    // Forget controllers that were unplugged.
+    for (const i of [...this.prevButtons.keys()]) if (!pads.some((p) => p.index === i)) this.prevButtons.delete(i);
 
     const kd = this.keysDown;
     this.keysDown = new Set();
     const kEdge = (...c) => c.some((k) => kd.has(k));
-    const kHeld = (...c) => c.some((k) => this.keys.has(k));
+    const padReads = pads.map((p) => this.readPad(p));
 
-    // Movement: left stick (radial deadzone) + WASD / arrows
-    let mx = 0, my = 0;
-    if (pad) {
-      const ax = pad.axes[0] || 0, ay = pad.axes[1] || 0;
-      const mag = Math.hypot(ax, ay);
-      if (mag > DEADZONE) {
-        const scale = Math.min(1, (mag - DEADZONE) / (1 - DEADZONE)) / mag;
-        mx = ax * scale;
-        my = -ay * scale;
-      }
-      if (btns[BTN.LEFT]) mx = -1;
-      if (btns[BTN.RIGHT]) mx = 1;
-      if (btns[BTN.UP]) my = 1;
-      if (btns[BTN.DOWN]) my = -1;
-    }
-    if (kHeld('KeyA', 'ArrowLeft')) mx = -1;
-    if (kHeld('KeyD', 'ArrowRight')) mx = 1;
-    if (kHeld('KeyW', 'ArrowUp')) my = 1;
-    if (kHeld('KeyS', 'ArrowDown')) my = -1;
-    const m = Math.hypot(mx, my);
-    if (m > 1) { mx /= m; my /= m; }
-
-    const s = emptyState();
-    s.moveX = mx;
-    s.moveY = my;
-    s.block = btns[BTN.LT] || btns[BTN.RT] || kHeld('Space', 'ShiftLeft', 'ShiftRight');
-    s.jab = edge(BTN.A) || kEdge('KeyJ');
-    s.cross = edge(BTN.B) || kEdge('KeyK');
-    s.hook = edge(BTN.X) || kEdge('KeyL');
-    s.upper = edge(BTN.Y) || kEdge('KeyI');
-    s.slipL = edge(BTN.LB) || kEdge('KeyQ');
-    s.slipR = edge(BTN.RB) || kEdge('KeyE');
-    s.pause = edge(BTN.MENU) || kEdge('Escape', 'KeyP');
-    s.camToggle = edge(BTN.VIEW) || kEdge('KeyC');
-    s.confirm = edge(BTN.A) || kEdge('Enter', 'Space');
-    s.back = edge(BTN.B) || kEdge('Escape', 'Backspace');
-    s.mash = s.jab || s.cross || s.hook || s.upper || kEdge('Space');
+    // ---- Everything merged: menus, and the player in 1-player mode
+    const s = merge([this.readKeys(KEYMAPS.full, kd), ...padReads.map((r) => r.s)]);
+    s.pause = s.pause || kEdge('Escape', 'KeyP');
+    s.camToggle = s.camToggle || kEdge('KeyC');
+    s.confirm = s.confirm || kEdge('Enter', 'Space');
+    s.back = s.back || kEdge('Escape', 'Backspace');
 
     // Menu navigation with key-repeat style stick handling
-    let dir = null;
-    if (pad) {
-      const ax = pad.axes[0] || 0, ay = pad.axes[1] || 0;
-      if (ay < -0.6 || btns[BTN.UP]) dir = 'up';
-      else if (ay > 0.6 || btns[BTN.DOWN]) dir = 'down';
-      else if (ax < -0.6 || btns[BTN.LEFT]) dir = 'left';
-      else if (ax > 0.6 || btns[BTN.RIGHT]) dir = 'right';
-    }
+    const dir = (padReads.find((r) => r.dir) || {}).dir || null;
     if (dir) {
       if (this.nav.dir !== dir) { this.nav = { dir, t: NAV_REPEAT_DELAY }; s['nav' + cap(dir)] = true; }
       else {
@@ -135,19 +195,49 @@ export class Input {
     if (kEdge('ArrowLeft', 'KeyA')) s.navLeft = true;
     if (kEdge('ArrowRight', 'KeyD')) s.navRight = true;
 
-    s.anyPress = kd.size > 0 || btns.some((b, i) => b && !prev[i]);
+    s.anyPress = s.anyPress || kd.size > 0;
     s.disconnected = this.justDisconnected;
     this.justDisconnected = false;
-
     this.state = s;
+
+    // ---- Each player's own devices, for 2-player mode
+    const padSlot = (i) => ({ label: `🎮 Controller ${i + 1}`, pad: pads[i], power: 'RS', s: padReads[i].s });
+    const keySlot = (name) => ({ label: KEYMAPS[name].label, pad: null, power: KEYMAPS[name].power, s: this.readKeys(KEYMAPS[name], kd) });
+    const slots = pads.length >= 2 ? [padSlot(0), padSlot(1)]
+      : pads.length === 1 ? [padSlot(0), keySlot('full')]
+        : [keySlot('left'), keySlot('right')];
+    this.slots = slots;
+    this.players = slots.map((x) => x.s);
     return s;
   }
 
-  rumble(strong = 0.5, weak = 0.5, ms = 120) {
-    const act = this.pad && this.pad.vibrationActuator;
-    if (!act || !act.playEffect) return;
-    act.playEffect('dual-rumble', { duration: ms, strongMagnitude: strong, weakMagnitude: weak }).catch(() => {});
+  // A short description of who uses what, e.g. for the 2-player status line.
+  get slotSummary() { return this.slots.map((x) => x.label).join('|'); }
+
+  // slot: null rumbles every controller (1 player); 0 / 1 only that player's.
+  rumble(strong = 0.5, weak = 0.5, ms = 120, slot = null) {
+    const targets = slot == null ? this.pads : [this.slots[slot] && this.slots[slot].pad];
+    for (const pad of targets) {
+      const act = pad && pad.vibrationActuator;
+      if (!act || !act.playEffect) continue;
+      act.playEffect('dual-rumble', { duration: ms, strongMagnitude: strong, weakMagnitude: weak }).catch(() => {});
+    }
   }
+}
+
+// Combine several devices' states: any button counts, movement adds up.
+function merge(list) {
+  const s = emptyState();
+  for (const x of list) {
+    for (const k of Object.keys(s)) if (typeof s[k] === 'boolean') s[k] = s[k] || x[k];
+    s.moveX += x.moveX;
+    s.moveY += x.moveY;
+  }
+  s.moveX = Math.max(-1, Math.min(1, s.moveX));
+  s.moveY = Math.max(-1, Math.min(1, s.moveY));
+  const m = Math.hypot(s.moveX, s.moveY);
+  if (m > 1) { s.moveX /= m; s.moveY /= m; }
+  return s;
 }
 
 function cap(s) { return s[0].toUpperCase() + s.slice(1); }
@@ -155,8 +245,8 @@ function cap(s) { return s[0].toUpperCase() + s.slice(1); }
 function emptyState() {
   return {
     moveX: 0, moveY: 0, block: false,
-    jab: false, cross: false, hook: false, upper: false, slipL: false, slipR: false,
-    pause: false, camToggle: false, confirm: false, back: false, mash: false,
+    jab: false, cross: false, hook: false, upper: false, power: false, slipL: false, slipR: false,
+    pause: false, camToggle: false, confirm: false, back: false,
     navUp: false, navDown: false, navLeft: false, navRight: false,
     anyPress: false, disconnected: false,
   };

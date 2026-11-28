@@ -21,6 +21,13 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #05060a; c
 .bar.hp .fill.low { background: linear-gradient(#ff7a5a, #d0200a); animation: pulse 0.6s infinite alternate; }
 .bar.hp .trail { background: #fff8; }
 .bar.st .fill { background: linear-gradient(#ffe680, #e0a000); }
+.bar.pw { height: clamp(6px, 1vh, 12px); margin-top: 0.5vh; border-width: 2px; width: 60%; }
+.side.right .bar.pw { margin-left: auto; }
+.bar.pw .fill { background: linear-gradient(#c8a8ff, #7a3cff); }
+.bar.pw.ready { border-color: var(--pcolor, #fff); box-shadow: 0 0 14px var(--pcolor, #fff); animation: pulse 0.35s infinite alternate; }
+.bar.pw.ready .fill { background: var(--pcolor, #fff); }
+.pwname { font-weight: 800; font-size: clamp(11px, 1.2vw, 18px); text-transform: uppercase; letter-spacing: 0.04em; text-shadow: 0 2px 0 #000; opacity: 0.6; margin-top: 0.3vh; }
+.pwname.ready { opacity: 1; color: var(--pcolor, #fff); }
 .kd { color: var(--gold); font-size: clamp(14px, 2vw, 28px); height: 1.4em; text-shadow: 0 2px 0 #000; }
 .center { text-align: center; min-width: 12vw; }
 #round { font-weight: 800; font-size: clamp(12px, 1.5vw, 22px); opacity: 0.9; }
@@ -28,11 +35,6 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #05060a; c
 #timer.urgent { color: #ff4d4d; animation: pulse 0.5s infinite alternate; }
 @keyframes pulse { to { opacity: 0.55; } }
 
-#getup { position: fixed; bottom: 14vh; left: 50%; transform: translateX(-50%); text-align: center; font-weight: 900;
-  font-size: clamp(20px, 3vw, 48px); text-shadow: 0 3px 0 #000; animation: shakeX 0.15s infinite; }
-#getup .bar { width: 30vw; margin: 1vh auto 0; }
-#getup .bar .fill { background: var(--gold); }
-@keyframes shakeX { 50% { transform: translateX(calc(-50% + 3px)); } }
 
 /* ---------- Banners & popups ---------- */
 #banner, #subbanner { position: fixed; left: 0; right: 0; text-align: center; pointer-events: none; opacity: 0; font-weight: 900; text-transform: uppercase; }
@@ -44,6 +46,7 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #05060a; c
 #banner.fight { color: var(--gold); }
 #banner.ko { color: #ff3b3b; }
 #banner.count { font-size: clamp(80px, 16vw, 260px); }
+#banner.power { color: var(--pcolor, var(--gold)); font-size: clamp(36px, 7vw, 120px); text-shadow: 0 8px 0 #000, 0 0 50px var(--pcolor, #fff); }
 @keyframes slam { from { opacity: 0; transform: scale(2.6); } to { opacity: 1; transform: scale(1); } }
 @keyframes fadein { to { opacity: 1; } }
 
@@ -79,6 +82,22 @@ th, td { padding: 0.6vh 1.5vw; text-align: left; border-bottom: 1px solid #fffff
 th { color: var(--gold); }
 .stats td:not(:first-child), .stats th:not(:first-child) { text-align: center; }
 #result-method { font-size: clamp(16px, 2vw, 30px); font-weight: 700; opacity: 0.9; }
+/* Create Fighter */
+#create { justify-content: flex-start; }
+.panel.create { min-width: min(520px, 92vw); max-width: 600px; max-height: 96vh; overflow-y: auto; }
+.panel.create .menu { gap: 0.5vh; margin: 1vh 0; }
+.panel.create .menu-item { font-size: clamp(14px, 1.6vw, 24px); padding: 0.55vh 1.2vw; }
+.menu-item small { font-size: 0.6em; opacity: 0.75; letter-spacing: 0; }
+.menu-item.selected small { opacity: 0.85; }
+.swatch { display: inline-block; width: 0.9em; height: 0.9em; border: 2px solid #fff; vertical-align: -0.1em; margin-left: 0.3em; }
+.pips { letter-spacing: 0.1em; }
+#create-info { font-size: clamp(12px, 1.3vw, 19px); line-height: 1.4; opacity: 0.9; min-height: 4.5em; }
+#create-info b { color: var(--gold); }
+#text-edit { margin: 1vh 0; display: flex; flex-direction: column; gap: 0.5vh; align-items: center; }
+#text-edit label { font-weight: 800; color: var(--gold); text-transform: uppercase; }
+#text-input { font: inherit; font-weight: 800; font-size: clamp(18px, 2.3vw, 34px); width: 100%; padding: 0.6vh 1vw; text-align: center;
+  background: #000; color: #fff; border: 3px solid var(--gold); outline: none; text-transform: uppercase; }
+#text-edit small { opacity: 0.7; }
 .tips { max-width: 800px; margin: 1vh auto; font-size: clamp(13px, 1.4vw, 22px); opacity: 0.85; line-height: 1.4; }
 
 #pad-status { position: fixed; bottom: var(--safe-y); right: var(--safe-x); font-size: clamp(11px, 1.2vw, 18px); opacity: 0.7; pointer-events: none; }
