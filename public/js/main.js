@@ -12,6 +12,9 @@ import { HDRenderer } from './render/hd.js';
 import { Hub, hubUnlocks, markBeaten } from './game/hub.js';
 import { HubScene } from './render/hubscene.js';
 import { HubUI } from './hubui.js';
+import { Battle } from './game/battle.js';
+import { BattleScene } from './render/battlefield.js';
+import { BattleUI } from './battleui.js';
 
 // ------------------------------------------------------------------ roster
 // Every fighter has a signature power move (see game/powers.js).
@@ -97,6 +100,8 @@ function createRenderer() {
   if (app.match) renderer.setFighters(...app.match.f);
   // Block Street borrows the tier's fighter models, so rebuild it with the new tier.
   if (app.hub) { if (app.hubScene) app.hubScene.dispose(); app.hubScene = new HubScene(renderer, app.hub); }
+  // So does Battlefield mode.
+  if (app.battle) { if (app.battleScene) app.battleScene.dispose(); app.battleScene = new BattleScene(renderer, app.battle); }
 }
 
 function setGraphics(dir) {
@@ -286,6 +291,7 @@ function syncTitleItems() {
 const TITLE_ITEMS = [
   { label: 'Start Fight', action: startFight },
   { label: 'Explore Block Street', action: () => enterHub() },
+  { label: 'Battlefield: 1 vs Army', action: () => startBattle() },
   { label: () => `Players: ${versusMode() ? '2 (Versus)' : '1 (vs CPU)'}`, left: setPlayers, right: setPlayers },
   { label: () => `${versusMode() ? 'P1 Fighter' : 'Fighter'}: ${esc(fighterDef(settings.fighter).name)} ${moveTag(fighterDef(settings.fighter))}`,
     left: () => { settings.fighter = cycle(FIGHTER_CHOICES, settings.fighter, -1); saveSettings(); },
@@ -509,7 +515,9 @@ function onHubEvent(ev) {
 
 function goto(screen) {
   app.screen = screen;
-  ui.show({ title: 'title', controls: 'controls', create: 'create', paused: 'pause', result: 'result', fight: 'none', hub: 'none' }[screen]);
+  ui.show({ title: 'title', controls: 'controls', create: 'create', paused: 'pause', result: 'result', fight: 'none', hub: 'none',
+    battle: 'none', battlePause: 'battle-pause', battleResult: 'battle-result' }[screen]);
+  battleUI.show(screen);
   ui.showHud(screen === 'fight' || screen === 'paused');
   hubUI.show(screen === 'hub');
   if (screen === 'create') {
@@ -542,8 +550,35 @@ function toTitle() {
   app.fromHub = null;
   if (app.hubScene) app.hubScene.dispose();
   app.hub = app.hubScene = null;
+  endBattle();
   app.match = makeMatch(true);
   goto('title');
+}
+
+// ------------------------------------------------------------------ battlefield
+// 1 vs Army (game/battle.js): your fighter, with a sword, against waves of soldiers.
+const battleUI = new BattleUI({
+  ui, sound, input,
+  actions: { resume: () => goto('battle'), retry: () => startBattle(), quit: () => toTitle() },
+});
+
+function startBattle() {
+  sound.unlock();
+  endBattle();
+  ui.clearBanner();
+  app.twoP = false;
+  app.resultT = 2.5;
+  app.battle = new Battle({ heroDef: fighterDef(settings.fighter), heroController: human, difficulty: settings.difficulty });
+  app.battle.on((e, b) => battleUI.onEvent(e, b));
+  app.battleScene = new BattleScene(renderer, app.battle);
+  battleUI.start(app.battle);
+  app.battle.start();
+  goto('battle');
+}
+
+function endBattle() {
+  if (app.battleScene) app.battleScene.dispose();
+  app.battle = app.battleScene = null;
 }
 
 function toggleFullscreen() {
@@ -618,9 +653,27 @@ function frame(now) {
       if (app.screen === 'hub') hubUI.update(app.hub);
       break;
     }
+    case 'battle':
+      if (s.pause || s.disconnected) { goto('battlePause'); break; }
+      app.battle.update(dt);
+      battleUI.update(app.battle);
+      if (app.battle.phase === 'over') {
+        app.resultT -= dt;
+        if (app.resultT <= 0) { battleUI.showResult(app.battle); goto('battleResult'); }
+      }
+      break;
+    case 'battlePause':
+      if (s.pause) { goto('battle'); break; }
+      battleUI.pauseMenu.handle(s);
+      break;
+    case 'battleResult':
+      battleUI.resultMenu.handle(s);
+      if (app.battle) app.battle.update(dt);
+      break;
   }
 
   if (app.screen === 'hub') { app.hubScene.render(dt); return; }
+  if (app.battleScene && app.screen.startsWith('battle')) { app.battleScene.render(app.screen === 'battlePause' ? 0 : dt); return; }
   const mode = app.screen === 'title' || app.screen === 'controls' ? 'orbit' : app.screen === 'create' ? 'side' : app.camMode;
   renderer.render(app.screen === 'paused' ? 0 : dt, { mode, match: app.match });
 }
@@ -637,6 +690,7 @@ function updateFocusOverlay() {
     hadFocus = has;
     focusEl.classList.toggle('hidden', has);
     if (!has && app.screen === 'fight') goto('paused');
+    if (!has && app.screen === 'battle') goto('battlePause');
   }
 }
 focusEl.addEventListener('pointerdown', () => { window.focus(); focusEl.classList.add('hidden'); });
@@ -644,9 +698,11 @@ focusEl.addEventListener('pointerdown', () => { window.focus(); focusEl.classLis
 for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => sound.unlock());
 
 toTitle();
-// Dev shortcut: index.html?autostart jumps straight into a fight (?autostart=2 for 2 players).
+// Dev shortcut: index.html?autostart jumps straight into a fight (?autostart=2 for 2 players,
+// ?autostart=battle for Battlefield mode).
 const auto = new URLSearchParams(location.search).get('autostart');
-if (auto !== null) {
+if (auto === 'battle') startBattle();
+else if (auto !== null) {
   if (auto === '2') settings.players = 2; // this visit only; not saved
   startFight();
 }

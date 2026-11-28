@@ -12,8 +12,10 @@ export const WEAPONS = {
   chair:  { name: 'Folding Chair', icon: '🪑', uses: 3, damage: 1.9,  reach: 0.3,  windup: 1.4,  stun: 1.5, push: 1.6, blockMult: 1.8 },
   hammer: { name: 'Foam Hammer',   icon: '🔨', uses: 5, damage: 1.25, reach: 0.45, windup: 1.1,  stun: 1.0, push: 2.4, blockMult: 1.0 },
   fish:   { name: 'Rubber Fish',   icon: '🐟', uses: 8, damage: 1.15, reach: 0.3,  windup: 0.9,  stun: 1.1, push: 1.1, blockMult: 1.0 },
+  // Everyone's sword in Battlefield mode (game/battle.js). Never drops in a normal fight.
+  sword:  { name: 'Sword', icon: '⚔️', uses: Infinity, damage: 1.5, reach: 0.6, windup: 1.1, stun: 1.1, push: 1.0, blockMult: 1.0, noDrop: true },
 };
-const TYPES = Object.keys(WEAPONS);
+const TYPES = Object.keys(WEAPONS).filter((t) => !WEAPONS[t].noDrop);
 
 const FIRST_DROP = [6, 10];   // seconds into a round before the first weapon falls
 const NEXT_DROP = [9, 15];    // wait after a weapon is picked up, breaks or disappears
