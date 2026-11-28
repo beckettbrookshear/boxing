@@ -868,7 +868,13 @@ export class BlockyRenderer {
       let g = st.floor.get(it.id);
       if (!g) {
         g = new THREE.Group();
-        g.add(this.weaponModel(it.type).clone());
+        // Models have their grip at the origin; center this one over its marker.
+        const model = this.weaponModel(it.type).clone();
+        const box = new THREE.Box3().setFromObject(model), c = box.getCenter(new THREE.Vector3());
+        model.position.set(-c.x, -box.min.y, -c.z);
+        const pivot = new THREE.Group();
+        pivot.add(model);
+        g.add(pivot);
         const ring = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.42, 32).rotateX(-Math.PI / 2),
           new THREE.MeshBasicMaterial({ color: 0xffd23f, transparent: true, opacity: 0.8, depthWrite: false }));
         g.add(ring);

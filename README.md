@@ -153,6 +153,23 @@ the **Fighter** you play as; you can also pick any roster fighter from the same 
 The move data and rules live in `public/js/game/powers.js`, so adding a new style or element starts
 there (plus a pose in `POWER_POSE` in `render/blocky.js`).
 
+## Block Street (exploration)
+
+Choose **Explore Block Street** on the title menu to walk your fighter around the neighborhood
+between fights: the street, the Iron Block Gym, the park, and the alleys and backlots behind the
+buildings.
+
+- **Challenge fighters where they hang out.** Walk up to Brick Malone, Cubic Carl or Voxel Vega and
+  press **A** (Enter) to see their power move and pick a fight. Win, and their marker turns gold.
+  After the fight, **Back to Block Street** puts you right back in front of them.
+- **Find the 6 Golden Blocks.** Each one unlocks a new hair or outfit color in **Create Fighter**.
+  Some are in plain sight; others are tucked down alleys, behind buildings or on top of things.
+- **Ask Coach Cube** (near the start) for a hint about where to look next.
+
+Move with the left stick or WASD; press **B** / Esc to go back to the title. Progress (blocks found,
+fighters beaten) is saved on the device. The layout and rewards live in `public/js/game/hub.js`;
+the 3D scene is `render/hubscene.js`, which reuses the current graphics style's fighter models.
+
 ## Project layout
 
 ```

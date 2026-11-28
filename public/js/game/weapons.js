@@ -22,7 +22,7 @@ const FALL_TIME = 0.7;        // seconds a new weapon takes to fall in
 const FALL_FROM = 6;          // ...from this height
 const PICK_DIST = 0.6;        // how close you need to be to grab one
 const SPAWN_HALF = 2.6;       // weapons land inside this half-width (the arena is 3.55)
-const BIG_HIT = 9;            // damage that knocks a weapon out of your hands
+const BIG_HIT = 12;           // damage that knocks a weapon out of your hands (counters: 8)
 const MAX_FLOOR = 2;
 
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -71,7 +71,7 @@ export class WeaponSystem {
       case 'roundIntro': this.reset(); break;
       case 'hit':
         if (!e.power && e.attacker.weapon) this.wear(e.attacker);
-        if (e.defender.weapon && (e.damage >= BIG_HIT || e.counter || e.power)) this.drop(e.defender, e.attacker);
+        if (e.defender.weapon && (e.power || e.damage >= BIG_HIT || (e.counter && e.damage >= 8))) this.drop(e.defender, e.attacker);
         break;
       case 'block':
         if (!e.power && e.attacker.weapon) this.wear(e.attacker);
@@ -99,8 +99,8 @@ export class WeaponSystem {
     if (this.items.length >= MAX_FLOOR) return;
     const dx = f.pos.x - from.pos.x, dz = f.pos.z - from.pos.z, d = Math.hypot(dx, dz) || 1;
     const lim = SPAWN_HALF + 0.5;
-    const x = Math.max(-lim, Math.min(lim, f.pos.x + (dx / d) * 0.7));
-    const z = Math.max(-lim, Math.min(lim, f.pos.z + (dz / d) * 0.7));
+    const x = Math.max(-lim, Math.min(lim, f.pos.x + (dx / d) * 1.3));
+    const z = Math.max(-lim, Math.min(lim, f.pos.z + (dz / d) * 1.3));
     this.items.push({ id: this.nextId++, type: w.type, uses: w.uses, x, z, y: 1, fall: 0.35, fallFrom: 1, ttl: FLOOR_TIME });
     this.m.emit('weaponDrop', { fighter: f, weapon: w.type });
   }
