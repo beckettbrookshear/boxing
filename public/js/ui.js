@@ -1,5 +1,6 @@
 // HTML overlay: HUD, banners, and controller-navigable menus.
 // Sized for a TV across the room (big text, title-safe margins).
+import { WEAPONS } from './game/weapons.js';
 
 const $ = (id) => document.getElementById(id);
 // Names are typed by players, so escape them before putting them in HTML.
@@ -81,6 +82,10 @@ export class UI {
       $(`p${n}kd`).textContent = '●'.repeat(match.wins[i]) + '○'.repeat(Math.max(0, match.winsNeeded - match.wins[i]));
       $(`p${n}hp`).classList.toggle('low', hp < 30);
       $(`p${n}pw`).style.width = f.meter + '%';
+      // Held weapon (game/weapons.js): name and hits left before it breaks
+      const w = f.weapon && WEAPONS[f.weapon.type];
+      const wText = w ? `${w.icon} ${w.name} ×${f.weapon.uses}` : '';
+      if ($(`p${n}wpn`).textContent !== wText) $(`p${n}wpn`).textContent = wText;
       const ready = f.powerReady;
       if (this.readyShown[i] !== ready) {
         this.readyShown[i] = ready;

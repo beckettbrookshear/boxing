@@ -1,6 +1,7 @@
 // Fighter simulation. Pure game logic: no rendering code lives here, so the
 // graphics layer can be swapped (blocky -> high detail) without touching gameplay.
 import { buildPowerMove, cleanPower, METER_MAX } from './powers.js';
+import { armed } from './weapons.js';
 
 export const MOVES = {
   //        windup  active  recovery  dmg  stamina reach  stun   push  blockMult
@@ -97,7 +98,9 @@ export class Fighter {
       if (!this.powerReady) return false;
       this.meter = 0;
     }
-    const m = type === 'power' ? this.powerMove : MOVES[type];
+    let m = type === 'power' ? this.powerMove : MOVES[type];
+    // Holding a weapon (game/weapons.js): punches become weapon swings.
+    if (this.weapon && type !== 'power') m = armed(m, this.weapon.type);
     this.move = m;
     this.moveType = type;
     this.hitsDone = 0;

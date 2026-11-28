@@ -122,3 +122,6 @@ th { color: var(--gold); }
 }
 
 #fatal { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 24px; padding: 10vw; text-align: center; background: #000; }
+
+/* Held weapon under each health bar (game/weapons.js) */
+.wpn { font-size: clamp(12px, 1.5vw, 22px); font-weight: 800; color: #ffd23f; text-shadow: 0 2px 0 #000; min-height: 1.3em; }

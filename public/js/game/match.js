@@ -1,6 +1,7 @@
 // Match rules: best-of-N rounds, clock, hit resolution. Empty a health bar to
 // win the round by K.O.; when time runs out, more health left wins it.
 import { MOVES } from './fighter.js';
+import { WeaponSystem } from './weapons.js';
 
 export const ARENA_HALF = 3.55;  // playable half-width inside the arena barrier
 const MIN_SEP = 0.95;
@@ -34,7 +35,8 @@ class IntentLatch {
 
 export class Match {
   // rounds: "best of" this many (3 = first to win 2 rounds).
-  constructor({ fighters, controllers, rounds = 3, roundTime = 60, demo = false }) {
+  // weapons: drop weapon pickups into the arena (game/weapons.js); match.weapons is null without them.
+  constructor({ fighters, controllers, rounds = 3, roundTime = 60, demo = false, weapons = false }) {
     this.f = fighters;          // [player side, opponent side]
     this.c = controllers;
     this.rounds = rounds;
@@ -49,6 +51,7 @@ export class Match {
     this.timeScale = 1;
     this.acc = 0;
     this.latch = [new IntentLatch(), new IntentLatch()];
+    this.weapons = weapons ? new WeaponSystem(this) : null;
   }
 
   // Human controllers are read once per frame (that's when input changes);
@@ -143,6 +146,7 @@ export class Match {
     a.update(dt, ia, b, this);
     b.update(dt, ib, a, this);
     this.constrain();
+    if (this.weapons) this.weapons.step(dt);
   }
 
   // Keep the fighters apart and inside the arena barrier. Both are real contacts:

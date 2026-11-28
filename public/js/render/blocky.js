@@ -529,8 +529,11 @@ export class BlockyRenderer {
     const torso = new THREE.Group();
     torso.position.y = WAIST_Y;
     body.add(torso);
-    box(0.5, 0.32, 0.28, skin, torso, 0, 0.16, 0);
-    box(0.62, 0.3, 0.32, skin, torso, 0, 0.44, 0);
+    // Short-sleeved shirt in the fighter's kit color
+    const shirt = mat(c.shirt ?? c.trunks, { roughness: 0.85 });
+    box(0.5, 0.32, 0.28, shirt, torso, 0, 0.16, 0);
+    box(0.62, 0.3, 0.32, shirt, torso, 0, 0.44, 0);
+    box(0.2, 0.03, 0.2, white, torso, 0, 0.6, 0); // collar
 
     // Head
     const head = new THREE.Group();
@@ -545,14 +548,16 @@ export class BlockyRenderer {
 
     // Arms (upper + fore segments stretched between points) and wrapped fists
     const seg = () => { const m = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 1), skin); m.castShadow = true; torso.add(m); return m; };
+    // Sleeve: rides on the upper arm (which placeSeg stretches along z), covering its top 40%
+    const sleeve = (arm) => { const s = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.17, 0.4), shirt); s.position.z = -0.3; s.castShadow = true; arm.add(s); return arm; };
     const arms = ['L', 'R'].map((hand) => {
       const g = box(0.18, 0.18, 0.2, glove, torso);
       box(0.15, 0.15, 0.12, glove, g, 0, 0, -0.15); // wrapped wrist
-      return { hand, upper: seg(), fore: seg(), glove: g, cur: (hand === 'L' ? POSE.guardL : POSE.guardR).clone() };
+      return { hand, upper: sleeve(seg()), fore: seg(), glove: g, cur: (hand === 'L' ? POSE.guardL : POSE.guardR).clone() };
     });
 
     const model = {
-      root, body, torso, head, legs, legParts, arms, mats, hitMats: [skin, trunks], gloveMat: glove,
+      root, body, torso, head, legs, legParts, arms, mats, hitMats: [skin, shirt, trunks], gloveMat: glove,
       walk: 0, fallen: 0, dw: 0, lean: 0, twist: 0, headX: 0, headY: 0, slip: 0, dip: 0,
       dispose() { root.traverse((o) => o.geometry && o.geometry.dispose()); mats.forEach((m) => m.dispose()); },
     };
@@ -719,6 +724,12 @@ export class BlockyRenderer {
   // Visual reaction to gameplay events
   effect(e) {
     if (!this.fighters) return;
+    if (e.type === 'weaponBreak' || e.type === 'weaponDrop') {
+      const at = this.headWorld(this.fighters.indexOf(e.fighter)).add(v(0, -0.2, 0));
+      this.burst(at, e.type === 'weaponBreak' ? 30 : 10, 4);
+      if (e.type === 'weaponBreak') this.shake = Math.max(this.shake, 0.15);
+      return;
+    }
     if (e.type === 'powerStart') {
       const i = this.fighters.indexOf(e.attacker);
       const chest = this.headWorld(i).add(v(0, -0.45, 0));
@@ -808,7 +819,98 @@ export class BlockyRenderer {
     this.updateCrowd(dt);
     this.updateCamera(dt, mode, match);
     this.updatePowerFx(dt);
+    this.updateWeapons(match);
     this.draw();
+  }
+
+  // ---------------------------------------------------------------- weapons
+  // One model per weapon type, grip at the origin, pointing up +Y. Floor pickups
+  // and held weapons are clones (they share geometry and materials).
+  weaponModel(type) {
+    this.weaponProtos = this.weaponProtos || {};
+    if (this.weaponProtos[type]) return this.weaponProtos[type];
+    const g = new THREE.Group();
+    const std = (color, extra) => new THREE.MeshStandardMaterial({ color, roughness: 0.5, ...extra });
+    const add = (geo, mat, x = 0, y = 0, z = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; g.add(m); return m; };
+    if (type === 'bat') {
+      const wood = std(0xc89a5a, { roughness: 0.6 });
+      add(new THREE.CylinderGeometry(0.024, 0.022, 0.3, 10), std(0x222222), 0, 0.12, 0); // taped grip
+      add(new THREE.CylinderGeometry(0.055, 0.03, 0.5, 12), wood, 0, 0.52, 0);
+      add(new THREE.SphereGeometry(0.055, 12, 8), wood, 0, 0.77, 0);
+    } else if (type === 'chair') {
+      // Folding chair swung by its back leg
+      const metal = std(0x8a9098, { metalness: 0.7, roughness: 0.35 });
+      for (const [x, z] of [[-0.16, -0.16], [0.16, -0.16], [-0.16, 0.16], [0.16, 0.16]]) add(new THREE.BoxGeometry(0.03, 0.45, 0.03), metal, x + 0.16, 0.22, z + 0.16);
+      add(new THREE.BoxGeometry(0.38, 0.04, 0.38), std(0x303438), 0.16, 0.46, 0.16);
+      add(new THREE.BoxGeometry(0.38, 0.3, 0.03), std(0x303438), 0.16, 0.66, 0.01);
+    } else if (type === 'hammer') {
+      add(new THREE.CylinderGeometry(0.03, 0.03, 0.6, 10), std(0xf0c020), 0, 0.3, 0);
+      const head = add(new THREE.CylinderGeometry(0.13, 0.13, 0.36, 16), std(0xe03a5a, { roughness: 0.8 }), 0, 0.7, 0);
+      head.rotation.z = Math.PI / 2;
+    } else {
+      // Rubber fish, held by the tail
+      const rubber = std(0xff8a20, { roughness: 0.3 });
+      add(new THREE.ConeGeometry(0.08, 0.12, 4), rubber, 0, 0.04, 0).rotation.x = Math.PI;
+      add(new THREE.SphereGeometry(0.1, 14, 10), rubber, 0, 0.32, 0).scale.set(0.7, 2.3, 1);
+      for (const s of [-1, 1]) add(new THREE.SphereGeometry(0.018, 8, 6), std(0x111111), s * 0.06, 0.5, 0.04);
+    }
+    this.weaponProtos[type] = g;
+    return g;
+  }
+
+  updateWeapons(match) {
+    const ws = match && match.weapons;
+    const st = this.weaponState || (this.weaponState = { floor: new Map(), held: [null, null] });
+    // Pickups on the floor: spin and bob above a glowing marker.
+    const live = new Set();
+    for (const it of ws ? ws.items : []) {
+      live.add(it.id);
+      let g = st.floor.get(it.id);
+      if (!g) {
+        g = new THREE.Group();
+        g.add(this.weaponModel(it.type).clone());
+        const ring = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.42, 32).rotateX(-Math.PI / 2),
+          new THREE.MeshBasicMaterial({ color: 0xffd23f, transparent: true, opacity: 0.8, depthWrite: false }));
+        g.add(ring);
+        g.userData.ring = ring;
+        this.scene.add(g);
+        st.floor.set(it.id, g);
+      }
+      const landed = it.fall <= 0;
+      const item = g.children[0];
+      g.position.set(it.x, 0, it.z);
+      item.position.y = it.y + (landed ? 0.25 + Math.sin(this.time * 3 + it.id) * 0.06 : 0.25);
+      item.rotation.y = this.time * 1.8 + it.id;
+      item.rotation.z = landed ? 0.35 : this.time * 9; // tumbles while falling
+      const ring = g.userData.ring;
+      ring.position.y = 0.02;
+      ring.visible = landed;
+      // Blink when it is about to disappear
+      ring.material.opacity = it.ttl < 3 ? (Math.sin(this.time * 18) > 0 ? 0.9 : 0.15) : 0.55 + 0.3 * Math.sin(this.time * 4);
+    }
+    for (const [id, g] of st.floor) {
+      if (live.has(id)) continue;
+      this.scene.remove(g);
+      g.userData.ring.geometry.dispose();
+      g.userData.ring.material.dispose();
+      st.floor.delete(id);
+    }
+
+    // Held weapons ride in the striking hand (right hand when idle).
+    (this.fighters || []).forEach((f, i) => {
+      const want = ws && f.weapon ? f.weapon.type : null;
+      let h = st.held[i];
+      if (h && (h.type !== want || h.model !== this.models[i])) { h.mesh.removeFromParent(); st.held[i] = h = null; }
+      if (!want) return;
+      if (!h) {
+        const mesh = this.weaponModel(want).clone();
+        mesh.rotation.x = 0.7; // up and forward, ready to swing
+        st.held[i] = h = { type: want, model: this.models[i], mesh };
+      }
+      const hand = f.state === 'attack' && f.move && !f.move.isPower && f.move.hand === 'L' ? 'L' : 'R';
+      const arm = this.models[i].arms.find((a) => a.hand === hand);
+      if (arm && h.mesh.parent !== arm.glove) arm.glove.add(h.mesh);
+    });
   }
 
   // Subclasses can override to draw through a post-processing pipeline.

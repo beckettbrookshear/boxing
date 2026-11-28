@@ -31,7 +31,7 @@ export const STYLES = {
     windup: 0.48, active: 0.14, recovery: 0.5, damage: 30, reach: 2.1, stun: 0.8, push: 1.4, blockMult: 0.55, hand: 'L', hits: 1, dash: 1.0,
   },
   comet: {
-    label: 'Comet Dash', desc: 'Rocket across the ring into a straight right.',
+    label: 'Comet Dash', desc: 'Rocket across the arena into a straight right.',
     windup: 0.28, active: 0.3, recovery: 0.55, damage: 28, reach: 1.9, stun: 0.75, push: 1.2, blockMult: 0.45, hand: 'R', hits: 1, dash: 7, hitAt: 0.7,
   },
 };

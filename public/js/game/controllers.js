@@ -57,7 +57,7 @@ export class AIController {
     this.punishedId = -1;
   }
 
-  getIntent(me, opp, dt) {
+  getIntent(me, opp, dt, match) {
     const c = this.cfg;
     const intent = { moveX: 0, moveY: 0, block: false, attack: null, slip: 0 };
     const dx = opp.pos.x - me.pos.x, dz = opp.pos.z - me.pos.z;
@@ -123,6 +123,21 @@ export class AIController {
       const rx = -fz, rz = fx;
       const side = -(me.pos.x * rx + me.pos.z * rz);
       intent.moveX = Math.sign(side || 1) * 0.9;
+    }
+
+    // --- Weapons: go and grab one lying nearby (game/weapons.js) ---
+    const it = match && match.weapons && !me.weapon ? match.weapons.nearest(me) : null;
+    if (it) {
+      // Decide once per weapon whether it's worth going for.
+      if (this.weaponFor !== it.id) { this.weaponFor = it.id; this.wantWeapon = Math.random() < 0.3 + 0.6 * c.aggression; }
+      const wx = it.x - me.pos.x, wz = it.z - me.pos.z, wd = Math.hypot(wx, wz) || 1;
+      if (this.wantWeapon && wd < 4 && this.blockT <= 0) {
+        // Movement is relative to facing the opponent: forward and right.
+        const fx = dx / (dist || 1), fz = dz / (dist || 1);
+        intent.moveY = (wx * fx + wz * fz) / wd;
+        intent.moveX = (wx * -fz + wz * fx) / wd;
+        intent.block = false;
+      }
     }
     return intent;
   }
