@@ -122,3 +122,10 @@ th { color: var(--gold); }
 }
 
 #fatal { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 24px; padding: 10vw; text-align: center; background: #000; }
+
+/* 2-on-1: player 2's smaller bars under player 1's */
+.side .mini { margin-top: 1.2vh; width: 78%; }
+.side .mini.hidden { display: none; }
+.side .mini .name { font-size: 0.8em; }
+.side .mini .bar.hp { height: 0.9em; }
+.name.out { opacity: 0.45; text-decoration: line-through; }

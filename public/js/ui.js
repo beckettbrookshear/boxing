@@ -51,7 +51,7 @@ export class UI {
     this.sub = $('subbanner');
     this.popups = $('popups');
     this.bannerTimer = null;
-    this.trail = [100, 100];
+    this.trail = [100, 100, 100];
   }
 
   show(id) {
@@ -60,25 +60,31 @@ export class UI {
 
   showHud(on) { this.hud.classList.toggle('hidden', !on); }
 
-  setNames(a, b, twoPlayer = false) {
+  // HUD slots: p1 = left (player 1), p2 = right (opponent), p3 = player 2's
+  // smaller bars under player 1's in 2-on-1 (fighter f[2]).
+  setNames(match, twoPlayer = false) {
+    const [a, b, c] = match.f;
     $('p1name').textContent = twoPlayer ? `P1 · ${a.name}` : a.name;
-    $('p2name').textContent = twoPlayer ? `${b.name} · P2` : b.name;
-    [a, b].forEach((f, i) => {
+    $('p2name').textContent = twoPlayer && !c ? `${b.name} · P2` : b.name;
+    $('p3side').classList.toggle('hidden', !c);
+    if (c) $('p3name').textContent = `P2 · ${c.name}`;
+    match.f.forEach((f, i) => {
       for (const el of [$(`p${i + 1}pw`).parentElement, $(`p${i + 1}pwname`)]) el.style.setProperty('--pcolor', hex(f.powerMove.color));
     });
-    this.readyShown = [null, null];
+    this.readyShown = [null, null, null];
   }
 
   updateHud(match) {
-    const [a, b] = match.f;
-    [a, b].forEach((f, i) => {
+    match.f.forEach((f, i) => {
       const hp = Math.max(0, f.hp) / f.maxHp * 100;
       this.trail[i] = Math.max(hp, this.trail[i] - 0.4);
       const n = i + 1;
       $(`p${n}hp`).style.width = hp + '%';
       $(`p${n}trail`).style.width = this.trail[i] + '%';
       $(`p${n}st`).style.width = f.stamina + '%';
-      $(`p${n}kd`).textContent = '●'.repeat(match.wins[i]) + '○'.repeat(Math.max(0, match.winsNeeded - match.wins[i]));
+      const team = match.teams[i];
+      if (i < 2) $(`p${n}kd`).textContent = '●'.repeat(match.wins[team]) + '○'.repeat(Math.max(0, match.winsNeeded - match.wins[team]));
+      $(`p${n}name`).classList.toggle('out', f.isOut || f.state === 'ko');
       $(`p${n}hp`).classList.toggle('low', hp < 30);
       $(`p${n}pw`).style.width = f.meter + '%';
       const ready = f.powerReady;
@@ -96,7 +102,7 @@ export class UI {
     $('round').textContent = `ROUND ${match.round}`;
   }
 
-  resetTrail() { this.trail = [100, 100]; }
+  resetTrail() { this.trail = [100, 100, 100]; }
 
   flash(text, sub = '', ms = 1400, cls = '') {
     clearTimeout(this.bannerTimer);
@@ -134,19 +140,24 @@ export class UI {
   }
 
   // twoPlayer: announce the winning player instead of "YOU WIN / YOU LOSE".
+  // In 2-on-1 the columns are player 1, player 2, and the boss.
   showResult(match, playerIndex = 0, twoPlayer = false) {
     const r = match.result;
     const me = match.f[playerIndex], them = match.f[1 - playerIndex];
+    const team = match.handicap;
     let title;
     if (!r.winner) title = 'DRAW';
+    else if (team) title = r.team === 0 ? 'PLAYERS WIN!' : 'THE BOSS WINS';
     else if (twoPlayer) title = `PLAYER ${match.f.indexOf(r.winner) + 1} WINS!`;
     else title = r.winner === me ? 'YOU WIN!' : 'YOU LOSE';
     $('result-title').textContent = title;
-    $('result-title').className = !r.winner ? '' : twoPlayer || r.winner === me ? 'win' : 'lose';
+    $('result-title').className = !r.winner ? '' : twoPlayer || r.team === 0 ? 'win' : 'lose';
     const how = r.method === 'KO' ? `Rounds ${r.detail} · K.O. in round ${r.round}, ${fmt(r.time)}`
+      : r.method === 'Ring Out' ? `Rounds ${r.detail} · ring out in round ${r.round}, ${fmt(r.time)}`
       : r.method === 'Time' ? `Rounds ${r.detail} · won on time in round ${r.round}`
       : `Rounds ${r.detail}`;
     $('result-method').textContent = how;
+    if (team) return this.teamResult(match);
 
     const acc = (f) => f.stats.thrown ? Math.round(f.stats.landed / f.stats.thrown * 100) : 0;
     const rows = [
@@ -158,13 +169,35 @@ export class UI {
       ['Power moves landed', me.stats.powerLanded, them.stats.powerLanded],
       ['K.O.s', me.stats.kos, them.stats.kos],
     ];
-    const mark = (log, side) => (log.winner === side || log.winner === -1 ? (log.how === 'KO' ? 'K.O.' : log.how === 'Draw' ? 'Draw' : 'Time') + (log.perfect && log.winner === side ? ' ★' : '') : '–');
+    const mark = (log, side) => (log.winner === side || log.winner === -1 ? (log.how === 'KO' ? 'K.O.' : log.how) + (log.perfect && log.winner === side ? ' ★' : '') : '–');
     match.roundLog.forEach((log, i) => rows.push([`Round ${i + 1}`, mark(log, playerIndex), mark(log, 1 - playerIndex)]));
     $('result-stats').innerHTML =
       `<tr><th></th><th>${esc(me.name)}</th><th>${esc(them.name)}</th></tr>` +
       rows.map(([k, x, y]) => `<tr><td>${k}</td><td>${x}</td><td>${y}</td></tr>`).join('');
   }
 }
+
+// 2-on-1 result table: P1 | P2 | Boss
+UI.prototype.teamResult = function (match) {
+  const cols = [match.f[0], match.f[2], match.f[1]];
+  const acc = (f) => f.stats.thrown ? Math.round(f.stats.landed / f.stats.thrown * 100) : 0;
+  const rows = [
+    ['Attacks landed', ...cols.map((f) => f.stats.landed)],
+    ['Attacks thrown', ...cols.map((f) => f.stats.thrown)],
+    ['Accuracy', ...cols.map((f) => acc(f) + '%')],
+    ['Damage dealt', ...cols.map((f) => Math.round(f.stats.damage))],
+    ['Power moves landed', ...cols.map((f) => f.stats.powerLanded)],
+    ['K.O.s / ring outs', ...cols.map((f) => f.stats.kos)],
+  ];
+  const tag = (log) => (log.how === 'KO' ? 'K.O.' : log.how === 'Draw' ? 'Draw' : log.how);
+  match.roundLog.forEach((log, i) => {
+    const p = log.winner === 0 || log.winner === -1 ? tag(log) : '–';
+    rows.push([`Round ${i + 1}`, p, p, log.winner === 1 || log.winner === -1 ? tag(log) : '–']);
+  });
+  $('result-stats').innerHTML =
+    `<tr><th></th>${cols.map((f, i) => `<th>${i < 2 ? `P${i + 1} · ` : ''}${esc(f.name)}</th>`).join('')}</tr>` +
+    rows.map((row) => `<tr>${row.map((x, i) => `<td>${x}</td>`).join('')}</tr>`).join('');
+};
 
 function fmt(s) {
   s = Math.max(0, Math.floor(s));

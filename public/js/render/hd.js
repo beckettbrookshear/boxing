@@ -263,8 +263,8 @@ export class HDRenderer extends SmoothRenderer {
 
   draw() { this.composer.render(); }
 
-  setFighters(a, b) {
-    super.setFighters(a, b);
+  setFighters(...fighters) {
+    super.setFighters(...fighters);
     for (const m of this.models) this.scene.add(m.blob);
   }
 
@@ -481,6 +481,7 @@ export class HDRenderer extends SmoothRenderer {
 
     m.torso.getWorldPosition(_t);
     m.blob.position.set(_t.x, 0.004, _t.z);
+    m.blob.visible = !f.isOut; // no shadow on the mat once they've gone over the edge
     m.blob.scale.setScalar(1 + m.fallen * 0.9);
   }
 }

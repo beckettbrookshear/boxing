@@ -69,7 +69,7 @@ export class SmoothRenderer extends BlockyRenderer {
     };
 
     // Polished arena floor
-    add(new THREE.BoxGeometry(60, 0.2, 60), std(0x101115, { roughness: 0.35, metalness: 0.2 }), 0, -0.9, 0, false);
+    this.floor = add(new THREE.BoxGeometry(60, 0.2, 60), std(0x101115, { roughness: 0.35, metalness: 0.2 }), 0, -0.9, 0, false);
 
     // Arena platform with printed skirt
     const skirt = std(0xffffff, { map: this.skirtTexture(), roughness: 0.6 });

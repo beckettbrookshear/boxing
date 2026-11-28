@@ -13,7 +13,9 @@ export const WAIST_Y = 1.05;
 
 export const POSE = {
   guardL: v(-0.2, 0.52, 0.34), guardR: v(0.2, 0.46, 0.3),
-  blockL: v(-0.11, 0.72, 0.3), blockR: v(0.11, 0.72, 0.3),
+  blockL: v(-0.11, 0.72, 0.3), blockR: v(0.11, 0.72, 0.3),       // high guard: gloves in front of the face
+  sideL: v(-0.3, 0.8, 0.12), sideR: v(0.3, 0.8, 0.12),            // side guard: gloves at the temples, elbows out
+  lowL: v(-0.15, 0.2, 0.36), lowR: v(0.15, 0.24, 0.36),           // low guard: gloves down over the body
   winL: v(-0.32, 1.25, 0.1), winR: v(0.32, 1.25, 0.1),
   shoulderL: v(-0.34, 0.52, 0), shoulderR: v(0.34, 0.52, 0),
 };
@@ -123,6 +125,7 @@ export class BlockyRenderer {
     // Floor
     const floor = new THREE.Mesh(new THREE.BoxGeometry(60, 0.2, 60), std(0x111216));
     floor.position.y = -0.9;
+    this.floor = floor;
     floor.receiveShadow = true;
     s.add(floor);
 
@@ -179,7 +182,10 @@ export class BlockyRenderer {
   // standing where the fighters' bodies meet the arena limit (ARENA_HALF in match.js).
   // box(w, h, d) makes the pillar shapes; std(color, extra) makes materials.
   buildBarrier(box, std) {
-    const s = this.scene;
+    // Grouped so setArena('platform') can take the whole barrier away.
+    const s = new THREE.Group();
+    this.barrier = s;
+    this.scene.add(s);
     const E = 4.2;
     const corners = [[-E, -E], [E, -E], [E, E], [-E, E]];
     // Red and blue sides for the two fighters; gold on the neutral corners.
@@ -479,11 +485,52 @@ export class BlockyRenderer {
   }
 
   // ---------------------------------------------------------------- fighters
-  setFighters(a, b) {
+  // Any number of fighters (2, or 3 for a 2-on-1). The first two face each other.
+  setFighters(...fighters) {
     for (const m of this.models) { this.scene.remove(m.root); m.dispose(); }
-    this.fighters = [a, b];
-    this.models = [this.buildFighter(a), this.buildFighter(b)];
+    this.fighters = fighters;
+    this.models = fighters.map((f) => this.buildFighter(f));
     for (const m of this.models) this.scene.add(m.root);
+  }
+
+  // 'barrier': the energy wall around the edge. 'platform': no wall, the mat
+  // is a raised stage over a deep drop (fighters can be knocked off it).
+  setArena(kind) {
+    const platform = kind === 'platform';
+    if (platform && !this.platform) this.buildPlatform();
+    if (this.barrier) this.barrier.visible = !platform;
+    if (this.platform) this.platform.visible = platform;
+    if (this.floor) {
+      if (this.floorY == null) this.floorY = this.floor.position.y;
+      this.floor.position.y = platform ? -16 : this.floorY;
+    }
+    this.arenaKind = kind;
+  }
+
+  // A tall column under the arena (so it reads as a stage over a drop) and a
+  // glowing warning strip along the edge.
+  buildPlatform() {
+    const g = new THREE.Group();
+    const column = new THREE.Mesh(new THREE.BoxGeometry(9.2, 14, 9.2),
+      new THREE.MeshStandardMaterial({ color: 0x1b2340, roughness: 0.7, metalness: 0.2 }));
+    column.position.y = -7.85;
+    g.add(column);
+    const rim = new THREE.MeshBasicMaterial({ color: 0xffb020 });
+    const E = 4.52;
+    for (const [w, d, x, z] of [[2 * E, 0.08, 0, E], [2 * E, 0.08, 0, -E], [0.08, 2 * E, E, 0], [0.08, 2 * E, -E, 0]]) {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(w, 0.03, d), rim);
+      strip.position.set(x, 0.015, z);
+      g.add(strip);
+    }
+    // Light strips running down the column's corners
+    const glow = new THREE.MeshBasicMaterial({ color: 0x3b7bff });
+    for (const [x, z] of [[-4.6, -4.6], [4.6, -4.6], [4.6, 4.6], [-4.6, 4.6]]) {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 14, 0.08), glow);
+      bar.position.set(x, -7.85, z);
+      g.add(bar);
+    }
+    this.platform = g;
+    this.scene.add(g);
   }
 
   buildFighter(f) {
@@ -595,8 +642,10 @@ export class BlockyRenderer {
 
   poseFighter(m, f, dt, match) {
     const t = f.time;
+    m.root.visible = f.state !== 'out';
     m.root.position.set(f.pos.x, 0, f.pos.z);
     m.root.rotation.y = f.yaw;
+    m.root.scale.setScalar(f.scale || 1);
 
     // Defaults
     let L = POSE.guardL, R = POSE.guardR;
@@ -629,7 +678,13 @@ export class BlockyRenderer {
       snap = true;
       snapHand = mp.hand;
     } else if (f.blocking) {
-      L = POSE.blockL; R = POSE.blockR; lean = 0.18; dip = 0.04;
+      if (f.guard === 'low') { L = POSE.lowL; R = POSE.lowR; lean = 0.32; dip = 0.12; }
+      else if (f.guard === 'side') { L = POSE.sideL; R = POSE.sideR; lean = 0.1; dip = 0.06; }
+      else { L = POSE.blockL; R = POSE.blockR; lean = 0.18; dip = 0.04; }
+    } else if (f.state === 'fall') {
+      // Arms flailing as they go over the edge
+      const w = Math.sin(t * 22) * 0.25;
+      L = v(-0.55, 1.1 + w, 0.1); R = v(0.55, 1.1 - w, 0.1); lean = -0.5; headX = -0.4;
     } else if (f.state === 'slip') {
       const k = Math.sin(Math.PI * clamp01(f.stateT / 0.32));
       slip = -f.slipDir * 0.45 * k; dip = 0.18 * k;
@@ -637,7 +692,7 @@ export class BlockyRenderer {
       const k = clamp01(1 - f.stateT / Math.max(0.01, f.stunTime));
       const type = f.lastHit.type;
       const big = f.lastHit.power;
-      headX = -(type === 'upper' || big ? 0.85 : 0.45) * k;
+      headX = (type === 'parried' ? -0.2 : -(type === 'upper' || big ? 0.85 : 0.45)) * k;
       lean = (big ? -0.42 : -0.25) * k;
       if (type === 'hook') headY = 0.6 * k;
       L = POSE.guardL.clone().add(v(-0.1, -0.15, -0.1));
@@ -671,9 +726,10 @@ export class BlockyRenderer {
     const live = 1 - m.dw; // 1 = on their feet
     m.fallen = clamp01(-P.pitch / 1.5);
 
-    m.root.rotation.x = 0;
+    // Falling off a platform: drop and tip over backward.
+    m.root.rotation.x = f.state === 'fall' ? Math.max(-1.3, f.fallY * 0.5) : 0;
     m.root.rotation.y = f.yaw + spin;
-    m.root.position.y = jump;
+    m.root.position.y = jump + (f.fallY || 0);
 
     m.lean = damp(m.lean, lean, downish ? 10 : 16, dt);
     m.twist = damp(m.twist, twist, snap ? 30 : 14, dt);
@@ -752,6 +808,16 @@ export class BlockyRenderer {
       const i = this.fighters.indexOf(e.defender);
       this.burst(this.headWorld(i).add(v(0, -0.15, 0)), 5, 2);
       this.shake = Math.max(this.shake, 0.03);
+    } else if (e.type === 'parry') {
+      const i = this.fighters.indexOf(e.defender);
+      const at = this.headWorld(i).add(v(0, -0.1, 0));
+      this.sparks(at, 0xffffff, 22, 4.5, { life: 0.3, grav: 2 });
+      this.shockwave(at, 0xfff2a0, { dur: 0.25, grow: 4 });
+      this.shake = Math.max(this.shake, 0.12);
+      this.excitement = Math.min(1, this.excitement + 0.3);
+    } else if (e.type === 'ringOut') {
+      this.shake = Math.max(this.shake, 0.25);
+      this.excitement = 1;
     } else if (e.type === 'ko') {
       this.shake = 0.4;
       this.excitement = 1;
@@ -781,8 +847,13 @@ export class BlockyRenderer {
         pos = v(mx + Math.sin(ang) * 5, 2.6, mz + Math.cos(ang) * 5);
         look = v(mx, 1.2, mz);
       } else if (mode === 'side') {
-        const mx = (ax + bx) / 2, mz = (az + bz) / 2;
-        const dist = 4.5 + d * 0.6;
+        // Frame everyone still on the mat (2-on-1 has a third fighter).
+        const on = this.fighters.filter((f) => !f.isOut);
+        const list = on.length ? on : [a, b];
+        const mx = list.reduce((s, f) => s + f.pos.x, 0) / list.length;
+        const mz = list.reduce((s, f) => s + f.pos.z, 0) / list.length;
+        const spread = Math.max(d, ...list.map((f) => 2 * Math.hypot(f.pos.x - mx, f.pos.z - mz)));
+        const dist = 4.5 + spread * 0.6;
         pos = v(mx - rx * dist, 2.3, mz - rz * dist);
         look = v(mx, 1.25, mz);
       } else {

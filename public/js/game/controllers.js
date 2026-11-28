@@ -1,6 +1,7 @@
 // Controllers turn "who is driving this fighter" into an intent each frame.
 // HumanController reads the gamepad/keyboard, AIController thinks for itself.
 // A future NetworkController (online play) would plug in the same way.
+import { lineOf, LINES } from './fighter.js';
 
 // slot: null = every device (1 player); 0 / 1 = that player's devices (2 players).
 export class HumanController {
@@ -28,9 +29,10 @@ export class HumanController {
 
 const DIFFICULTY = {
   // powerUse: chance per second of firing a ready power move when in range
-  easy:   { reaction: 0.34, aggression: 0.40, block: 0.30, slip: 0.08, punish: 0.20, powerUse: 0.25 },
-  normal: { reaction: 0.22, aggression: 0.62, block: 0.50, slip: 0.18, punish: 0.45, powerUse: 0.5 },
-  hard:   { reaction: 0.13, aggression: 0.82, block: 0.68, slip: 0.30, punish: 0.75, powerUse: 0.9 },
+  // read: chance of raising the guard on the right line (high / side / low)
+  easy:   { reaction: 0.34, aggression: 0.40, block: 0.30, slip: 0.08, punish: 0.20, powerUse: 0.25, read: 0.5 },
+  normal: { reaction: 0.22, aggression: 0.62, block: 0.50, slip: 0.18, punish: 0.45, powerUse: 0.5, read: 0.72 },
+  hard:   { reaction: 0.13, aggression: 0.82, block: 0.68, slip: 0.30, punish: 0.75, powerUse: 0.9, read: 0.9 },
 };
 
 const COMBOS = [
@@ -55,11 +57,13 @@ export class AIController {
     this.reactFor = -1;
     this.pendingSlip = 0;
     this.punishedId = -1;
+    this.guardLine = 'high';
   }
 
-  getIntent(me, opp, dt) {
+  getIntent(me, opp, dt, match) {
     const c = this.cfg;
     const intent = { moveX: 0, moveY: 0, block: false, attack: null, slip: 0 };
+    if (!opp) return intent;
     const dx = opp.pos.x - me.pos.x, dz = opp.pos.z - me.pos.z;
     const dist = Math.hypot(dx, dz);
     const tired = me.stamina < 25;
@@ -80,7 +84,14 @@ export class AIController {
           const r = Math.random();
           const blockChance = c.block + (hurt ? 0.15 : 0);
           if (r < c.slip) this.pendingSlip = this.strafeDir;
-          else if (r < c.slip + blockChance) { this.blockT = rand(0.35, 0.6); this.combo = []; }
+          else if (r < c.slip + blockChance) {
+            this.blockT = rand(0.35, 0.6);
+            this.combo = [];
+            // Read which way the punch is coming, or guess wrong.
+            const line = lineOf(opp.move);
+            const others = LINES.filter((l) => l !== line);
+            this.guardLine = Math.random() < c.read ? line : others[Math.floor(Math.random() * others.length)];
+          }
         }
       }
     }
@@ -109,6 +120,8 @@ export class AIController {
     }
 
     intent.block = this.blockT > 0 || (tired && dist < 1.8 && Math.random() < 0.6 && !this.combo.length);
+    if (this.blockT <= 0) this.guardLine = 'high';
+    intent.guard = this.guardLine;
 
     // --- Footwork ---
     let desired = this.combo.length || this.attackCD < 0.3 ? 1.35 : 1.9;
@@ -117,12 +130,15 @@ export class AIController {
     intent.moveX = this.strafeDir * (0.45 + 0.2 * c.aggression);
 
     // Stay off the barrier: steer toward the center if close to the edge.
+    const half = match ? match.half : 3.55;
     const edge = Math.max(Math.abs(me.pos.x), Math.abs(me.pos.z));
-    if (edge > 2.8) {
+    if (edge > half - 0.75) {
       const fx = dx / (dist || 1), fz = dz / (dist || 1);
       const rx = -fz, rz = fx;
       const side = -(me.pos.x * rx + me.pos.z * rz);
       intent.moveX = Math.sign(side || 1) * 0.9;
+      // On a platform, don't back up toward the drop: step in instead.
+      if (match && match.arena === 'platform' && me.pos.x * fx + me.pos.z * fz > 0) intent.moveY = Math.max(intent.moveY, 0.3);
     }
     return intent;
   }
