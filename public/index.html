@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#05060a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Block Brawl Boxing</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <!-- In-fight HUD -->
+  <div id="hud" class="hidden">
+    <div class="bars">
+      <div class="side left">
+        <div class="name" id="p1name">YOU</div>
+        <div class="bar hp"><div class="trail" id="p1trail"></div><div class="fill" id="p1hp"></div></div>
+        <div class="bar st"><div class="fill" id="p1st"></div></div>
+        <div class="kd" id="p1kd"></div>
+      </div>
+      <div class="center">
+        <div id="round">ROUND 1</div>
+        <div id="timer">1:30</div>
+      </div>
+      <div class="side right">
+        <div class="name" id="p2name">CPU</div>
+        <div class="bar hp"><div class="trail" id="p2trail"></div><div class="fill" id="p2hp"></div></div>
+        <div class="bar st"><div class="fill" id="p2st"></div></div>
+        <div class="kd" id="p2kd"></div>
+      </div>
+    </div>
+    <div id="getup" class="hidden">
+      <div>MASH <span class="btn a">A</span> TO GET UP!</div>
+      <div class="bar"><div class="fill" id="getupbar"></div></div>
+    </div>
+  </div>
+  <div id="banner"></div>
+  <div id="subbanner"></div>
+  <div id="popups"></div>
+
+  <!-- Title -->
+  <div id="title" class="screen">
+    <div class="panel">
+      <h1>BLOCK BRAWL<span>BOXING</span></h1>
+      <div class="menu" id="title-menu"></div>
+      <div class="hint"><span class="btn a">A</span> Select &nbsp; <span class="btn dpad">✥</span> Move / change</div>
+    </div>
+  </div>
+
+  <!-- Controls -->
+  <div id="controls" class="screen hidden">
+    <div class="panel wide">
+      <h2>CONTROLS</h2>
+      <table class="controls">
+        <tr><th>Action</th><th>Xbox Controller</th><th>Keyboard</th></tr>
+        <tr><td>Move / circle</td><td>Left Stick or D-pad</td><td>W A S D</td></tr>
+        <tr><td>Jab (fast, light)</td><td><span class="btn a">A</span></td><td>J</td></tr>
+        <tr><td>Cross (straight right)</td><td><span class="btn b">B</span></td><td>K</td></tr>
+        <tr><td>Hook (strong, short range)</td><td><span class="btn x">X</span></td><td>L</td></tr>
+        <tr><td>Uppercut (strongest, beats guard)</td><td><span class="btn y">Y</span></td><td>I</td></tr>
+        <tr><td>Block (hold)</td><td>LT or RT</td><td>Space / Shift</td></tr>
+        <tr><td>Slip left / right</td><td>LB / RB</td><td>Q / E</td></tr>
+        <tr><td>Switch camera</td><td>View ⧉</td><td>C</td></tr>
+        <tr><td>Pause</td><td>Menu ☰</td><td>Esc</td></tr>
+        <tr><td>Get up after knockdown</td><td>Mash any punch</td><td>Mash J/K/L/I</td></tr>
+      </table>
+      <p class="tips">Tips: Punching drains stamina, and a tired boxer hits softer. Land a punch while your opponent is winding up or recovering for a <b>COUNTER</b> (1.5× damage). Blocking costs stamina; run out and your guard breaks.</p>
+      <div class="hint"><span class="btn b">B</span> Back</div>
+    </div>
+  </div>
+
+  <!-- Pause -->
+  <div id="pause" class="screen hidden">
+    <div class="panel">
+      <h2>PAUSED</h2>
+      <div class="menu" id="pause-menu"></div>
+    </div>
+  </div>
+
+  <!-- Results -->
+  <div id="result" class="screen hidden">
+    <div class="panel wide">
+      <h2 id="result-title">YOU WIN!</h2>
+      <div id="result-method"></div>
+      <table id="result-stats" class="stats"></table>
+      <div class="menu" id="result-menu"></div>
+    </div>
+  </div>
+
+  <div id="pad-status"></div>
+  <div id="focus-overlay" class="hidden"><div>🥊 Click here to play</div><small>The game needs focus to receive keyboard and controller input</small></div>
+  <div id="fatal" class="hidden">This device couldn't start 3D graphics (WebGL). Try a different browser.</div>
+
+  <script>
+    // Show startup errors on screen (no dev tools on an Xbox or inside an editor panel).
+    function showFatal(msg) {
+      var el = document.getElementById('fatal');
+      el.textContent = 'Something went wrong: ' + msg;
+      el.classList.remove('hidden');
+    }
+    window.addEventListener('error', function (e) { showFatal(e.message + (e.filename ? ' (' + e.filename.split('/').pop() + ':' + e.lineno + ')' : '')); });
+    window.addEventListener('unhandledrejection', function (e) { showFatal(String(e.reason && e.reason.message || e.reason)); });
+  </script>
+  <!-- Three.js add-ons import "three"; point it at the same local file our code uses. -->
+  <script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

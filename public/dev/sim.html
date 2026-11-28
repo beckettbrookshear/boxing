@@ -1,0 +1,20 @@
+<!doctype html><meta charset="utf-8"><pre id="out">running</pre><script type="module">
+import { Fighter } from '../js/game/fighter.js';
+import { Match } from '../js/game/match.js';
+import { AIController } from '../js/game/controllers.js';
+const lines = []; const counts = {};
+try {
+for (let n = 0; n < 12; n++) {
+  const d = ['easy','normal','hard'][n%3];
+  const a = new Fighter({name:'A', colors:{}}), b = new Fighter({name:'B', colors:{}});
+  const m = new Match({ fighters:[a,b], controllers:[new AIController('normal'), new AIController(d)], rounds:3, roundTime:60 });
+  m.on(e => counts[e.type] = (counts[e.type]||0)+1);
+  m.start(); let t = 0;
+  while (m.phase !== 'over' && t < 1200) { m.update(1/60); t += 1/60; }
+  const r = m.result;
+  lines.push(`vs ${d}: ${r ? (r.winner ? r.winner.name : 'draw') + ' ' + r.method + ' ' + r.detail + ' R' + r.round : 'NO RESULT'} | A ${a.stats.landed}/${a.stats.thrown} B ${b.stats.landed}/${b.stats.thrown} | t=${t.toFixed(0)}s`);
+}
+lines.push(JSON.stringify(counts));
+} catch (e) { lines.push('ERROR ' + e.stack); }
+document.getElementById('out').textContent = lines.join('\n');
+</script>

@@ -1,0 +1,44 @@
+// Service worker: caches the game so it works offline and can be installed as an app.
+// Bump VERSION whenever you ship changes.
+const VERSION = 'v3';
+const CACHE = `blockbrawl-${VERSION}`;
+const ADDONS = [
+  'postprocessing/EffectComposer.js', 'postprocessing/Pass.js', 'postprocessing/ShaderPass.js',
+  'postprocessing/MaskPass.js', 'postprocessing/RenderPass.js', 'postprocessing/UnrealBloomPass.js',
+  'postprocessing/OutputPass.js', 'shaders/CopyShader.js', 'shaders/LuminosityHighPassShader.js',
+  'shaders/OutputShader.js', 'environments/RoomEnvironment.js', 'utils/BufferGeometryUtils.js',
+].map((f) => `./vendor/addons/${f}`);
+const FILES = [
+  './', './index.html', './css/style.css', './manifest.webmanifest',
+  './js/main.js', './js/input.js', './js/audio.js', './js/ui.js',
+  './js/game/fighter.js', './js/game/match.js', './js/game/controllers.js',
+  './js/render/blocky.js', './js/render/smooth.js', './js/render/hd.js',
+  './vendor/three.module.js', ...ADDONS,
+  './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',
+];
+
+self.addEventListener('install', (e) => {
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+});
+
+self.addEventListener('activate', (e) => {
+  e.waitUntil(
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim()),
+  );
+});
+
+// Network first (so updates arrive), fall back to cache when offline.
+self.addEventListener('fetch', (e) => {
+  if (e.request.method !== 'GET') return;
+  e.respondWith(
+    fetch(e.request)
+      .then((res) => {
+        const copy = res.clone();
+        caches.open(CACHE).then((c) => c.put(e.request, copy));
+        return res;
+      })
+      .catch(() => caches.match(e.request)),
+  );
+});

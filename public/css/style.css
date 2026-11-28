@@ -1,0 +1,105 @@
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #05060a; color: #fff;
+  font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; user-select: none; -webkit-user-select: none; }
+#game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+.hidden { display: none !important; }
+
+/* TV title-safe area: keep UI inside ~5% margins (TV overscan) */
+:root { --safe-x: max(5vw, env(safe-area-inset-left)); --safe-y: max(4vh, env(safe-area-inset-top)); --red: #e02828; --blue: #2850e0; --gold: #ffd23f; }
+
+/* ---------- HUD ---------- */
+#hud { position: fixed; inset: 0; pointer-events: none; padding: var(--safe-y) var(--safe-x); }
+.bars { display: flex; align-items: flex-start; gap: 2vw; }
+.side { flex: 1; }
+.side.right { text-align: right; }
+.name { font-weight: 900; font-size: clamp(16px, 2.2vw, 34px); letter-spacing: 0.05em; text-transform: uppercase; text-shadow: 0 3px 0 #000; margin-bottom: 0.4vh; }
+.bar { position: relative; height: clamp(14px, 2.4vh, 30px); background: rgba(0,0,0,0.6); border: 3px solid #fff; overflow: hidden; }
+.bar.st { height: clamp(6px, 1vh, 12px); margin-top: 0.5vh; border-width: 2px; }
+.bar .fill, .bar .trail { position: absolute; top: 0; bottom: 0; left: 0; width: 100%; }
+.side.right .bar .fill, .side.right .bar .trail { left: auto; right: 0; }
+.bar.hp .fill { background: linear-gradient(#7dff6a, #2fb51f); transition: width 0.08s; }
+.bar.hp .fill.low { background: linear-gradient(#ff7a5a, #d0200a); animation: pulse 0.6s infinite alternate; }
+.bar.hp .trail { background: #fff8; }
+.bar.st .fill { background: linear-gradient(#ffe680, #e0a000); }
+.kd { color: var(--gold); font-size: clamp(14px, 2vw, 28px); height: 1.4em; text-shadow: 0 2px 0 #000; }
+.center { text-align: center; min-width: 12vw; }
+#round { font-weight: 800; font-size: clamp(12px, 1.5vw, 22px); opacity: 0.9; }
+#timer { font-weight: 900; font-size: clamp(28px, 4.5vw, 72px); line-height: 1; text-shadow: 0 4px 0 #000; font-variant-numeric: tabular-nums; }
+#timer.urgent { color: #ff4d4d; animation: pulse 0.5s infinite alternate; }
+@keyframes pulse { to { opacity: 0.55; } }
+
+#getup { position: fixed; bottom: 14vh; left: 50%; transform: translateX(-50%); text-align: center; font-weight: 900;
+  font-size: clamp(20px, 3vw, 48px); text-shadow: 0 3px 0 #000; animation: shakeX 0.15s infinite; }
+#getup .bar { width: 30vw; margin: 1vh auto 0; }
+#getup .bar .fill { background: var(--gold); }
+@keyframes shakeX { 50% { transform: translateX(calc(-50% + 3px)); } }
+
+/* ---------- Banners & popups ---------- */
+#banner, #subbanner { position: fixed; left: 0; right: 0; text-align: center; pointer-events: none; opacity: 0; font-weight: 900; text-transform: uppercase; }
+#banner { top: 32vh; font-size: clamp(48px, 10vw, 180px); letter-spacing: 0.04em; font-style: italic;
+  -webkit-text-stroke: 3px #000; text-shadow: 0 8px 0 #000, 0 0 40px #ff80004d; }
+#subbanner { top: calc(32vh + clamp(60px, 12vw, 210px)); font-size: clamp(18px, 2.6vw, 42px); text-shadow: 0 3px 0 #000; }
+#banner.show { animation: slam 0.35s cubic-bezier(.2,1.6,.4,1) forwards; }
+#subbanner.show { animation: fadein 0.4s 0.2s forwards; }
+#banner.fight { color: var(--gold); }
+#banner.ko { color: #ff3b3b; }
+#banner.count { font-size: clamp(80px, 16vw, 260px); }
+@keyframes slam { from { opacity: 0; transform: scale(2.6); } to { opacity: 1; transform: scale(1); } }
+@keyframes fadein { to { opacity: 1; } }
+
+#popups { position: fixed; inset: 0; pointer-events: none; }
+.popup { position: absolute; top: 20vh; font-weight: 900; font-size: clamp(20px, 3vw, 48px); font-style: italic;
+  -webkit-text-stroke: 1.5px #000; text-shadow: 0 3px 0 #000; animation: rise 0.9s ease-out forwards; }
+.popup.side0 { left: 12vw; } .popup.side1 { right: 12vw; } .popup.side2 { left: 50%; transform: translateX(-50%); color: #ff6b6b; }
+.popup.counter { color: var(--gold); }
+@keyframes rise { 0% { opacity: 0; translate: 0 20px; } 15% { opacity: 1; translate: 0 0; } 100% { opacity: 0; translate: 0 -50px; } }
+
+/* ---------- Screens / menus ---------- */
+.screen { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: var(--safe-y) var(--safe-x);
+  background: radial-gradient(ellipse at center, #0000 30%, #000a 100%); }
+#title { justify-content: flex-start; }
+.panel { background: rgba(8, 10, 20, 0.78); border: 3px solid #ffffff22; padding: 4vh 3vw; min-width: min(560px, 90vw); text-align: center; backdrop-filter: blur(4px); }
+.panel.wide { min-width: min(900px, 90vw); }
+h1 { font-size: clamp(40px, 6.5vw, 110px); font-weight: 900; font-style: italic; line-height: 0.9; letter-spacing: 0.02em;
+  color: #fff; text-shadow: 6px 6px 0 var(--red), 12px 12px 0 #000; margin-bottom: 4vh; }
+h1 span { display: block; color: var(--gold); font-size: 0.5em; text-shadow: 4px 4px 0 #000; letter-spacing: 0.3em; }
+h2 { font-size: clamp(32px, 4.5vw, 72px); font-weight: 900; font-style: italic; margin-bottom: 2vh; text-shadow: 4px 4px 0 #000; }
+h2.win { color: var(--gold); } h2.lose { color: #ff5050; }
+.menu { display: flex; flex-direction: column; gap: 1vh; margin: 2vh 0; }
+.menu-item { font: inherit; font-weight: 800; font-size: clamp(18px, 2.3vw, 36px); color: #ccd; background: #ffffff0d; border: 3px solid transparent;
+  padding: 1vh 2vw; cursor: pointer; text-transform: uppercase; letter-spacing: 0.04em; transition: transform 0.08s; }
+.menu-item.selected { color: #000; background: var(--gold); border-color: #fff; transform: scale(1.05); box-shadow: 0 0 30px #ffd23f66; }
+.menu-item .arrow { font-size: 0.7em; opacity: 0.6; }
+.hint { font-size: clamp(13px, 1.4vw, 22px); opacity: 0.75; margin-top: 1vh; }
+.btn { display: inline-flex; align-items: center; justify-content: center; width: 1.6em; height: 1.6em; border-radius: 50%; font-weight: 900;
+  font-size: 0.85em; color: #fff; background: #333; border: 2px solid #fff4; vertical-align: middle; }
+.btn.a { background: #3a9a24; } .btn.b { background: #c4281c; } .btn.x { background: #1e5fc8; } .btn.y { background: #d6a400; }
+table { margin: 2vh auto; border-collapse: collapse; font-size: clamp(14px, 1.6vw, 26px); }
+th, td { padding: 0.6vh 1.5vw; text-align: left; border-bottom: 1px solid #ffffff1a; }
+th { color: var(--gold); }
+.stats td:not(:first-child), .stats th:not(:first-child) { text-align: center; }
+#result-method { font-size: clamp(16px, 2vw, 30px); font-weight: 700; opacity: 0.9; }
+.tips { max-width: 800px; margin: 1vh auto; font-size: clamp(13px, 1.4vw, 22px); opacity: 0.85; line-height: 1.4; }
+
+#pad-status { position: fixed; bottom: var(--safe-y); right: var(--safe-x); font-size: clamp(11px, 1.2vw, 18px); opacity: 0.7; pointer-events: none; }
+#pad-status.connected { color: #7dff6a; }
+#hud:not(.hidden) ~ #pad-status { display: none; }
+#focus-overlay { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; gap: 1vh; align-items: center; justify-content: center;
+  background: #000a; cursor: pointer; text-align: center; font-weight: 900; font-size: clamp(22px, 4vw, 56px); text-shadow: 0 3px 0 #000; }
+#focus-overlay small { font-size: clamp(12px, 1.4vw, 20px); font-weight: 600; opacity: 0.8; }
+
+/* Small windows, 720p screens and editor panels (e.g. VS Code's Simple Browser) */
+@media (max-height: 800px), (max-width: 760px) {
+  :root { --safe-x: 2vw; --safe-y: 2vh; }
+  .panel { padding: 2vh 2vw; min-width: min(420px, 94vw); max-height: 96vh; overflow-y: auto; }
+  .panel.wide { min-width: min(700px, 96vw); }
+  h1 { font-size: clamp(28px, 7vh, 64px); margin-bottom: 2vh; }
+  h2 { font-size: clamp(22px, 6vh, 44px); margin-bottom: 1vh; }
+  .menu { gap: 0.6vh; margin: 1vh 0; }
+  .menu-item { font-size: clamp(13px, 3.6vh, 24px); padding: 0.6vh 1.5vw; }
+  table { font-size: clamp(11px, 2.6vh, 18px); margin: 1vh auto; }
+  th, td { padding: 0.3vh 1vw; }
+  .tips, .hint { font-size: clamp(11px, 2.4vh, 16px); }
+}
+
+#fatal { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 24px; padding: 10vw; text-align: center; background: #000; }

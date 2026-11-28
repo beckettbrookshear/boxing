@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><script>
+// Dev helper: /dev/use-graphics.html?g=blocky  -> saves the setting and opens a fight.
+const g = new URLSearchParams(location.search).get('g') || 'smooth';
+const k = 'blockbrawl.settings';
+const s = JSON.parse(localStorage.getItem(k) || '{}'); s.graphics = g;
+localStorage.setItem(k, JSON.stringify(s));
+location.replace(new URLSearchParams(location.search).has('title') ? '../' : '../?autostart');
+</script>
