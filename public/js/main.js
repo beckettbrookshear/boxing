@@ -630,7 +630,13 @@ function setArena() {
   if (app.screen === 'title' && app.match && app.match.demo) app.match = makeMatch(true);
 }
 const backItem = { label: '◀ Back to Games', action: () => openMenu('pick') };
-const WORLD_CRAFT_LABELS = { jet: '✈️ Fighter Jet <small>Fast; needs a runway-length of flat ground to land</small>', quad: '🚁 Quadcopter <small>Slow; spins on the spot, lands straight down anywhere</small>' };
+const WORLD_CRAFT_LABELS = {
+  jet: '✈️ Fighter Jet <small>Fast; needs a runway-length of flat ground to land</small>',
+  quad: '🛸 Quadcopter <small>Slow; spins on the spot, lands straight down anywhere</small>',
+  rocket: '🚀 Rocket <small>Very fast, turns wide; needs a long landing</small>',
+  heli: '🚁 Helicopter <small>Hovers and lands straight down like the quadcopter, but faster</small>',
+  car: '🚗 Car <small>Drives on land only: stick up to go, down to brake / reverse</small>',
+};
 const worldCraftItem = (label, key) => ({
   label: () => `${label()}: ${WORLD_CRAFT_LABELS[settings[key]]}`,
   left: () => { settings[key] = cycle(WORLD_CRAFTS, settings[key], -1); saveSettings(); },

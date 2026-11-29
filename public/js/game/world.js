@@ -193,14 +193,23 @@ const REGEN_DELAY = 5, REGEN = 5;          // health back per second when out of
 const RESPAWN_TIME = 3, MOB_RESPAWN = 45;
 const USE_R = 3.2;                          // how close to a door or the jet to use it
 
-// What you fly. jet: the Airplanes game's Fighter Jet. quad: the Quadcopter:
-// slow, spins on the spot, the stick climbs and sinks straight up and down,
-// and it lands straight down on any flat ground.
-export const CRAFT_IDS = ['jet', 'quad'];
-const CRAFT = {
+// What you fly (or drive). Each player has one vehicle at a time; the Vehicle
+// Garage beside the home runway swaps it for the next kind.
+//   jet: the Airplanes game's Fighter Jet. rocket: much faster, turns wide.
+//   quad: the Quadcopter: slow, spins on the spot, the stick climbs and sinks
+//         straight up and down, and it lands straight down on any flat ground.
+//   heli: a Helicopter: flies like the quadcopter (hover), but faster.
+//   car: drives on land only: stick up to go, down to brake / reverse.
+export const CRAFT_IDS = ['jet', 'quad', 'rocket', 'heli', 'car'];
+export const CRAFT = {
   jet: { label: 'Fighter Jet', cruise: 38, boost: 62, turn: 1.3, pitch: 1.1, bank: 0.85, gear: 1.0 },
   quad: { label: 'Quadcopter', cruise: 24, boost: 40, turn: 2.6, pitch: 2.2, bank: 0.35, gear: 0.75, hover: true, climb: 18 },
+  rocket: { label: 'Rocket', cruise: 56, boost: 90, turn: 0.85, pitch: 0.8, bank: 0.5, gear: 1.0 },
+  heli: { label: 'Helicopter', cruise: 34, boost: 52, turn: 2.0, pitch: 1.8, bank: 0.45, gear: 1.15, hover: true, climb: 16 },
+  car: { label: 'Car', cruise: 18, boost: 30, turn: 2.2, gear: 0.55, ground: true },
 };
+// What "get in" says for each kind
+const BOARD_VERB = { jet: 'Fly the jet', quad: 'Fly the quadcopter', rocket: 'Fly the rocket', heli: 'Fly the helicopter', car: 'Drive the car' };
 const FLOOR = 8, CEILING = 160;
 const SPOOL_UP = 0.6, SPOOL_DOWN = 1.6, GRAVITY = 9.8, LAND_MAX_SINK = 11;
 const BULLET_SPEED = 160, GUN_CD = 0.09;
@@ -347,6 +356,29 @@ export class World {
     // player's hero and jet (see update).
     this.hero = this.heroes[0];
     this.jet = this.jets[0];
+    this.garage = this.findGarage();
+  }
+
+  // The Vehicle Garage: a pad beside the home runway's parking spots.
+  findGarage() {
+    const rw = ISLANDS[0].runway;
+    const px = rw.x - rw.len / 2 + 10, pz = rw.z;
+    const side = rw.yaw + Math.PI / 2;
+    for (const d of [12, -12, 16, -16, 20, -20, 8, -8]) {
+      const x = px + Math.sin(side) * d, z = pz + Math.cos(side) * d;
+      if (groundAt(x, z).kind === 'land' && !this.blocked(x, z, 2)) return { x, z };
+    }
+    return { x: px - Math.sin(rw.yaw) * 8, z: pz - Math.cos(rw.yaw) * 8 };
+  }
+
+  // Swap player i's vehicle for the next kind; the new one waits on the runway.
+  swapCraft(i) {
+    const cur = this.crafts[i] || 'jet';
+    const next = CRAFT_IDS[(CRAFT_IDS.indexOf(cur) + 1) % CRAFT_IDS.length];
+    this.crafts[i] = next;
+    this.jets[i] = this.newJet(i);
+    if (i === this.jets.indexOf(this.jet) || this.jet === undefined) this.jet = this.jets[i];
+    this.emit('swapCraft', { hero: this.heroes[i], craft: next, label: CRAFT[next].label });
   }
 
   // The hero a monster goes for: the nearest one on foot.
@@ -644,7 +676,14 @@ export class World {
     // What Y would do here: get in the jet, or enter a landmark
     h.use = null;
     const j = this.jet;
-    if (j.alive && j.landed && j.speed < 3 && Math.hypot(j.x - h.x, j.z - h.z) < USE_R + 1.5) h.use = { kind: 'jet', x: j.x, z: j.z, label: this.heroes.length > 1 ? `Fly your jet (${h.name})` : 'Fly the jet' };
+    const verb = BOARD_VERB[j.craft] || 'Fly the jet';
+    if (j.alive && j.landed && Math.abs(j.speed) < 3 && Math.hypot(j.x - h.x, j.z - h.z) < USE_R + 1.5) h.use = { kind: 'jet', x: j.x, z: j.z, label: this.heroes.length > 1 ? `${verb} (${h.name})` : verb };
+    // The Vehicle Garage: swap your vehicle for the next kind
+    const gi = this.heroes.indexOf(h);
+    if (this.garage && Math.hypot(this.garage.x - h.x, this.garage.z - h.z) < USE_R + 0.8) {
+      const next = CRAFT_IDS[(CRAFT_IDS.indexOf(this.crafts[gi] || 'jet') + 1) % CRAFT_IDS.length];
+      h.use = { kind: 'garage', x: this.garage.x, z: this.garage.z, label: `🔧 Vehicle Garage: swap your ${CRAFT[this.crafts[gi] || 'jet'].label} for a ${CRAFT[next].label}` };
+    }
     for (const l of LANDMARKS) {
       if (Math.hypot(l.door.x - h.x, l.door.z - h.z) < USE_R) h.use = { kind: 'mission', landmark: l, x: l.door.x, z: l.door.z, label: `${l.icon} ${l.name}: ${l.goal}` };
     }
@@ -654,6 +693,7 @@ export class World {
     if (s.upper && h.use) {
       if (h.use.kind === 'talk') this.talk(h.use.npc);
       else if (h.use.kind === 'jet') this.board();
+      else if (h.use.kind === 'garage') this.swapCraft(gi);
       else this.emit('mission', { kind: h.use.landmark.kind, landmark: h.use.landmark });
     }
 
@@ -965,14 +1005,14 @@ export class World {
     h.x = j.x; h.z = j.z;
     j.gunCD -= dt;
     if (s.upper) {
-      if (j.landed && j.speed < 4) { this.getOut(); return; }
+      if (j.landed && Math.abs(j.speed) < 4) { this.getOut(); return; }
       j.engineOn = !j.engineOn;
       this.emit('engine', { on: j.engineOn });
     }
     // Pulling back on the ground starts the engines by themselves
     if (j.landed && (s.moveY || 0) > 0.2 && !j.engineOn) { j.engineOn = true; this.emit('engine', { on: true }); }
     j.spool = clamp(j.spool + (j.engineOn ? SPOOL_UP : -SPOOL_DOWN) * dt, 0, 1);
-    if (s.fireHeld && j.gunCD <= 0 && !j.landed) this.fireGun();
+    if (s.fireHeld && j.gunCD <= 0 && (!j.landed || CRAFT[j.craft].ground)) this.fireGun();
     if (j.landed) this.jetGround(s, dt); else this.jetAir(s, dt);
   }
 
@@ -1025,6 +1065,7 @@ export class World {
 
   jetGround(s, dt) {
     const j = this.jet, C = CRAFT[j.craft];
+    if (C.ground) { this.drive(s, dt, C); return; }
     j.warn = null;
     j.boosting = false;
     const pitchIn = clamp(s.moveY || 0, -1, 1);
@@ -1056,6 +1097,39 @@ export class World {
     if (g.kind === 'hill' || (j.speed > 6 && this.blocked(j.x, j.z, 0.5) && this.solids.some((o) => (o.box || o.r > 1) && (o.box ? Math.abs(j.x - o.x) < o.w / 2 && Math.abs(j.z - o.z) < o.d / 2 : Math.hypot(o.x - j.x, o.z - j.z) < o.r)))) { this.crashJet('crash'); return; }
     if (g.kind === 'sea') { j.landed = false; if (j.speed < C.cruise * 0.45) j.sink = 6; this.emit('takeoff'); return; }
     j.status = rolling ? 'TAKING OFF · keep pulling back' : j.speed < 4 ? 'LANDED · Y / I to get out, pull back to take off' : 'LANDED · braking';
+  }
+
+  // The car: drives on land only. Stick up = go, down = brake, then reverse;
+  // left / right steers (more the faster you go). Boost (LT / RT / Space) for
+  // a burst of speed. Water, hills, walls and trees stop it.
+  drive(s, dt, C) {
+    const j = this.jet;
+    j.warn = null;
+    const go = clamp(s.moveY || 0, -1, 1);
+    const steer = clamp(s.moveX || 0, -1, 1);
+    const running = j.spool > 0.3;
+    j.boosting = !!s.block && j.boost > 0.02 && go > 0.1 && running;
+    j.boost = clamp(j.boost + (j.boosting ? -0.4 : 0.2) * dt, 0, 1);
+    if (running && go > 0.1) j.speed += ((j.boosting ? C.boost : C.cruise) * go - j.speed) * 1.6 * dt;
+    else if (go < -0.1 && j.speed > 0.5) j.speed = Math.max(0, j.speed - 20 * dt);              // brake
+    else if (running && go < -0.1) j.speed = Math.max(-6, j.speed - 8 * dt);                     // reverse
+    else j.speed *= 1 - Math.min(1, 1.5 * dt);                                                 // coast
+    const grip = clamp(Math.abs(j.speed) / 5, 0, 1) * Math.sign(j.speed || 1);
+    j.yaw = wrap(j.yaw - steer * C.turn * grip * dt);
+    const nx = j.x + Math.sin(j.yaw) * j.speed * dt, nz = j.z + Math.cos(j.yaw) * j.speed * dt;
+    const g = groundAt(nx, nz);
+    if (g.kind !== 'land' || this.blocked(nx, nz, 1.1)) {
+      if (Math.abs(j.speed) > 10) this.emit('bump', { hero: this.hero });
+      j.speed *= -0.25;                       // bump off and stop
+    } else { j.x = nx; j.z = nz; }
+    j.y = groundAt(j.x, j.z).h + C.gear;
+    j.pitch = 0;
+    j.roll += (steer * grip * 0.08 - j.roll) * Math.min(1, 6 * dt);   // leans a little in turns
+    j.vel = { x: Math.sin(j.yaw) * j.speed, y: 0, z: Math.cos(j.yaw) * j.speed };
+    j.agl = 0;
+    j.landed = true;
+    j.status = !running ? 'CAR · stick up to start and drive · Y / I to get out'
+      : Math.abs(j.speed) < 1 ? 'CAR · stick up to drive, down to reverse · Y / I to get out' : null;
   }
 
   fireGun() {

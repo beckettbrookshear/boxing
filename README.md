@@ -312,6 +312,27 @@ The rules are in `public/js/game/army.js`, the 3D scene in `render/army.js`, and
 `js/armyui.js`. `dev/zz-army-test.html` checks the rules. `index.html?autostart=army` (or
 `army2`) jumps straight in.
 
+## 🌍 Mega Mix
+
+One big world that mixes all the games, for 1 or 2 players (split screen). Walk around, fight,
+take on quests and challengers, travel between areas in your own vehicle, and step into the four
+landmarks to play the other games as missions for trophies.
+
+- **Start With:** on the Mega Mix menu, pick the vehicle each player starts with:
+  | Vehicle | How it moves |
+  |---|---|
+  | ✈️ Fighter Jet | Fast; take off and land on a runway-length of flat ground |
+  | 🛸 Quadcopter | Slow; spins on the spot, stick up/down climbs and sinks, lands straight down anywhere |
+  | 🚀 Rocket | Very fast, turns wide; needs a long landing |
+  | 🚁 Helicopter | Hovers and lands straight down like the quadcopter, but faster |
+  | 🚗 Car | Land only: stick up to go, down to brake then reverse, left/right to steer, LT/RT / Space to boost; it can fire its gun |
+- **Get in / out:** walk up to your vehicle and press **Y / I**. Stop (or land) and press it again
+  to get out.
+- **Vehicle Garage:** the glowing yellow pad under the 🔧 GARAGE sign beside the home runway. Stand
+  on it and press **Y / I** to swap your vehicle for the next kind; the new one waits on the runway.
+
+The world's rules are in `public/js/game/world.js` (vehicles: `CRAFT`), drawn by `render/world.js`.
+
 ## Project layout
 
 ```

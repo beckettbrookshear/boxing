@@ -65,6 +65,7 @@ export class WorldScene {
     this.shotMeshes = new Map();
     this.itemMeshes = new Map();
     this.jetParts = world.jets.map((j, i) => this.buildJet(i));
+    this.buildGarage();
     this.bulletMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.15, 0.15, 3), new THREE.MeshBasicMaterial({ color: 0xffe080 }), 120);
     this.bulletMesh.frustumCulled = false;
     this.scene.add(this.bulletMesh);
@@ -520,11 +521,24 @@ export class WorldScene {
   }
 
   // ---------------------------------------------------------------- the jet
+  // Each player's vehicle. Jet, quadcopter and rocket come from the Airplanes
+  // game's models; the helicopter and car are built here.
   buildJet(i) {
-    const quad = this.w.jets[i].craft === 'quad';
-    const p = { color: [0x2a6ae0, 0x2a9a4a][i], team: 0, name: 'YOU', craftId: quad ? 'quad' : 'plane',
-      craft: { ...(quad ? CRAFTS.quad : CRAFTS.plane), design: { wings: 'swept', trim: 0xf2f2f2, armor: 0 } } };
+    const kind = this.w.jets[i].craft;
+    const color = [0x2a6ae0, 0x2a9a4a][i];
+    if (kind === 'heli' || kind === 'car') {
+      const parts = kind === 'heli' ? this.buildHeli(color) : this.buildCar(color);
+      parts.kind = kind;
+      parts.root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+      this.scene.add(parts.root);
+      return parts;
+    }
+    const quad = kind === 'quad';
+    const craftId = quad ? 'quad' : kind === 'rocket' ? 'rocket' : 'plane';
+    const p = { color, team: 0, name: 'YOU', craftId,
+      craft: { ...(CRAFTS[craftId] || CRAFTS.plane), design: { wings: 'swept', trim: 0xf2f2f2, armor: 0 } } };
     const parts = this.sky.buildPlane(p);
+    parts.kind = kind;
     parts.tag.visible = false;
     parts.root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
     // Wheels (down when landed or low)
@@ -538,6 +552,99 @@ export class WorldScene {
     }
     if (!quad) { parts.root.add(gear); parts.gear = gear; }
     return parts;
+  }
+
+  // Helicopter (nose +z): a rounded cabin, tail boom, a big main rotor on a
+  // mast, a small tail rotor, and skids.
+  buildHeli(color) {
+    const root = new THREE.Group();
+    root.rotation.order = 'YXZ';
+    const body = WorldScene.mat(color), white = WorldScene.mat(0xf2f2f2), dark = WorldScene.mat(0x222428);
+    const glass = new THREE.MeshStandardMaterial({ color: 0x9fd8ff, roughness: 0.1, metalness: 0.6 });
+    const cabin = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12).scale(1.05, 0.95, 1.6), body);
+    root.add(cabin);
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.8, 14, 10).scale(0.95, 0.75, 0.9), glass);
+    nose.position.set(0, 0.15, 1.1);
+    root.add(nose);
+    const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.32, 4.2, 10).rotateX(Math.PI / 2), body);
+    boom.position.set(0, 0.25, -3.1);
+    root.add(boom);
+    WorldScene.box(root, 0.08, 1.1, 0.7, white, 0, 0.75, -5.0);                 // tail fin
+    WorldScene.box(root, 1.4, 0.07, 0.45, white, 0, 0.3, -4.7);                 // tail plane
+    WorldScene.box(root, 0.22, 0.5, 0.22, dark, 0, 1.15, 0);                    // rotor mast
+    const rotor = new THREE.Group();
+    rotor.position.set(0, 1.45, 0);
+    for (const a of [0, Math.PI / 2]) { const b = WorldScene.box(rotor, 8.4, 0.05, 0.32, dark, 0, 0, 0); b.rotation.y = a; }
+    root.add(rotor);
+    const tail = new THREE.Group();
+    tail.position.set(0.12, 0.75, -5.05);
+    for (const a of [0, Math.PI / 2]) { const b = WorldScene.box(tail, 0.04, 1.3, 0.14, dark, 0, 0, 0); b.rotation.x = a; }
+    root.add(tail);
+    for (const x of [-0.75, 0.75]) {                                            // skids
+      WorldScene.box(root, 0.1, 0.1, 2.8, dark, x, -1.08, 0.1);
+      for (const z of [-0.7, 0.8]) WorldScene.box(root, 0.07, 0.35, 0.07, dark, x * 0.85, -0.9, z);
+    }
+    return { root, body, rotors: [rotor], tailRotor: tail };
+  }
+
+  // Car (nose +z): body, cabin with windows, four wheels, lights.
+  buildCar(color) {
+    const root = new THREE.Group();
+    root.rotation.order = 'YXZ';
+    const body = WorldScene.mat(color), dark = WorldScene.mat(0x1a1a1a), trim = WorldScene.mat(0xd8dce2);
+    const glass = new THREE.MeshStandardMaterial({ color: 0x9fd8ff, roughness: 0.1, metalness: 0.6 });
+    WorldScene.box(root, 1.9, 0.6, 4.0, body, 0, 0.2, 0);                       // body
+    WorldScene.box(root, 1.7, 0.55, 2.0, body, 0, 0.77, -0.25);                 // roof / cabin
+    WorldScene.box(root, 1.6, 0.42, 0.06, glass, 0, 0.78, 0.77);               // windshield
+    WorldScene.box(root, 1.6, 0.4, 0.06, glass, 0, 0.78, -1.27);               // rear window
+    for (const x of [-0.86, 0.86]) WorldScene.box(root, 0.04, 0.38, 1.6, glass, x, 0.8, -0.25);   // side windows
+    WorldScene.box(root, 1.95, 0.18, 0.12, trim, 0, 0.0, 2.02);                // bumpers
+    WorldScene.box(root, 1.95, 0.18, 0.12, trim, 0, 0.0, -2.02);
+    const lamp = new THREE.MeshBasicMaterial({ color: 0xfff4c0 }), tailLamp = new THREE.MeshBasicMaterial({ color: 0xff2a2a });
+    for (const x of [-0.65, 0.65]) {
+      WorldScene.box(root, 0.36, 0.16, 0.05, lamp, x, 0.3, 2.01);
+      WorldScene.box(root, 0.36, 0.14, 0.05, tailLamp, x, 0.3, -2.01);
+    }
+    const wheels = [];
+    for (const [x, z] of [[-0.95, 1.3], [0.95, 1.3], [-0.95, -1.3], [0.95, -1.3]]) {
+      const w = new THREE.Group();
+      w.position.set(x, -0.1, z);
+      const tyre = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.32, 14).rotateZ(Math.PI / 2), dark);
+      w.add(tyre);
+      WorldScene.box(w, 0.34, 0.5, 0.1, trim, 0, 0, 0);                         // hub spoke, shows the spin
+      root.add(w);
+      wheels.push(w);
+    }
+    return { root, body, wheels };
+  }
+
+  // The Vehicle Garage beside the home runway: a glowing pad under a little
+  // open shed with a wrench sign. Stand on it and press Y to swap vehicles.
+  buildGarage() {
+    const g = this.w.garage;
+    if (!g) return;
+    const grp = new THREE.Group();
+    grp.position.set(g.x, LAND_Y, g.z);
+    const pad = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.6, 0.08, 28), new THREE.MeshBasicMaterial({ color: 0xffc830, transparent: true, opacity: 0.55 }));
+    pad.position.y = 0.05;
+    grp.add(pad);
+    const post = WorldScene.mat(0x5a5f68), roof = WorldScene.mat(0xc8402a);
+    for (const [x, z] of [[-2.4, -2.4], [2.4, -2.4], [-2.4, 2.4], [2.4, 2.4]]) WorldScene.box(grp, 0.2, 3.2, 0.2, post, x, 1.6, z);
+    WorldScene.box(grp, 5.4, 0.25, 5.4, roof, 0, 3.3, 0);
+    const c = document.createElement('canvas');
+    c.width = 256; c.height = 96;
+    const x2 = c.getContext('2d');
+    x2.fillStyle = '#1c2230'; x2.fillRect(0, 0, 256, 96);
+    x2.fillStyle = '#ffc830'; x2.font = 'bold 40px sans-serif'; x2.textAlign = 'center'; x2.textBaseline = 'middle';
+    x2.fillText('🔧 GARAGE', 128, 50);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 1.2), new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide }));
+    sign.position.set(0, 4.2, 0);
+    grp.add(sign);
+    this.garageSign = sign;
+    this.garagePad = pad;
+    this.scene.add(grp);
   }
 
   // Shake the view of whoever felt it (everyone, if no one in particular).
@@ -780,7 +887,23 @@ export class WorldScene {
   }
 
   drawJet() {
-    this.w.jets.forEach((j, i) => this.drawOneJet(j, this.jetParts[i]));
+    this.w.jets.forEach((j, i) => {
+      // Swapped at the garage: build the new vehicle's model
+      if (this.jetParts[i].kind !== j.craft) {
+        const old = this.jetParts[i];
+        this.scene.remove(old.root);
+        if (old.tag) this.scene.remove(old.tag);
+        old.root.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+        this.jetParts[i] = this.buildJet(i);
+      }
+      this.drawOneJet(j, this.jetParts[i]);
+    });
+    if (this.garageSign) {
+      // The sign turns to face the camera; the pad pulses.
+      const cam = this.views && this.views[0] && this.views[0].camera;
+      if (cam) this.garageSign.rotation.y = Math.atan2(cam.position.x - this.w.garage.x, cam.position.z - this.w.garage.z);
+      this.garagePad.material.opacity = 0.4 + 0.2 * Math.sin(this.w.time * 3);
+    }
   }
 
   drawOneJet(j, p) {
@@ -788,6 +911,12 @@ export class WorldScene {
     if (!j.alive) return;
     p.root.position.set(j.x, j.y, j.z);
     p.root.rotation.set(-j.pitch, j.yaw, j.roll);
+    if (p.wheels) p.wheels.forEach((w) => { w.rotation.x += j.speed / 0.45 * (1 / 60); });
+    if (p.tailRotor) p.tailRotor.rotation.x += 1.1 * j.spool;
+    if (p.flame) {
+      p.flame.visible = j.spool > 0.05;
+      p.flame.scale.set(1, 1, Math.max(0.01, (j.boosting ? 1.6 : 0.8) * (0.85 + Math.random() * 0.3) * j.spool));
+    }
     if (p.jetFlames) {
       const len = (j.boosting ? 1.5 : 0.45) * (0.9 + Math.random() * 0.2) * j.spool;
       for (const fl of p.jetFlames) { fl.scale.set(1, 1, Math.max(0.01, len)); fl.visible = j.spool > 0.05; }
