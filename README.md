@@ -108,7 +108,7 @@ the game picker. Boxing always uses Blocky graphics; the **Graphics** setting is
 | Shoot your bow | X | L |
 | Dodge roll | B | K |
 | Health potion | Y | I |
-| Take the weapon you're standing on | LB / RB | Q / E |
+| Take the weapon next to you | LB / RB (or LT / RT) | E or Space (or Q) |
 | **All games** | | |
 | Pause | Menu | Esc |
 

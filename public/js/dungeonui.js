@@ -91,7 +91,7 @@ export class DungeonUI {
     this.nums = [];
     const pad = this.input.pads.length > 0;
     const two = game.heroes.length > 1;
-    const keys = two ? '' : ' · ⌨ J attack · L shoot · K roll · I potion · Q take';
+    const keys = two ? '' : ' · ⌨ J attack · L shoot · K roll · I potion · E / Space take weapon';
     this.hud.innerHTML = `
       <div class="top"><div class="room"></div><div class="stats"></div></div>
       <div class="boss hidden"><div class="name"></div><div class="bar"><div class="fill"></div></div></div>
@@ -157,8 +157,9 @@ export class DungeonUI {
         pr.style.left = p.x + 'px';
         pr.style.top = p.y + 'px';
         const slot = h.slot == null ? null : this.input.slots[h.slot];
-        const btn = !slot ? 'LB / RB (Q)' : slot.pad ? 'LB / RB' : slot.label.includes('right') ? 'U' : 'Q';
-        this.set(pr, 'pr' + i, `${btn}: take ${gear.icon} ${gear.name} <small>${gear.desc}</small>`);
+        const btn = !slot ? (this.input.pads.length ? 'LB / RB · E / Space' : 'E / Space')
+          : slot.pad ? 'LB / RB' : slot.label.includes('right') ? 'O / M' : 'E / Space';
+        this.set(pr, 'pr' + i, `<b>${btn}</b>: take ${gear.icon} ${gear.name} <small>${gear.desc}</small>`);
       }
     });
 

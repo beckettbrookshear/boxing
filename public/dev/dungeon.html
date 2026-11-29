@@ -11,7 +11,8 @@
      ?players=2      two heroes (co-op)
      ?demo=1         a CPU hero plays by itself
      ?ff=40          fast-forward this many seconds of game time first (with demo=1)
-     ?god=1          heroes can't be hurt -->
+     ?god=1          heroes can't be hurt
+     ?close=0.5      camera closer (for checking models) -->
 <canvas id="game"></canvas>
 <div id="banner"></div>
 <div id="subbanner"></div>
@@ -31,6 +32,8 @@ const canvas = document.getElementById('game');
 const gl = new THREE.WebGLRenderer({ canvas, antialias: true });
 gl.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 gl.toneMapping = THREE.ACESFilmicToneMapping;
+gl.shadowMap.enabled = true;            // same as the Blocky tier the game uses
+gl.shadowMap.type = THREE.PCFSoftShadowMap;
 const resize = () => gl.setSize(window.innerWidth, window.innerHeight);
 resize();
 window.addEventListener('resize', resize);
@@ -45,6 +48,7 @@ function start() {
   if (q.get('god')) for (const h of game.heroes) Object.defineProperty(h, 'safeT', { get: () => 1, set() {} });
   game.on((e, g) => dui.onEvent(e, g));
   scene = new DungeonScene({ renderer: gl }, game);
+  if (q.get('close')) scene.camScale = +q.get('close');
   dui.start(game, scene);
   // ?skip=5: rooms before room 5 are already cleared; start in the corridor to it
   const skip = +(q.get('skip') || 0);

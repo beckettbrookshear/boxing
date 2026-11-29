@@ -10,7 +10,7 @@
 // Controls (Xbox / keyboard via input.js):
 //   left stick / WASD   move           A / J   attack (hold to keep swinging)
 //   X / L               shoot           B / K   dodge roll
-//   Y / I               health potion   LB / RB / Q / E   pick up the weapon you stand on
+//   Y / I               health potion   LB / RB / Q / E / Space   pick up the weapon next to you
 
 // ------------------------------------------------------------------ gear
 // Melee weapons. dmg per hit, reach (m), arc (radians, full width), cd (s
@@ -82,6 +82,7 @@ const ROLL_TIME = 0.35, ROLL_SPEED = 11, ROLL_CD = 0.8;
 const POTION_CD = 18, POTION_HEAL = 55;
 const LIVES = 3;
 const RESPAWN_TIME = 3;
+const PICKUP_R = 1.5;   // how close a weapon must be to pick it up (m)
 const LEASH = 15;            // 2 players: how far apart you can get (one screen)
 const START_ARROWS = 24;
 
@@ -336,10 +337,20 @@ export class DungeonGame {
         this.emit('potion', { hero: h });
       } else this.emit('nope', { hero: h, why: h.potionCD > 0 ? 'potion' : 'full' });
     }
-    // Pick up the weapon you're standing on
-    h.onItem = this.items.find((it) => it.type === 'gear' && it.lockFor !== h && Math.hypot(it.x - h.x, it.z - h.z) < 0.9) || null;
-    if (h.onItem && (s.slipL || s.slipR)) this.takeGear(h, h.onItem);
-    for (const it of this.items) if (it.lockFor === h && Math.hypot(it.x - h.x, it.z - h.z) > 1.2) it.lockFor = null;
+    // Pick up the nearest weapon within reach (it doesn't have to be right underfoot).
+    // LB / RB / Q / E, or the block button (LT / RT / Space), which the dungeon
+    // doesn't otherwise use.
+    let near = null, nd = PICKUP_R;
+    for (const it of this.items) {
+      if (it.type !== 'gear' || it.lockFor === h) continue;
+      const d = Math.hypot(it.x - h.x, it.z - h.z);
+      if (d < nd) { nd = d; near = it; }
+    }
+    h.onItem = near;
+    const blockPress = !!s.block && !h.blockWas;
+    h.blockWas = !!s.block;
+    if (h.onItem && (s.slipL || s.slipR || blockPress)) this.takeGear(h, h.onItem);
+    for (const it of this.items) if (it.lockFor === h && Math.hypot(it.x - h.x, it.z - h.z) > PICKUP_R + 0.3) it.lockFor = null;
     // Chests open when you walk up to them
     for (const c of this.chests) {
       if (!c.open && Math.hypot(c.x - h.x, c.z - h.z) < 1.3) {

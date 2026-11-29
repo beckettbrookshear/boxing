@@ -29,6 +29,12 @@ const noise = (g, n, base, spread) => {
   }
 };
 
+// Repeatable random numbers, so the decorations are the same every time.
+function seeded(seed) {
+  let a = seed >>> 0;
+  return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+
 export class DungeonScene {
   constructor(tier, game) {
     this.tier = tier;
@@ -41,6 +47,7 @@ export class DungeonScene {
     this.camera = new THREE.PerspectiveCamera(45, 1, 0.5, 120);
     this.camTarget = v(0, 0, 0);
     this.shake = 0;
+    this.camScale = 1;          // < 1 moves the camera closer (dev/dungeon.html?close=0.5)
     this.views = [{ camera: this.camera, rect: { x: 0, y: 0, w: 1, h: 1 } }];
 
     this.buildLevel();
@@ -65,10 +72,17 @@ export class DungeonScene {
   // ---------------------------------------------------------------- level
   buildLevel() {
     const g = this.g, s = this.scene;
-    s.add(new THREE.HemisphereLight(0x9aa0c8, 0x2a2018, 1.1));
-    const moon = new THREE.DirectionalLight(0xc8d0ff, 0.9);
-    moon.position.set(-10, 30, 14);
-    s.add(moon);
+    s.add(new THREE.HemisphereLight(0x9aa0c8, 0x2a2018, 0.7));
+    // Moonlight from high up and behind casts real shadows. Its shadow box
+    // follows the camera (see render), so it only has to cover what's on screen.
+    const moon = new THREE.DirectionalLight(0xc8d0ff, 2.2);
+    moon.castShadow = true;
+    moon.shadow.mapSize.set(2048, 2048);
+    Object.assign(moon.shadow.camera, { left: -17, right: 17, top: 17, bottom: -17, near: 1, far: 60 });
+    moon.shadow.bias = -0.0006;
+    moon.shadow.normalBias = 0.03;
+    s.add(moon, moon.target);
+    this.moon = moon;
     // A warm light that travels with the heroes
     this.heroLight = new THREE.PointLight(0xffd8a0, 30, 14, 1.6);
     s.add(this.heroLight);
@@ -106,12 +120,16 @@ export class DungeonScene {
       m4.makeTranslation(x + 0.5, -0.1, z + 0.5);
       floorMesh.setMatrixAt(i, m4);
       const room = g.roomAt(x, z);
-      const k = rand(0.82, 1.05);
+      // Darker next to walls (soft corners), plus a little random variation
+      let walls = 0;
+      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) if ((dx || dz) && !g.floor(x + dx, z + dz)) walls += dx && dz ? 0.5 : 1;
+      const k = rand(0.82, 1.05) * Math.max(0.55, 1 - walls * 0.12);
       if (room && room.boss) col.setRGB(0.75 * k, 0.62 * k, 0.78 * k);
       else if (!room) col.setRGB(0.62 * k, 0.6 * k, 0.58 * k); // corridors are darker
       else col.setRGB(k, k * 0.97, k * 0.92);
       floorMesh.setColorAt(i, col);
     });
+    floorMesh.receiveShadow = true;
     s.add(floorMesh);
     const wallMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), wallMat, walls.length);
     const capMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1.02, 0.12, 1.02), capMat, walls.length);
@@ -123,7 +141,16 @@ export class DungeonScene {
       m4.makeTranslation(x + 0.5, hgt + 0.06, z + 0.5);
       capMesh.setMatrixAt(i, m4);
     });
+    wallMesh.castShadow = wallMesh.receiveShadow = true;
+    capMesh.castShadow = true;
     s.add(wallMesh, capMesh);
+    // A darker base course along the foot of the tall walls
+    const tall = walls.filter((w) => w[2] > 1);
+    const baseMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1.04, 0.3, 1.04), new THREE.MeshLambertMaterial({ map: wallTex, color: 0x6a6470 }), tall.length);
+    tall.forEach(([x, z], i) => { m4.makeTranslation(x + 0.5, 0.15, z + 0.5); baseMesh.setMatrixAt(i, m4); });
+    baseMesh.receiveShadow = true;
+    s.add(baseMesh);
+    this.buildFloorDetail(floors);
 
     // Pillars: tall stone columns
     const pillarMat = new THREE.MeshLambertMaterial({ map: wallTex, color: 0xb8b0c0 });
@@ -131,6 +158,14 @@ export class DungeonScene {
       for (const [x, z] of r.pillars || []) {
         const p = new THREE.Mesh(new THREE.BoxGeometry(2, 2.6, 2), pillarMat);
         p.position.set(x + 1, 1.3, z + 1);
+        p.castShadow = p.receiveShadow = true;
+        // Wider base and top blocks
+        for (const y of [0.15, 2.55]) {
+          const b = new THREE.Mesh(new THREE.BoxGeometry(2.24, 0.3, 2.24), capMat);
+          b.position.set(x + 1, y, z + 1);
+          b.castShadow = b.receiveShadow = true;
+          s.add(b);
+        }
         s.add(p);
       }
     }
@@ -148,14 +183,21 @@ export class DungeonScene {
         t.rotation.x = 0.35;
         const f = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.2, 0.18), flameMat);
         f.position.set(x + 0.5, 1.82, r.z + 0.16);
-        s.add(t, f);
+        const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glowTexture(), color: 0xffa040, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending }));
+        glow.position.copy(f.position);
+        glow.scale.setScalar(1.3);
+        f.userData.glow = glow;
+        s.add(t, f, glow);
         this.flames.push(f);
       }
-      const light = new THREE.PointLight(r.boss ? 0xc070ff : 0xffa040, r.boss ? 60 : 35, Math.max(r.w, r.h) * 0.9, 1.4);
+      const light = new THREE.PointLight(r.boss ? 0xc070ff : 0xffa040, r.boss ? 45 : 24, Math.max(r.w, r.h) * 0.9, 1.4);
       light.position.set(r.x + r.w / 2, 3.2, r.z + r.h / 3);
       s.add(light);
       r.light = light;
     }
+
+    this.buildDecor();
+    this.buildDust();
 
     // Boss room: a red carpet up to a throne
     const boss = g.rooms.find((r) => r.boss);
@@ -171,6 +213,11 @@ export class DungeonScene {
       add(2.2, 3.2, 0.4, 0.9, 1.6, 0, dark);
       add(0.3, 3.6, 0.3, 0.9, 1.8, -1, gold);
       add(0.3, 3.6, 0.3, 0.9, 1.8, 1, gold);
+      // A skull on the throne's back
+      add(0.5, 0.5, 0.5, 0.7, 3.1, 0, new THREE.MeshLambertMaterial({ color: 0xe8e4d8 }));
+      add(0.04, 0.12, 0.12, 0.44, 3.12, 0.12, new THREE.MeshBasicMaterial({ color: 0xc060ff }));
+      add(0.04, 0.12, 0.12, 0.44, 3.12, -0.12, new THREE.MeshBasicMaterial({ color: 0xc060ff }));
+      throne.traverse((o) => { o.castShadow = o.receiveShadow = true; });
       throne.position.set(boss.x + boss.w - 2.5, 0, boss.z + boss.h / 2);
       s.add(throne);
     }
@@ -229,6 +276,228 @@ export class DungeonScene {
       s.add(grp);
       return { grp, lidPivot, glow };
     });
+  }
+
+  // A soft round glow for torch halos
+  glowTexture() {
+    if (this._glow) return this._glow;
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d');
+    const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    grad.addColorStop(0, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.3, 'rgba(255,255,255,0.35)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 64, 64);
+    this._glow = new THREE.CanvasTexture(c);
+    return this._glow;
+  }
+
+  // Cracks and moss on the floor: flat see-through tiles laid over it.
+  buildFloorDetail(floors) {
+    const g = this.g, rnd = seeded(7);
+    const decal = (draw) => {
+      const t = pixelTexture(draw, 32);
+      return new THREE.MeshLambertMaterial({ map: t, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 });
+    };
+    const crack = decal((c) => {
+      c.fillStyle = 'rgba(20,16,22,0.75)';
+      let x = 4 + Math.floor(rnd() * 8), y = 2;
+      while (y < 30) { c.fillRect(x, y, 1, 2); x += Math.floor(rnd() * 3) - 1; y += 2; if (rnd() < 0.2) c.fillRect(x, y, 4, 1); }
+      x = 20; y = 6;
+      while (x < 31 && y < 28) { c.fillRect(x, y, 2, 1); x += 1; y += Math.floor(rnd() * 3); }
+    });
+    const moss = decal((c) => {
+      for (let i = 0; i < 90; i++) {
+        const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * 14;
+        c.fillStyle = rnd() < 0.5 ? 'rgba(60,110,40,0.8)' : 'rgba(40,80,30,0.7)';
+        c.fillRect(Math.floor(16 + Math.cos(a) * r), Math.floor(16 + Math.sin(a) * r), 2, 2);
+      }
+    });
+    const plane = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = v(0, 1, 0), one = v(1, 1, 1);
+    const pick = (test) => floors.filter(([x, z]) => test(x, z));
+    const nearWall = (x, z) => !g.floor(x + 1, z) || !g.floor(x - 1, z) || !g.floor(x, z + 1) || !g.floor(x, z - 1);
+    const cracks = pick(() => rnd() < 0.1);
+    const mossy = pick((x, z) => nearWall(x, z) && !(g.roomAt(x, z) || {}).boss && rnd() < 0.3);
+    for (const [list, mat] of [[cracks, crack], [mossy, moss]]) {
+      const mesh = new THREE.InstancedMesh(plane, mat, list.length);
+      list.forEach(([x, z], i) => {
+        q.setFromAxisAngle(up, Math.floor(rnd() * 4) * Math.PI / 2);
+        m4.compose(v(x + 0.5, 0.004, z + 0.5), q, one);
+        mesh.setMatrixAt(i, m4);
+      });
+      mesh.receiveShadow = true;
+      this.scene.add(mesh);
+    }
+  }
+
+  // Props along the walls (barrels, crates, bones, pots), banners, cobwebs,
+  // and candles and braziers in the throne room. Just for looks: nothing
+  // here blocks movement, so they stay tucked against the walls.
+  buildDecor() {
+    const g = this.g, s = this.scene, rnd = seeded(42);
+    const L = (c) => new THREE.MeshLambertMaterial({ color: c });
+    const wood = L(0x7a4e26), woodDark = L(0x5a3618), iron = L(0x3a3a40), bone = L(0xe0dccc), clay = L(0xb0603a), wax = L(0xf0e8d0);
+    const sockets = new THREE.MeshLambertMaterial({ color: 0x1a1414 });
+    const flameMat = new THREE.MeshBasicMaterial({ color: 0xffc050 });
+    const mesh = (geo, mat, x, y, z, parent) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; parent.add(m); return m; };
+    const builders = {
+      barrel: (p) => {
+        mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.62, 10), wood, 0, 0.31, 0, p);
+        for (const y of [0.12, 0.5]) mesh(new THREE.CylinderGeometry(0.275, 0.275, 0.05, 10), iron, 0, y, 0, p);
+      },
+      crate: (p) => {
+        const size = 0.5 + rnd() * 0.15;
+        mesh(new THREE.BoxGeometry(size, size, size), wood, 0, size / 2, 0, p);
+        mesh(new THREE.BoxGeometry(size + 0.02, 0.07, size + 0.02), woodDark, 0, size * 0.5, 0, p);
+        const x = mesh(new THREE.BoxGeometry(0.06, size * 1.3, size + 0.02), woodDark, 0, size / 2, 0, p);
+        x.rotation.x = Math.PI / 4;
+        if (rnd() < 0.4) { const top = mesh(new THREE.BoxGeometry(0.4, 0.4, 0.4), wood, 0, size + 0.2, 0, p); top.rotation.y = rnd(); }
+      },
+      bones: (p) => {
+        for (let i = 0; i < 5; i++) {
+          const b = mesh(new THREE.BoxGeometry(0.05, 0.05, 0.3 + rnd() * 0.2), bone, (rnd() - 0.5) * 0.5, 0.03 + i * 0.015, (rnd() - 0.5) * 0.5, p);
+          b.rotation.y = rnd() * Math.PI;
+        }
+        builders.skull(p);
+      },
+      skull: (p) => {
+        const sk = new THREE.Group();
+        mesh(new THREE.BoxGeometry(0.2, 0.18, 0.22), bone, 0, 0.09, 0, sk);
+        for (const x of [-0.05, 0.05]) mesh(new THREE.BoxGeometry(0.05, 0.05, 0.02), sockets, x, 0.11, 0.11, sk);
+        sk.position.set((rnd() - 0.5) * 0.3, 0, (rnd() - 0.5) * 0.3);
+        sk.rotation.y = rnd() * Math.PI * 2;
+        p.add(sk);
+      },
+      pots: (p) => {
+        const n = 1 + Math.floor(rnd() * 3);
+        for (let i = 0; i < n; i++) {
+          const h = 0.25 + rnd() * 0.15;
+          mesh(new THREE.CylinderGeometry(0.1, 0.14, h, 8), clay, (i - (n - 1) / 2) * 0.3, h / 2, (rnd() - 0.5) * 0.15, p);
+        }
+      },
+      candles: (p) => {
+        for (let i = 0; i < 3; i++) {
+          const h = 0.15 + rnd() * 0.2, x = (rnd() - 0.5) * 0.4, z = (rnd() - 0.5) * 0.4;
+          mesh(new THREE.CylinderGeometry(0.04, 0.045, h, 6), wax, x, h / 2, z, p);
+          const f = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.07, 0.04), flameMat);
+          f.position.set(x, h + 0.04, z);
+          p.add(f);
+          this.flames.push(f);
+        }
+      },
+    };
+    const blocked = (x, z) => g.rooms.some((r) => r.gates.some(([gx, gz]) => Math.abs(gx - x) <= 1 && Math.abs(gz - z) <= 1))
+      || g.chests.some((c) => Math.hypot(c.x - x - 0.5, c.z - z - 0.5) < 1.6)
+      || g.items.some((it) => Math.hypot(it.x - x - 0.5, it.z - z - 0.5) < 1.5);
+    this.banners = [];
+    const bannerColors = [0x2a4a9a, 0x8a1a2a, 0x2a6a3a, 0x6a2a8a, 0x8a6a1a, 0x5a1a6a];
+    const cloth = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+    const web = this.webMaterial();
+    for (const r of g.rooms) {
+      // Props: floor tiles along the walls, pushed against them
+      const spots = [];
+      for (let z = r.z; z < r.z + r.h; z++) {
+        for (let x = r.x; x < r.x + r.w; x++) {
+          const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([dx, dz]) => !g.floor(x + dx, z + dz) && !(r.pillars || []).some(([px, pz]) => x + dx >= px && x + dx < px + 2 && z + dz >= pz && z + dz < pz + 2));
+          if (dirs.length && !blocked(x, z)) spots.push([x, z, dirs[0]]);
+        }
+      }
+      const want = r.boss ? 10 : 6 + Math.floor(rnd() * 4);
+      const kinds = r.boss ? ['candles', 'candles', 'bones', 'skull'] : r.start ? ['barrel', 'crate', 'pots'] : ['barrel', 'crate', 'bones', 'pots', 'skull', 'crate'];
+      for (let i = 0; i < want && spots.length; i++) {
+        const [x, z, [dx, dz]] = spots.splice(Math.floor(rnd() * spots.length), 1)[0];
+        const p = new THREE.Group();
+        p.position.set(x + 0.5 + dx * 0.22, 0, z + 0.5 + dz * 0.22);
+        p.rotation.y = rnd() * Math.PI * 2;
+        builders[kinds[Math.floor(rnd() * kinds.length)]](p);
+        s.add(p);
+      }
+      // Banners on the back wall, between the torches
+      for (const bx of [r.x + Math.floor(r.w / 2) - 2, r.x + Math.floor(r.w / 2) + 1]) {
+        if (g.floor(bx, r.z - 1) || g.floor(bx + 1, r.z - 1)) continue;
+        const b = new THREE.Group();
+        b.position.set(bx + 1, 2.25, r.z + 0.06);
+        const mat = cloth.clone();
+        mat.color.setHex(bannerColors[r.index % bannerColors.length]);
+        const flag = mesh(new THREE.BoxGeometry(0.8, 1.3, 0.03), mat, 0, -0.65, 0, b);
+        flag.castShadow = false;
+        mesh(new THREE.BoxGeometry(0.2, 0.5, 0.035), new THREE.MeshLambertMaterial({ color: 0xd8b040 }), 0, -0.6, 0.005, b);
+        mesh(new THREE.BoxGeometry(0.95, 0.06, 0.08), woodDark, 0, 0, 0.02, b);
+        s.add(b);
+        this.banners.push(b);
+      }
+      // Cobwebs in the back corners
+      for (const [cx, rot] of [[r.x, Math.PI / 4], [r.x + r.w, -Math.PI / 4]]) {
+        if (rnd() < 0.35) continue;
+        const w = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.1), web);
+        w.position.set(cx + (rot > 0 ? 0.38 : -0.38), 2.0, r.z + 0.38);
+        w.rotation.y = rot;
+        s.add(w);
+      }
+      // Throne room: four braziers with purple fire
+      if (r.boss) {
+        const purple = new THREE.MeshBasicMaterial({ color: 0xc070ff });
+        for (const [x, z] of [[r.x + 4, r.z + 3], [r.x + r.w - 5, r.z + 3], [r.x + 4, r.z + r.h - 4], [r.x + r.w - 5, r.z + r.h - 4]]) {
+          const b = new THREE.Group();
+          b.position.set(x + 0.5, 0, z + 0.5);
+          mesh(new THREE.CylinderGeometry(0.08, 0.14, 0.9, 6), iron, 0, 0.45, 0, b);
+          mesh(new THREE.CylinderGeometry(0.4, 0.25, 0.25, 8), iron, 0, 1.0, 0, b);
+          const f = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.35, 0.3), purple);
+          f.position.y = 1.25;
+          f.userData.ember = 0xc070ff;
+          b.add(f);
+          const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glowTexture(), color: 0xb050ff, transparent: true, opacity: 0.6, depthWrite: false, blending: THREE.AdditiveBlending }));
+          glow.position.y = 1.3;
+          glow.scale.setScalar(1.8);
+          b.add(glow);
+          f.userData.glow = glow;
+          s.add(b);
+          this.flames.push(f);
+        }
+      }
+    }
+  }
+
+  webMaterial() {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const x = c.getContext('2d');
+    x.strokeStyle = 'rgba(230,230,240,0.55)';
+    x.lineWidth = 1;
+    // Spokes from the top corner, and sagging threads across them
+    for (let i = 0; i <= 6; i++) { const a = (i / 6) * Math.PI / 2; x.beginPath(); x.moveTo(32, 0); x.lineTo(32 + Math.cos(a + Math.PI / 4) * 60 - 0, Math.sin(a + Math.PI / 4) * 60); x.stroke(); }
+    for (let r = 8; r < 60; r += 9) { x.beginPath(); x.arc(32, 0, r, Math.PI * 0.25, Math.PI * 0.75); x.stroke(); }
+    const t = new THREE.CanvasTexture(c);
+    return new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+  }
+
+  // Dust floating in the torchlight around the heroes
+  buildDust() {
+    const n = 260;
+    const pos = new Float32Array(n * 3);
+    this.dust = [];
+    for (let i = 0; i < n; i++) this.dust.push({ x: rand(-13, 13), y: rand(0.2, 3), z: rand(-10, 10), s: rand(0, 6) });
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    this.dustPoints = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xffd8a0, size: 0.05, transparent: true, opacity: 0.45, depthWrite: false, blending: THREE.AdditiveBlending }));
+    this.dustPoints.frustumCulled = false;
+    this.scene.add(this.dustPoints);
+  }
+
+  updateDust(dt) {
+    const a = this.dustPoints.geometry.attributes.position, c = this.camTarget, t = this.time;
+    this.dust.forEach((d, i) => {
+      d.x += Math.sin(t * 0.3 + d.s) * dt * 0.15;
+      d.y += Math.sin(t * 0.5 + d.s * 2) * dt * 0.08;
+      d.z += Math.cos(t * 0.25 + d.s) * dt * 0.15;
+      // Wrap around the view so there is always dust nearby
+      const wx = ((d.x - c.x + 13) % 26 + 26) % 26 - 13, wz = ((d.z - c.z + 10) % 20 + 20) % 20 - 10;
+      a.setXYZ(i, c.x + wx, d.y, c.z + wz);
+    });
+    a.needsUpdate = true;
   }
 
   // ---------------------------------------------------------------- figures
@@ -343,13 +612,41 @@ export class DungeonScene {
       fig.back.position.set(0, 1.0, -0.17);
       fig.back.rotation.z = 0.6;
       fig.body.add(fig.back);
+      // Breastplate, boots, a pouch and a cape in a darker shade of the team color
+      fig.body.add(DungeonScene.box(0.36, 0.3, 0.04, metal, 1.04)).position.z = 0.14;
+      fig.body.add(DungeonScene.box(0.1, 0.1, 0.05, new THREE.MeshLambertMaterial({ color: 0xffd040 }), 1.02)).position.z = 0.17;
+      const leather = new THREE.MeshLambertMaterial({ color: 0x5a3a22 });
+      fig.mats.push(leather);
+      for (const leg of fig.legs) leg.add(DungeonScene.box(0.23, 0.16, 0.27, leather, -0.52)).position.z = 0.02;
+      fig.body.add(DungeonScene.box(0.12, 0.14, 0.08, leather, 0.62)).position.set(0.18, 0.62, 0.16);
+      const capeMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(e.color).multiplyScalar(0.6) });
+      fig.mats.push(capeMat);
+      fig.cape = new THREE.Group();
+      fig.cape.position.set(0, 1.16, -0.15);
+      fig.cape.add(DungeonScene.box(0.44, 0.8, 0.035, capeMat));
+      fig.body.add(fig.cape);
     } else if (e.kind === 'zombie') {
       fig = this.buildHumanoid({ skin: 0x5a9a4a, shirt: 0x2a8a8a, pants: 0x34348a });
       this.addEyes(fig, 0x101010);
       fig.armsOut = true;
+      // Ragged clothes: torn holes showing green skin, a dark mouth, bare shins
+      const [mSkin] = fig.mats;
+      const torn = new THREE.MeshLambertMaterial({ color: 0x1e6060 });
+      fig.mats.push(torn);
+      for (const [x, y, w, h, m] of [[-0.1, 0.8, 0.12, 0.1, mSkin], [0.12, 1.02, 0.1, 0.12, mSkin], [0.05, 0.7, 0.2, 0.06, torn]]) {
+        const p = DungeonScene.box(w, h, 0.02, m, y); p.position.x = x; p.position.z = 0.135; fig.body.add(p);
+      }
+      fig.head.add(DungeonScene.box(0.18, 0.05, 0.02, new THREE.MeshLambertMaterial({ color: 0x1a2a14 }), 0.1)).position.z = 0.205;
+      for (const leg of fig.legs) leg.add(DungeonScene.box(0.205, 0.16, 0.205, mSkin, -0.52));
     } else if (e.kind === 'skeleton') {
-      fig = this.buildHumanoid({ skin: 0xd8d8d0, shirt: 0xc8c8c0, pants: 0xc8c8c0, thin: true });
+      fig = this.buildHumanoid({ skin: 0xd8d8d0, shirt: 0x2a2826, pants: 0xc8c8c0, thin: true });
       this.addEyes(fig, 0x101010);
+      // Ribs over a dark chest, a spine, hips, dark eye sockets and teeth
+      const bone = fig.mats[0];
+      for (let i = 0; i < 4; i++) fig.body.add(DungeonScene.box(0.44 - i * 0.04, 0.05, 0.28, bone, 1.08 - i * 0.1));
+      fig.body.add(DungeonScene.box(0.06, 0.58, 0.06, bone, 0.89)).position.z = -0.1;
+      fig.body.add(DungeonScene.box(0.36, 0.1, 0.2, bone, 0.62));
+      fig.head.add(DungeonScene.box(0.22, 0.04, 0.02, new THREE.MeshLambertMaterial({ color: 0x3a3a36 }), 0.08)).position.z = 0.205;
       fig.hand.add(this.weaponMesh('bow'));
       fig.hand.children[0].rotation.x = Math.PI / 2;
     } else if (e.kind === 'boneking') {
@@ -360,8 +657,21 @@ export class DungeonScene {
       // Crown
       fig.head.add(DungeonScene.box(0.46, 0.1, 0.46, gold, 0.45));
       for (const [x, z] of [[-0.18, 0.18], [0.18, 0.18], [-0.18, -0.18], [0.18, -0.18], [0, 0.2]]) { const p = DungeonScene.box(0.08, 0.14, 0.08, gold, 0.55); p.position.x = x; p.position.z = z; fig.head.add(p); }
-      // Robe and staff
+      // Robe, spiked shoulders, a glowing gem, a long cape and a staff
       fig.body.add(DungeonScene.box(0.56, 0.55, 0.34, fig.mats[1], 0.62));
+      for (const arm of fig.arms) {
+        arm.add(DungeonScene.box(0.3, 0.14, 0.3, gold, 0.04));
+        for (const z of [-0.08, 0.08]) arm.add(DungeonScene.box(0.06, 0.16, 0.06, gold, 0.18)).position.z = z;
+      }
+      const gem = DungeonScene.box(0.12, 0.12, 0.04, new THREE.MeshBasicMaterial({ color: 0xc060ff }), 1.0);
+      gem.position.z = 0.15;
+      fig.body.add(gem);
+      const capeMat = new THREE.MeshLambertMaterial({ color: 0x2a0e40 });
+      fig.mats.push(capeMat);
+      fig.cape = new THREE.Group();
+      fig.cape.position.set(0, 1.16, -0.16);
+      fig.cape.add(DungeonScene.box(0.56, 1.1, 0.04, capeMat));
+      fig.body.add(fig.cape);
       const staff = new THREE.Group();
       staff.add(DungeonScene.box(0.07, 1.6, 0.07, new THREE.MeshLambertMaterial({ color: 0x4a3a2a }), -0.3));
       const orb = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2), new THREE.MeshBasicMaterial({ color: 0xc060ff }));
@@ -376,9 +686,10 @@ export class DungeonScene {
     } else if (e.kind === 'blastbug') {
       fig = this.buildBug();
     }
-    // Blob shadow
+    fig.root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+    // Soft contact shadow under the feet (the moon casts the long one)
     const sh = new THREE.Mesh(new THREE.CircleGeometry(e.r * 1.1, 16).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35, depthWrite: false }));
+      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false }));
     sh.position.y = 0.015;
     fig.shadow = sh;
     this.scene.add(sh);
@@ -398,7 +709,11 @@ export class DungeonScene {
     const head = new THREE.Group(); head.position.set(0, 0.42, 0.42);
     head.add(new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.32, 0.3), dark));
     for (const [x, y] of [[-0.1, 0.05], [0.1, 0.05], [-0.15, -0.05], [0.15, -0.05]]) { const e = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.02), red); e.position.set(x, y, 0.16); head.add(e); }
-    body.add(abd, thorax, head);
+    // A red hourglass on the back and two fangs
+    const mark = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.02, 0.3), red); mark.position.set(0, 0.68, -0.35);
+    const mark2 = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.021, 0.08), red); mark2.position.set(0, 0.68, -0.35);
+    for (const x of [-0.07, 0.07]) { const f = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.12, 0.04), new THREE.MeshLambertMaterial({ color: 0xe8e0c8 })); f.position.set(x, -0.18, 0.12); head.add(f); }
+    body.add(abd, thorax, head, mark, mark2);
     const legs = [];
     for (let i = 0; i < 8; i++) {
       const s = i < 4 ? -1 : 1, k = i % 4;
@@ -499,11 +814,11 @@ export class DungeonScene {
     };
   }
 
-  burst(at, color, n = 10, { speed = 3, up = 3, size = 0.12, life = 0.7, y = 0.6 } = {}) {
+  burst(at, color, n = 10, { speed = 3, up = 3, size = 0.12, life = 0.7, y = 0.6, grav = 9 } = {}) {
     for (let i = 0; i < n && this.parts.length < 600; i++) {
       const a = Math.random() * Math.PI * 2, s = rand(0.3, 1) * speed;
       this.parts.push({ x: at.x, y: at.y ?? y, z: at.z, vx: Math.cos(a) * s, vy: rand(0.4, 1) * up, vz: Math.sin(a) * s,
-        size: size * rand(0.7, 1.3), life: life * rand(0.7, 1.2), t: 0, color: new THREE.Color(color) });
+        size: size * rand(0.7, 1.3), life: life * rand(0.7, 1.2), t: 0, color: new THREE.Color(color), grav });
     }
   }
 
@@ -611,8 +926,25 @@ export class DungeonScene {
       cm.glow.material.opacity = 0.18 + Math.sin(t * 3) * 0.08;
     });
     // Flickering torches
-    this.flames.forEach((f, i) => { f.scale.y = 0.8 + Math.sin(t * 13 + i * 2.1) * 0.25; });
-    for (const r of g.rooms) if (r.light) r.light.intensity = (r.boss ? 60 : 35) * (0.9 + Math.sin(t * 9 + r.index) * 0.06);
+    this.flames.forEach((f, i) => {
+      const fl = Math.sin(t * 13 + i * 2.1);
+      f.scale.y = 0.8 + fl * 0.25;
+      if (f.userData.glow) f.userData.glow.scale.setScalar(1.2 + fl * 0.12 + Math.sin(t * 31 + i) * 0.05);
+      // Embers drifting up from flames near the camera
+      if (dt > 0 && Math.random() < dt * 5 && Math.abs(f.position.x - this.camTarget.x) < 14 && Math.abs(f.position.z - this.camTarget.z) < 11) {
+        this.burst({ x: f.position.x, y: f.position.y + 0.1, z: f.position.z }, f.userData.ember || 0xffa030, 1, { speed: 0.25, up: 0.6, size: 0.05, life: 1.4, grav: -0.6 });
+      }
+    });
+    for (const b of this.banners) b.rotation.x = Math.sin(t * 1.3 + b.position.x) * 0.04;
+    // Capes swing back when running
+    for (const [id, fig] of this.figures) {
+      if (!fig.cape) continue;
+      const e = g.heroes.find((h) => h.id === id) || g.mobs.find((m) => m.id === id);
+      const goal = e && e.moving ? -0.45 - Math.sin(t * 9) * 0.06 : -0.06 - Math.sin(t * 2) * 0.02;
+      fig.cape.rotation.x += (goal - fig.cape.rotation.x) * Math.min(1, dt * 6);
+    }
+    this.updateDust(dt);
+    for (const r of g.rooms) if (r.light) r.light.intensity = (r.boss ? 45 : 24) * (0.9 + Math.sin(t * 9 + r.index) * 0.06);
 
     this.drawShots();
     this.drawItems(dt);
@@ -647,13 +979,17 @@ export class DungeonScene {
     this.camTarget.lerp(v(cx, 0, cz), k);
     const zoom = 1 + Math.max(0, spread - 4) * 0.06;
     const cam = this.camera;
-    cam.position.copy(this.camTarget).addScaledVector(CAM_OFFSET, zoom);
+    cam.position.copy(this.camTarget).addScaledVector(CAM_OFFSET, zoom * this.camScale);
     if (this.shake > 0.01) {
       cam.position.add(v(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(this.shake * 0.3));
       this.shake *= Math.exp(-7 * dt);
     }
     cam.lookAt(this.camTarget.x, 0.6, this.camTarget.z - 0.4);
     this.heroLight.position.set(this.camTarget.x, 3.5, this.camTarget.z + 1);
+    // Keep the shadow box centered on the view (snapped so the shadows don't shimmer)
+    const sx = Math.round(this.camTarget.x * 4) / 4, sz = Math.round(this.camTarget.z * 4) / 4;
+    this.moon.target.position.set(sx, 0, sz - 1);
+    this.moon.position.set(sx - 9, 22, sz - 7);
 
     const gl = this.gl;
     gl.setViewport(0, 0, window.innerWidth, window.innerHeight);
@@ -951,7 +1287,7 @@ export class DungeonScene {
     let n = 0;
     for (const p of this.parts) {
       p.t += dt;
-      p.vy -= 9 * dt;
+      p.vy -= p.grav * dt;
       p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
       if (p.y < 0.05) { p.y = 0.05; p.vy *= -0.3; p.vx *= 0.6; p.vz *= 0.6; }
       const k = 1 - p.t / p.life;
