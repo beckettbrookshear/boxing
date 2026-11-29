@@ -28,6 +28,9 @@ export class HumanController {
 
 const DIFFICULTY = {
   // powerUse: chance per second of firing a ready power move when in range
+  // beginner: every CPU opponent in the game uses this (extremely easy): slow to
+  // react, rarely attacks, almost never blocks, never dodges or punishes.
+  beginner: { reaction: 0.7, aggression: 0.22, block: 0.06, slip: 0, punish: 0, powerUse: 0.06, short: true },
   easy:   { reaction: 0.34, aggression: 0.40, block: 0.30, slip: 0.08, punish: 0.20, powerUse: 0.25 },
   normal: { reaction: 0.22, aggression: 0.62, block: 0.50, slip: 0.18, punish: 0.45, powerUse: 0.5 },
   hard:   { reaction: 0.13, aggression: 0.82, block: 0.68, slip: 0.30, punish: 0.75, powerUse: 0.9 },
@@ -94,7 +97,8 @@ export class AIController {
       if (Math.random() < c.punish) { this.combo = Math.random() < 0.5 ? ['cross'] : ['hook', 'upper']; this.blockT = 0; }
     }
     if (!this.combo.length && this.attackCD <= 0 && inRange && this.blockT <= 0 && !tired) {
-      if (Math.random() < c.aggression) this.combo = [...COMBOS[Math.floor(Math.random() * COMBOS.length)]];
+      // Beginners only ever throw a single punch at a time.
+      if (Math.random() < c.aggression) this.combo = c.short ? [Math.random() < 0.7 ? 'jab' : 'cross'] : [...COMBOS[Math.floor(Math.random() * COMBOS.length)]];
       this.attackCD = rand(0.35, 1.3) / (0.4 + c.aggression);
     }
     // Power move: when the meter is full and the opponent is in reach. Smart
@@ -123,21 +127,6 @@ export class AIController {
       const rx = -fz, rz = fx;
       const side = -(me.pos.x * rx + me.pos.z * rz);
       intent.moveX = Math.sign(side || 1) * 0.9;
-    }
-
-    // --- Weapons: go and grab one lying nearby (game/weapons.js) ---
-    const it = match && match.weapons && !me.weapon ? match.weapons.nearest(me) : null;
-    if (it) {
-      // Decide once per weapon whether it's worth going for.
-      if (this.weaponFor !== it.id) { this.weaponFor = it.id; this.wantWeapon = Math.random() < 0.3 + 0.6 * c.aggression; }
-      const wx = it.x - me.pos.x, wz = it.z - me.pos.z, wd = Math.hypot(wx, wz) || 1;
-      if (this.wantWeapon && wd < 4 && this.blockT <= 0) {
-        // Movement is relative to facing the opponent: forward and right.
-        const fx = dx / (dist || 1), fz = dz / (dist || 1);
-        intent.moveY = (wx * fx + wz * fz) / wd;
-        intent.moveX = (wx * -fz + wz * fx) / wd;
-        intent.block = false;
-      }
     }
     return intent;
   }

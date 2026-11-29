@@ -25,7 +25,7 @@
         <div class="bar pw"><div class="fill" id="p1pw"></div></div>
         <div class="pwname" id="p1pwname"></div>
         <div class="kd" id="p1kd"></div>
-        <div class="wpn" id="p1wpn"></div>
+        <div class="extra hidden" id="p1extra"></div>
       </div>
       <div class="center">
         <div id="round">ROUND 1</div>
@@ -38,7 +38,7 @@
         <div class="bar pw"><div class="fill" id="p2pw"></div></div>
         <div class="pwname" id="p2pwname"></div>
         <div class="kd" id="p2kd"></div>
-        <div class="wpn" id="p2wpn"></div>
+        <div class="extra hidden" id="p2extra"></div>
       </div>
     </div>
   </div>
@@ -49,9 +49,9 @@
   <!-- Title -->
   <div id="title" class="screen">
     <div class="panel">
-      <h1>BLOCK BRAWLERS</h1>
+      <h1 id="title-heading">BLOCK BRAWLERS</h1>
       <div class="menu" id="title-menu"></div>
-      <div class="hint"><span class="btn a">A</span> Select &nbsp; <span class="btn dpad">✥</span> Move / change</div>
+      <div class="hint"><span class="btn a">A</span> Select &nbsp; <span class="btn dpad">✥</span> Move / change &nbsp; <span class="btn b">B</span> Back</div>
     </div>
   </div>
 
@@ -59,24 +59,29 @@
   <div id="controls" class="screen hidden">
     <div class="panel wide">
       <h2>CONTROLS</h2>
+      <h3>🥊 Boxing</h3>
       <table class="controls">
         <tr><th>Action</th><th>Xbox Controller</th><th>Keyboard</th></tr>
         <tr><td>Move / circle</td><td>Left Stick or D-pad</td><td>W A S D</td></tr>
-        <tr><td>Jab (fast, light)</td><td><span class="btn a">A</span></td><td>J</td></tr>
-        <tr><td>Cross (straight right)</td><td><span class="btn b">B</span></td><td>K</td></tr>
-        <tr><td>Hook (strong, short range)</td><td><span class="btn x">X</span></td><td>L</td></tr>
-        <tr><td>Uppercut (strongest, beats guard)</td><td><span class="btn y">Y</span></td><td>I</td></tr>
+        <tr><td>Jab / Cross / Hook / Uppercut</td><td><span class="btn a">A</span> <span class="btn b">B</span> <span class="btn x">X</span> <span class="btn y">Y</span></td><td>J / K / L / I</td></tr>
         <tr><td>Block (hold)</td><td>LT or RT</td><td>Space / Shift</td></tr>
         <tr><td>Slip left / right</td><td>LB / RB</td><td>Q / E</td></tr>
         <tr><td>Power move (when the power meter is full)</td><td>RS (click the right stick)</td><td>U</td></tr>
         <tr><td>Switch camera</td><td>View ⧉</td><td>C</td></tr>
-        <tr><td>Pause</td><td>Menu ☰</td><td>Esc</td></tr>
       </table>
-      <p class="tips"><b>2 players</b> (choose <b>Players: 2</b> on the title menu): with two controllers, each player uses their own. With one controller, player 2 uses the keyboard keys above. With no controllers, share the keyboard:
-        <b>P1</b> W A S D move · F jab · G cross · R hook · T uppercut · Space block · Q / E slip · V power.
-        <b>P2</b> Arrows move · J jab · K cross · L hook · I uppercut · M block · U / O slip · Enter power.</p>
-      <p class="tips"><b>Weapons</b> (turn them on or off on the title menu): every so often a weapon drops into the arena. Walk over it to grab it, then attack as normal to swing it. Weapons hit harder and reach farther but swing slower, break after a few hits, and a big hit knocks one out of your hands.</p>
-      <p class="tips">Tips: Each fight is best of 3 rounds (change it on the title menu). Empty your opponent's health bar to win the round by <b>K.O.</b>; if time runs out, whoever has more health left takes it. Attacking drains stamina, and a tired fighter hits softer. Land a hit while your opponent is winding up or recovering for a <b>COUNTER</b> (1.5× damage). Blocking costs stamina; run out and your guard breaks. Landing and taking punches fills your <b>POWER</b> meter; when it glows, unleash your fighter's signature power move.</p>
+      <h3>✈️ Airplanes</h3>
+      <table class="controls">
+        <tr><th>Action</th><th>Xbox Controller</th><th>Keyboard</th></tr>
+        <tr><td>Turn / climb / dive (up = climb)</td><td>Left Stick or D-pad</td><td>W A S D</td></tr>
+        <tr><td>Machine guns (hold)</td><td><span class="btn a">A</span></td><td>J</td></tr>
+        <tr><td>Homing missile (lock on with the red box)</td><td><span class="btn b">B</span></td><td>K</td></tr>
+        <tr><td>Boost (hold)</td><td>LT or RT</td><td>Space / Shift</td></tr>
+        <tr><td>Barrel roll: dodge bullets, shake off missiles</td><td>LB / RB</td><td>Q / E</td></tr>
+      </table>
+      <p class="tips"><b>Pause</b>: Menu ☰ / Esc. <b>2 players</b> (Mode: Versus or 2 Players vs CPUs): with two controllers, each player uses their own. With one controller, player 2 uses the keyboard keys above. With no controllers, share the keyboard:
+        <b>P1</b> W A S D move · F jab / guns · G cross / missile · R hook · T uppercut · Space block / boost · Q / E slip / roll · V power.
+        <b>P2</b> Arrows move · J jab / guns · K cross / missile · L hook · I uppercut · M block / boost · U / O slip / roll · Enter power.</p>
+      <p class="tips"><b>Boxing:</b> best of 3 rounds. Empty a health bar for a <b>K.O.</b>; in 2 Players vs CPUs, knock out the whole other side to win the round. <b>Airplanes:</b> every plane shot down scores for the other side; first to the target wins. All CPU opponents are set to extremely easy.</p>
       <div class="hint"><span class="btn b">B</span> Back</div>
     </div>
   </div>

@@ -479,10 +479,12 @@ export class BlockyRenderer {
   }
 
   // ---------------------------------------------------------------- fighters
-  setFighters(a, b) {
+  // Any number of fighters (team fights have up to 5). The first two are always
+  // opponents, which is what the camera frames by default.
+  setFighters(...fighters) {
     for (const m of this.models) { this.scene.remove(m.root); m.dispose(); }
-    this.fighters = [a, b];
-    this.models = [this.buildFighter(a), this.buildFighter(b)];
+    this.fighters = fighters;
+    this.models = fighters.map((f) => this.buildFighter(f));
     for (const m of this.models) this.scene.add(m.root);
   }
 
@@ -724,12 +726,6 @@ export class BlockyRenderer {
   // Visual reaction to gameplay events
   effect(e) {
     if (!this.fighters) return;
-    if (e.type === 'weaponBreak' || e.type === 'weaponDrop') {
-      const at = this.headWorld(this.fighters.indexOf(e.fighter)).add(v(0, -0.2, 0));
-      this.burst(at, e.type === 'weaponBreak' ? 30 : 10, 4);
-      if (e.type === 'weaponBreak') this.shake = Math.max(this.shake, 0.15);
-      return;
-    }
     if (e.type === 'powerStart') {
       const i = this.fighters.indexOf(e.attacker);
       const chest = this.headWorld(i).add(v(0, -0.45, 0));
@@ -772,7 +768,10 @@ export class BlockyRenderer {
   // ---------------------------------------------------------------- camera
   updateCamera(dt, mode, match) {
     let pos, look;
-    const [a, b] = this.fighters || [];
+    const all = this.fighters || [];
+    const a = all[0];
+    // In a team fight, frame fighter A against whoever they're facing right now.
+    const b = (match && match.targetOf && a && match.targetOf(a)) || all[1];
     if (!a || mode === 'orbit') {
       const ang = this.time * 0.12;
       pos = v(Math.sin(ang) * 8.5, 3.4, Math.cos(ang) * 8.5);
@@ -787,13 +786,17 @@ export class BlockyRenderer {
         pos = v(p.x + rx * 3 - fx * 1.5, 1.6, p.z + rz * 3 - fz * 1.5);
         look = v(p.x, 0.4, p.z);
       } else if (phase === 'over' || phase === 'roundEnd') {
-        const mx = (ax + bx) / 2, mz = (az + bz) / 2;
+        const mx = all.reduce((t, f) => t + f.pos.x, 0) / all.length, mz = all.reduce((t, f) => t + f.pos.z, 0) / all.length;
         const ang = this.time * 0.25;
         pos = v(mx + Math.sin(ang) * 5, 2.6, mz + Math.cos(ang) * 5);
         look = v(mx, 1.2, mz);
       } else if (mode === 'side') {
-        const mx = (ax + bx) / 2, mz = (az + bz) / 2;
-        const dist = 4.5 + d * 0.6;
+        // Broadcast view: frame everyone still standing.
+        const up = all.filter((f) => !f.isDown);
+        const list = up.length ? up : all;
+        const mx = list.reduce((t, f) => t + f.pos.x, 0) / list.length, mz = list.reduce((t, f) => t + f.pos.z, 0) / list.length;
+        const spread = Math.max(d, ...list.map((f) => 2 * Math.hypot(f.pos.x - mx, f.pos.z - mz)));
+        const dist = 4.5 + spread * 0.6;
         pos = v(mx - rx * dist, 2.3, mz - rz * dist);
         look = v(mx, 1.25, mz);
       } else {
@@ -819,104 +822,7 @@ export class BlockyRenderer {
     this.updateCrowd(dt);
     this.updateCamera(dt, mode, match);
     this.updatePowerFx(dt);
-    this.updateWeapons(match);
     this.draw();
-  }
-
-  // ---------------------------------------------------------------- weapons
-  // One model per weapon type, grip at the origin, pointing up +Y. Floor pickups
-  // and held weapons are clones (they share geometry and materials).
-  weaponModel(type) {
-    this.weaponProtos = this.weaponProtos || {};
-    if (this.weaponProtos[type]) return this.weaponProtos[type];
-    const g = new THREE.Group();
-    const std = (color, extra) => new THREE.MeshStandardMaterial({ color, roughness: 0.5, ...extra });
-    const add = (geo, mat, x = 0, y = 0, z = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; g.add(m); return m; };
-    if (type === 'bat') {
-      const wood = std(0xc89a5a, { roughness: 0.6 });
-      add(new THREE.CylinderGeometry(0.024, 0.022, 0.3, 10), std(0x222222), 0, 0.12, 0); // taped grip
-      add(new THREE.CylinderGeometry(0.055, 0.03, 0.5, 12), wood, 0, 0.52, 0);
-      add(new THREE.SphereGeometry(0.055, 12, 8), wood, 0, 0.77, 0);
-    } else if (type === 'chair') {
-      // Folding chair swung by its back leg
-      const metal = std(0x8a9098, { metalness: 0.7, roughness: 0.35 });
-      for (const [x, z] of [[-0.16, -0.16], [0.16, -0.16], [-0.16, 0.16], [0.16, 0.16]]) add(new THREE.BoxGeometry(0.03, 0.45, 0.03), metal, x + 0.16, 0.22, z + 0.16);
-      add(new THREE.BoxGeometry(0.38, 0.04, 0.38), std(0x303438), 0.16, 0.46, 0.16);
-      add(new THREE.BoxGeometry(0.38, 0.3, 0.03), std(0x303438), 0.16, 0.66, 0.01);
-    } else if (type === 'hammer') {
-      add(new THREE.CylinderGeometry(0.03, 0.03, 0.6, 10), std(0xf0c020), 0, 0.3, 0);
-      const head = add(new THREE.CylinderGeometry(0.13, 0.13, 0.36, 16), std(0xe03a5a, { roughness: 0.8 }), 0, 0.7, 0);
-      head.rotation.z = Math.PI / 2;
-    } else {
-      // Rubber fish, held by the tail
-      const rubber = std(0xff8a20, { roughness: 0.3 });
-      add(new THREE.ConeGeometry(0.08, 0.12, 4), rubber, 0, 0.04, 0).rotation.x = Math.PI;
-      add(new THREE.SphereGeometry(0.1, 14, 10), rubber, 0, 0.32, 0).scale.set(0.7, 2.3, 1);
-      for (const s of [-1, 1]) add(new THREE.SphereGeometry(0.018, 8, 6), std(0x111111), s * 0.06, 0.5, 0.04);
-    }
-    this.weaponProtos[type] = g;
-    return g;
-  }
-
-  updateWeapons(match) {
-    const ws = match && match.weapons;
-    const st = this.weaponState || (this.weaponState = { floor: new Map(), held: [null, null] });
-    // Pickups on the floor: spin and bob above a glowing marker.
-    const live = new Set();
-    for (const it of ws ? ws.items : []) {
-      live.add(it.id);
-      let g = st.floor.get(it.id);
-      if (!g) {
-        g = new THREE.Group();
-        // Models have their grip at the origin; center this one over its marker.
-        const model = this.weaponModel(it.type).clone();
-        const box = new THREE.Box3().setFromObject(model), c = box.getCenter(new THREE.Vector3());
-        model.position.set(-c.x, -box.min.y, -c.z);
-        const pivot = new THREE.Group();
-        pivot.add(model);
-        g.add(pivot);
-        const ring = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.42, 32).rotateX(-Math.PI / 2),
-          new THREE.MeshBasicMaterial({ color: 0xffd23f, transparent: true, opacity: 0.8, depthWrite: false }));
-        g.add(ring);
-        g.userData.ring = ring;
-        this.scene.add(g);
-        st.floor.set(it.id, g);
-      }
-      const landed = it.fall <= 0;
-      const item = g.children[0];
-      g.position.set(it.x, 0, it.z);
-      item.position.y = it.y + (landed ? 0.25 + Math.sin(this.time * 3 + it.id) * 0.06 : 0.25);
-      item.rotation.y = this.time * 1.8 + it.id;
-      item.rotation.z = landed ? 0.35 : this.time * 9; // tumbles while falling
-      const ring = g.userData.ring;
-      ring.position.y = 0.02;
-      ring.visible = landed;
-      // Blink when it is about to disappear
-      ring.material.opacity = it.ttl < 3 ? (Math.sin(this.time * 18) > 0 ? 0.9 : 0.15) : 0.55 + 0.3 * Math.sin(this.time * 4);
-    }
-    for (const [id, g] of st.floor) {
-      if (live.has(id)) continue;
-      this.scene.remove(g);
-      g.userData.ring.geometry.dispose();
-      g.userData.ring.material.dispose();
-      st.floor.delete(id);
-    }
-
-    // Held weapons ride in the striking hand (right hand when idle).
-    (this.fighters || []).forEach((f, i) => {
-      const want = ws && f.weapon ? f.weapon.type : null;
-      let h = st.held[i];
-      if (h && (h.type !== want || h.model !== this.models[i])) { h.mesh.removeFromParent(); st.held[i] = h = null; }
-      if (!want) return;
-      if (!h) {
-        const mesh = this.weaponModel(want).clone();
-        mesh.rotation.x = 0.7; // up and forward, ready to swing
-        st.held[i] = h = { type: want, model: this.models[i], mesh };
-      }
-      const hand = f.state === 'attack' && f.move && !f.move.isPower && f.move.hand === 'L' ? 'L' : 'R';
-      const arm = this.models[i].arms.find((a) => a.hand === hand);
-      if (arm && h.mesh.parent !== arm.glove) arm.glove.add(h.mesh);
-    });
   }
 
   // Subclasses can override to draw through a post-processing pipeline.

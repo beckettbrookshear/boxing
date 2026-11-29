@@ -123,5 +123,14 @@ th { color: var(--gold); }
 
 #fatal { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 24px; padding: 10vw; text-align: center; background: #000; }
 
-/* Held weapon under each health bar (game/weapons.js) */
-.wpn { font-size: clamp(12px, 1.5vw, 22px); font-weight: 800; color: #ffd23f; text-shadow: 0 2px 0 #000; min-height: 1.3em; }
+
+/* Team fights: everyone on a side, small, under the main bars */
+.extra { margin-top: 0.4vh; }
+.extra .mate { display: flex; align-items: center; gap: 0.6vw; font-size: clamp(11px, 1.2vw, 17px); font-weight: 800; text-shadow: 0 2px 0 #000; margin-top: 0.3vh; }
+.side.right .extra .mate { flex-direction: row-reverse; }
+.extra .mate span { min-width: 7em; }
+.side.right .extra .mate span { text-align: right; }
+.bar.hp.mini { flex: 1; height: clamp(5px, 0.9vh, 10px); border-width: 2px; }
+.extra .mate.out { opacity: 0.4; text-decoration: line-through; }
+h3 { margin: 1.2vh 0 0.6vh; font-size: clamp(16px, 2vw, 28px); font-style: italic; }
+.panel.wide { max-height: 94vh; overflow-y: auto; }

@@ -1,7 +1,11 @@
 // Match rules: best-of-N rounds, clock, hit resolution. Empty a health bar to
-// win the round by K.O.; when time runs out, more health left wins it.
+// knock a fighter out; knock out the whole other side to win the round. When time
+// runs out, the side with more health left takes it.
+//
+// Fighters are on two teams. 1-on-1 is teams [0, 1]. "2 players vs CPUs" is
+// [P1, CPU, P2, CPU, CPU] with teams [0, 1, 0, 1, 1]: f[0] and f[1] are always
+// opponents (the HUD's two sides and the default camera use them).
 import { MOVES } from './fighter.js';
-import { WeaponSystem } from './weapons.js';
 
 export const ARENA_HALF = 3.55;  // playable half-width inside the arena barrier
 const MIN_SEP = 0.95;
@@ -35,24 +39,36 @@ class IntentLatch {
 
 export class Match {
   // rounds: "best of" this many (3 = first to win 2 rounds).
-  // weapons: drop weapon pickups into the arena (game/weapons.js); match.weapons is null without them.
-  constructor({ fighters, controllers, rounds = 3, roundTime = 60, demo = false, weapons = false }) {
-    this.f = fighters;          // [player side, opponent side]
+  // teams: team (0 or 1) of each fighter; defaults to alternating.
+  constructor({ fighters, controllers, teams = null, rounds = 3, roundTime = 60, demo = false }) {
+    this.f = fighters;
     this.c = controllers;
+    this.teams = teams || fighters.map((_, i) => i % 2);
     this.rounds = rounds;
     this.winsNeeded = Math.ceil(rounds / 2);
     this.roundTime = roundTime;
     this.demo = demo;
     this.listeners = [];
     this.round = 0;
-    this.wins = [0, 0];         // rounds won by each side
+    this.wins = [0, 0];         // rounds won by each team
     this.roundLog = [];         // [{ winner: 0 | 1 | -1 (draw), how: 'KO' | 'Time' | 'Draw', perfect }]
     this.result = null;
     this.timeScale = 1;
     this.acc = 0;
-    this.latch = [new IntentLatch(), new IntentLatch()];
-    this.weapons = weapons ? new WeaponSystem(this) : null;
+    this.latch = fighters.map(() => new IntentLatch());
+    this.targets = fighters.map(() => null);
   }
+
+  get teamFight() { return this.f.length > 2; }
+  teamOf(f) { return this.teams[this.f.indexOf(f)]; }
+  members(team) { return this.f.filter((_, i) => this.teams[i] === team); }
+  enemies(f) { const t = this.teamOf(f); return this.f.filter((_, i) => this.teams[i] !== t); }
+  // The first opponent (in 1-on-1, the opponent).
+  other(f) { return this.enemies(f)[0]; }
+  indexOf(f) { return this.f.indexOf(f); }
+  // Who f is facing and fighting right now.
+  targetOf(f) { return this.targets[this.f.indexOf(f)] || this.other(f); }
+  teamUp(team) { return this.members(team).some((f) => !f.isDown); }
 
   // Human controllers are read once per frame (that's when input changes);
   // computer controllers think every step, since they keep their own timers.
@@ -74,12 +90,20 @@ export class Match {
   }
 
   // Every round starts on full health and stamina; the power meter carries over.
+  // Team 0 starts on the left, team 1 on the right, teammates side by side.
   startRound(n) {
     this.round = n;
     this.clock = this.roundTime;
     this.downed = null;
-    this.f[0].resetForRound(-1.7, 0);
-    this.f[1].resetForRound(1.7, 0);
+    for (const team of [0, 1]) {
+      const list = this.members(team);
+      list.forEach((f, k) => {
+        const z = list.length > 1 ? (k - (list.length - 1) / 2) * 1.5 : 0;
+        f.resetForRound(team === 0 ? -1.7 : 1.7, z);
+      });
+    }
+    this.targets = this.f.map(() => null);
+    this.pickTargets();
     this.setPhase('intro');
     // Final round: one more round decides it for either side.
     const final = this.winsNeeded > 1 && this.wins.every((w) => w === this.winsNeeded - 1);
@@ -88,8 +112,20 @@ export class Match {
 
   setPhase(p) { this.phase = p; this.phaseT = 0; }
 
-  other(f) { return f === this.f[0] ? this.f[1] : this.f[0]; }
-  indexOf(f) { return f === this.f[0] ? 0 : 1; }
+  // Everyone faces the nearest opponent still standing. Keep the same one until
+  // they go down or someone else is much closer, so nobody's facing flickers.
+  pickTargets() {
+    this.f.forEach((f, i) => {
+      const foes = this.enemies(f);
+      const up = foes.filter((e) => !e.isDown);
+      const d = (e) => Math.hypot(e.pos.x - f.pos.x, e.pos.z - f.pos.z);
+      let best = null;
+      for (const e of up) if (!best || d(e) < d(best)) best = e;
+      const cur = this.targets[i];
+      if (cur && !cur.isDown && !(best && d(best) < d(cur) * 0.7)) return;
+      this.targets[i] = best || cur || foes[0];
+    });
+  }
 
   // Called once per display frame with the real elapsed time. Returns the
   // (slow-motion scaled) game time that passed.
@@ -99,39 +135,36 @@ export class Match {
     this.timeScale = this.phase === 'ko' && this.phaseT < 1.6 ? 0.35 : this.slowT > 0 ? 0.45 : 1;
     const dt = rawDt * this.timeScale;
 
-    const [a, b] = this.f;
-    for (let i = 0; i < 2; i++) {
-      if (this.c[i].isHuman) this.latch[i].sample(this.c[i].getIntent(this.f[i], this.f[1 - i], dt, this));
-    }
+    this.f.forEach((f, i) => {
+      if (this.c[i].isHuman) this.latch[i].sample(this.c[i].getIntent(f, this.targetOf(f), dt, this));
+    });
 
     this.acc = Math.min(this.acc + dt, STEP * MAX_STEPS);
     while (this.acc >= STEP) {
       this.acc -= STEP;
-      this.step(STEP, a, b);
+      this.step(STEP);
     }
     return dt;
   }
 
-  step(dt, a, b) {
+  step(dt) {
     this.phaseT += dt;
-    let ia = IDLE_INTENT, ib = IDLE_INTENT;
+    const fighting = this.phase === 'fight';
     // Presses made outside a fight (e.g. mashing during the intro) shouldn't
     // fire the moment control returns.
-    if (this.phase !== 'fight') { this.latch[0].clear(); this.latch[1].clear(); }
+    if (!fighting) for (const l of this.latch) l.clear();
 
     switch (this.phase) {
       case 'intro':
         if (this.phaseT >= 1.8) { this.setPhase('fight'); this.emit('fight', { round: this.round }); }
         break;
       case 'fight':
-        ia = this.intentFor(0, a, b, dt);
-        ib = this.intentFor(1, b, a, dt);
         this.clock -= dt;
         if (this.clock <= 10 && this.clock + dt > 10) this.emit('tenSeconds');
         if (this.clock <= 0) { this.clock = 0; this.timeUp(); }
         break;
       case 'ko':
-        if (this.phaseT >= 2.4) this.roundOver(this.indexOf(this.other(this.downed)), 'KO');
+        if (this.phaseT >= 2.4) this.roundOver(this.koTeam, 'KO');
         break;
       case 'roundEnd':
         if (this.phaseT >= 2.8) {
@@ -143,29 +176,30 @@ export class Match {
         break;
     }
 
-    a.update(dt, ia, b, this);
-    b.update(dt, ib, a, this);
+    this.pickTargets();
+    // Intents first (so everyone reacts to the same moment), then movement.
+    const intents = this.f.map((f, i) => (fighting && !f.isDown ? this.intentFor(i, f, this.targetOf(f), dt) : IDLE_INTENT));
+    this.f.forEach((f, i) => f.update(dt, intents[i], this.targetOf(f), this));
     this.constrain();
-    if (this.weapons) this.weapons.step(dt);
   }
 
   // Keep the fighters apart and inside the arena barrier. Both are real contacts:
   // positions are corrected AND the velocity into the contact is removed (with
   // a little bounce), so nobody keeps "pushing" into a wall they're touching.
   constrain() {
-    const [a, b] = this.f;
+    const n = this.f.length;
     // A few passes so a fighter pinned on the barrier still gets separated from
-    // the opponent instead of being pushed back through them next step.
+    // the others instead of being pushed back through them next step.
     for (let pass = 0; pass < 3; pass++) {
-      this.separate(a, b);
-      this.walls(a);
-      this.walls(b);
+      for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) this.separate(this.f[i], this.f[j]);
+      for (const f of this.f) this.walls(f);
     }
   }
 
   separate(a, b) {
     const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z;
     const d = Math.hypot(dx, dz) || 0.0001;
+    if (a.isDown && b.isDown) return;
     const min = a.isDown || b.isDown ? 1.4 : MIN_SEP;
     if (d >= min) return;
     const nx = dx / d, nz = dz / d;
@@ -206,17 +240,31 @@ export class Match {
     }
   }
 
-  resolveHit(att, def, move, type) {
-    if (this.phase !== 'fight') return;
+  // Can att's strike reach def right now? Returns the hit direction, or null.
+  reachable(att, def, move) {
+    if (def.isDown || def.state === 'getup') return null;
     const dx = def.pos.x - att.pos.x, dz = def.pos.z - att.pos.z;
     const dist = Math.hypot(dx, dz) || 0.0001;
     const nx = dx / dist, nz = dz / dist;
     const facing = Math.sin(att.yaw) * nx + Math.cos(att.yaw) * nz;
+    return dist <= move.reach && facing >= 0.6 ? { nx, nz, dist } : null;
+  }
 
-    if (dist > move.reach || facing < 0.6 || def.isDown || def.state === 'getup') {
+  resolveHit(att, aimed, move, type) {
+    if (this.phase !== 'fight') return;
+    // The strike lands on whoever it was aimed at, or else the nearest opponent in its path.
+    let def = aimed, hit = this.reachable(att, aimed, move);
+    if (!hit) {
+      for (const e of this.enemies(att)) {
+        const h = this.reachable(att, e, move);
+        if (h && (!hit || h.dist < hit.dist)) { hit = h; def = e; }
+      }
+    }
+    if (!hit) {
       this.emit('whiff', { attacker: att, punch: type });
       return;
     }
+    const { nx, nz } = hit;
     if (def.slipInvulnerable) {
       def.addMeter(4, this);
       this.emit('slipped', { attacker: att, defender: def, punch: type });
@@ -273,40 +321,55 @@ export class Match {
     if (def.hp <= 0) this.knockout(def, att);
   }
 
-  // Health hit zero: this round is over by K.O.
+  // Health hit zero: that fighter is out for the rest of the round. When a whole
+  // side is out, the round is over by K.O.
   knockout(def, att) {
     def.hp = 0;
     def.setState('ko');
     def.buffer = null;
-    att.setState('victory');
     att.stats.kos++;
+    const team = this.teamOf(def);
+    if (this.teamUp(team)) {
+      this.emit('down', { fighter: def, by: att });
+      return;
+    }
+    const winTeam = 1 - team;
+    for (const f of this.members(winTeam)) if (!f.isDown) f.setState('victory');
     this.downed = def;
+    this.koTeam = winTeam;
     this.setPhase('ko');
-    this.emit('ko', { winner: att, loser: def, round: this.round, perfect: att.hp >= att.maxHp });
+    this.emit('ko', { winner: att, loser: def, team: winTeam, round: this.round, perfect: this.members(winTeam).every((f) => f.hp >= f.maxHp) });
   }
 
-  // The clock ran out: whoever has more health left takes the round.
+  // How much fight a team has left: average health of its members (0 when down).
+  teamHealth(team) {
+    const list = this.members(team);
+    return list.reduce((t, f) => t + (f.isDown ? 0 : Math.max(0, f.hp) / f.maxHp), 0) / list.length;
+  }
+
+  // The clock ran out: whichever side has more health left takes the round.
   timeUp() {
-    const [a, b] = this.f;
-    const ra = a.hp / a.maxHp, rb = b.hp / b.maxHp;
-    const w = Math.abs(ra - rb) < 0.005 ? -1 : ra > rb ? 0 : 1;
-    for (const f of this.f) if (f.state !== 'ko') f.setState('idle');
-    if (w >= 0) this.f[w].setState('victory');
+    const ha = this.teamHealth(0), hb = this.teamHealth(1);
+    const w = Math.abs(ha - hb) < 0.005 ? -1 : ha > hb ? 0 : 1;
+    for (const f of this.f) if (!f.isDown) f.setState('idle');
+    if (w >= 0) for (const f of this.members(w)) if (!f.isDown) f.setState('victory');
     this.emit('timeUp');
     this.roundOver(w, w < 0 ? 'Draw' : 'Time');
   }
 
-  // w: index of the round's winner, or -1 for a drawn round (both get it).
+  // w: the team that won the round, or -1 for a drawn round (both get it).
   roundOver(w, how) {
-    const winner = w >= 0 ? this.f[w] : null;
-    const perfect = !!winner && winner.hp >= winner.maxHp;
+    const perfect = w >= 0 && this.members(w).every((f) => f.hp >= f.maxHp);
     if (w >= 0) this.wins[w]++;
     else { this.wins[0]++; this.wins[1]++; }
     this.roundLog.push({ winner: w, how, perfect });
-    // A K.O.'d fighter picks themselves up for the next round.
-    if (this.downed && this.downed.state === 'ko' && !this.decided) this.downed.setState('getup');
+    // K.O.'d fighters pick themselves up for the next round.
+    if (!this.decided) for (const f of this.f) if (f.state === 'ko') f.setState('getup');
     this.setPhase('roundEnd');
-    this.emit('roundEnd', { round: this.round, winner, how, perfect, wins: [...this.wins], matchOver: this.decided });
+    this.emit('roundEnd', {
+      round: this.round, team: w, winner: w >= 0 ? this.members(w)[0] : null,
+      how, perfect, wins: [...this.wins], matchOver: this.decided,
+    });
   }
 
   get decided() { return this.wins[0] >= this.winsNeeded || this.wins[1] >= this.winsNeeded; }
@@ -316,12 +379,13 @@ export class Match {
     const last = this.roundLog[this.roundLog.length - 1];
     const base = { round: this.round, time: this.roundTime - this.clock, detail: `${Math.max(wa, wb)}-${Math.min(wa, wb)}` };
     if (wa === wb) {
-      this.result = { ...base, winner: null, loser: null, method: 'Draw' };
-      for (const f of this.f) if (f.state !== 'ko') f.setState('idle');
+      this.result = { ...base, team: -1, winner: null, loser: null, method: 'Draw' };
+      for (const f of this.f) if (!f.isDown) f.setState('idle');
     } else {
-      const winner = wa > wb ? this.f[0] : this.f[1];
-      this.result = { ...base, winner, loser: this.other(winner), method: last.how === 'KO' ? 'KO' : 'Time' };
-      winner.setState('victory');
+      const team = wa > wb ? 0 : 1;
+      const winner = this.members(team)[0];
+      this.result = { ...base, team, winner, loser: this.members(1 - team)[0], method: last.how === 'KO' ? 'KO' : 'Time' };
+      for (const f of this.members(team)) if (!f.isDown) f.setState('victory');
     }
     this.setPhase('over');
     this.emit('over', { result: this.result });

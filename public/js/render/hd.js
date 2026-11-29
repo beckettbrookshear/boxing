@@ -263,8 +263,9 @@ export class HDRenderer extends SmoothRenderer {
 
   draw() { this.composer.render(); }
 
-  setFighters(a, b) {
-    super.setFighters(a, b);
+  setFighters(...fighters) {
+    for (const m of this.models) this.scene.remove(m.blob);
+    super.setFighters(...fighters);
     for (const m of this.models) this.scene.add(m.blob);
   }
 

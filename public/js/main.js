@@ -1,20 +1,24 @@
 import { Input } from './input.js';
 import { Sound } from './audio.js';
 import { UI, Menu, esc, hex } from './ui.js';
-import { WEAPONS } from './game/weapons.js';
 import { Fighter } from './game/fighter.js';
 import { Match } from './game/match.js';
 import { HumanController, AIController, PreviewController, DummyController } from './game/controllers.js';
 import { STYLES, ELEMENTS, STAT_MIN, STAT_MAX, STAT_BUDGET, DEFAULT_POWER, pointsUsed, cleanPower, buildPowerMove } from './game/powers.js';
+import { AirGame, TEAM_COLORS, CRAFTS, CRAFT_IDS } from './game/air.js';
 import { BlockyRenderer } from './render/blocky.js';
 import { SmoothRenderer } from './render/smooth.js';
 import { HDRenderer } from './render/hd.js';
-import { Hub, hubUnlocks, markBeaten } from './game/hub.js';
-import { HubScene } from './render/hubscene.js';
-import { HubUI } from './hubui.js';
-import { Battle } from './game/battle.js';
-import { BattleScene } from './render/battlefield.js';
-import { BattleUI } from './battleui.js';
+import { SkyScene } from './render/sky.js';
+import { AirUI } from './airui.js';
+
+// Two games in one: Boxing (the fighting game) and Airplanes (a dogfight). Both
+// have the same three modes, and every CPU opponent is set to extremely easy.
+const MODES = ['1vCPU', '1v1', '2vCPU'];
+const MODE_LABELS = { '1vCPU': '1 Player vs CPU', '1v1': '2 Players: Versus', '2vCPU': '2 Players vs CPUs' };
+const CPU_LEVEL = 'beginner';    // see controllers.js; the title-screen demo uses 'normal'
+const CPU_POWER = 0.7;           // CPU boxers also hit softer
+const TEAM_CPUS = { boxing: 3, air: 4 };
 
 // ------------------------------------------------------------------ roster
 // Every fighter has a signature power move (see game/powers.js).
@@ -50,17 +54,27 @@ const customDef = () => ({
 });
 
 const SETTINGS_KEY = 'blockbrawl.settings';
-const settings = Object.assign({ difficulty: 'normal', rounds: 3, roundTime: 60, opponent: 0, fighter: -1, players: 1, weapons: true }, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'));
-if (!(settings.fighter >= -1 && settings.fighter < OPPONENTS.length)) settings.fighter = -1;
-if (settings.players !== 2) settings.players = 1;
+let saved = {};
+try { saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') || {}; } catch { saved = {}; }
+const settings = Object.assign({ mode: '1vCPU', rounds: 3, roundTime: 60, opponent: 0, fighter: -1, fighter2: 0, kills: 5, airTime: 180, craft: 'plane', craft2: 'plane' }, saved);
+// Older saves had players: 1 / 2 instead of a mode.
+if (!MODES.includes(settings.mode)) settings.mode = saved.players === 2 ? '1v1' : '1vCPU';
+const validFighter = (i) => i >= -1 && i < OPPONENTS.length;
+if (!validFighter(settings.fighter)) settings.fighter = -1;
+if (!validFighter(settings.fighter2)) settings.fighter2 = 0;
+if (!(settings.opponent >= 0 && settings.opponent < OPPONENTS.length)) settings.opponent = 0;
 // Rounds are "best of" and timed in seconds; old saves used 1-3 minute rounds.
 if (![1, 3, 5].includes(settings.rounds)) settings.rounds = 3;
 if (![30, 60, 99].includes(settings.roundTime)) settings.roundTime = 60;
+if (![3, 5, 10].includes(settings.kills)) settings.kills = 5;
+if (![120, 180, 300].includes(settings.airTime)) settings.airTime = 180;
+for (const k of ['craft', 'craft2']) if (!CRAFTS[settings[k]]) settings[k] = 'plane';
 const saveSettings = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 const cycle = (arr, cur, d) => arr[(arr.indexOf(cur) + d + arr.length) % arr.length];
 // -1 is your custom fighter; 0..n are the roster.
 const fighterDef = (i) => (i === -1 ? customDef() : OPPONENTS[i]);
 const FIGHTER_CHOICES = [-1, ...OPPONENTS.map((_, i) => i)];
+const twoHumans = () => settings.mode !== '1vCPU';
 
 // ------------------------------------------------------------------ systems
 const input = new Input();
@@ -76,8 +90,23 @@ if (!RENDERERS[settings.graphics] || (settings.graphicsRev || 0) < 2) {
   settings.graphicsRev = 2;
 }
 
-let renderer;
+// screen: which screen is showing. menu: on the title screen, 'pick' (choose a
+// game) or that game's menu ('boxing' / 'air'). match: the boxing match (or the
+// title demo). air / sky: the airplane game and its scene (or the menu's demo).
+const app = { screen: 'title', menu: 'pick', match: null, mode: '1vCPU', cams: { 1: 'fight', 2: 'side' }, resultT: 0, air: null, sky: null };
+Object.defineProperty(app, 'camMode', {
+  get() { return this.cams[app.mode === '1vCPU' ? 1 : 2]; },
+  set(v) { this.cams[app.mode === '1vCPU' ? 1 : 2] = v; },
+});
+
+// Boxing is always Blocky. The Graphics setting only applies to Airplanes (its
+// menu, the flight and its pause/result screens).
+const inAir = () => app.screen.startsWith('air') || (app.screen === 'title' && app.menu === 'air');
+const wantedTier = () => (inAir() ? settings.graphics : 'blocky');
+
+let renderer, rendererTier = null;
 function createRenderer() {
+  const tier = wantedTier();
   // Each tier gets a fresh canvas, so WebGL state never leaks between them.
   const old = document.getElementById('game');
   const canvas = document.createElement('canvas');
@@ -85,12 +114,13 @@ function createRenderer() {
   old.replaceWith(canvas);
   if (renderer) { renderer.dispose(); renderer = null; }
   try {
-    renderer = new RENDERERS[settings.graphics](canvas);
+    renderer = new RENDERERS[tier](canvas);
+    rendererTier = tier;
   } catch (err) {
     // Weaker devices: fall back to the next simpler tier instead of failing.
-    const next = GRAPHICS[GRAPHICS.indexOf(settings.graphics) + 1];
+    const next = GRAPHICS[GRAPHICS.indexOf(tier) + 1];
     if (next) {
-      console.warn(`${settings.graphics} graphics failed; using ${next}`, err);
+      console.warn(`${tier} graphics failed; using ${next}`, err);
       settings.graphics = next;
       return createRenderer();
     }
@@ -98,10 +128,12 @@ function createRenderer() {
     throw err;
   }
   if (app.match) renderer.setFighters(...app.match.f);
-  // Block Street borrows the tier's fighter models, so rebuild it with the new tier.
-  if (app.hub) { if (app.hubScene) app.hubScene.dispose(); app.hubScene = new HubScene(renderer, app.hub); }
-  // So does Battlefield mode.
-  if (app.battle) { if (app.battleScene) app.battleScene.dispose(); app.battleScene = new BattleScene(renderer, app.battle); }
+  // The sky draws through the tier's WebGL renderer, so rebuild it too.
+  if (app.air) {
+    if (app.sky) app.sky.dispose();
+    app.sky = new SkyScene(renderer, app.air);
+    if (!app.air.demo) airUI.start(app.air, app.sky, app.airNames);
+  }
 }
 
 function setGraphics(dir) {
@@ -109,65 +141,77 @@ function setGraphics(dir) {
   saveSettings();
   createRenderer();
 }
+// Swap renderers when moving between Boxing and Airplanes.
+function syncTier() { if (rendererTier !== wantedTier()) createRenderer(); }
 const human = new HumanController(input);               // 1 player: any device
 const versus = [new HumanController(input, 0), new HumanController(input, 1)]; // 2 players
+const cpu = () => new AIController(CPU_LEVEL);
 
-// twoP is fixed when a fight starts. Each mode remembers its own camera:
-// 2 players start on the broadcast view, since "behind fighter" favors player 1.
-// hub / hubScene: Block Street while exploring. fromHub: the roster index of the
-// fighter you challenged there (null for fights started from the title menu).
-const app = { screen: 'title', match: null, twoP: false, cams: { 1: 'fight', 2: 'side' }, resultT: 0, hub: null, hubScene: null, fromHub: null };
-Object.defineProperty(app, 'camMode', {
-  get() { return this.cams[this.twoP ? 2 : 1]; },
-  set(v) { this.cams[this.twoP ? 2 : 1] = v; },
+// ================================================================== BOXING
+// A CPU boxer: the roster fighter, hitting softer. `twin` renames a mirror match.
+const cpuDef = (def, twin = false) => ({
+  ...def, power: (def.power || 1) * CPU_POWER,
+  ...(twin ? { name: `${def.name} II`, colors: { ...def.colors, trunks: 0x1a1a1a, gloves: 0xd8a400 } } : {}),
 });
-createRenderer();
 
 function makeMatch(demo) {
-  let aDef, bDef;
-  if (demo) {
+  let fighters, controllers, teams = null;
+  const mode = demo ? 'demo' : app.mode;
+  if (mode === 'demo') {
     // Any two different fighters, sometimes including yours.
     const pool = [...FIGHTER_CHOICES].sort(() => Math.random() - 0.5);
-    aDef = fighterDef(pool[0]);
-    bDef = fighterDef(pool[1]);
+    fighters = [new Fighter(fighterDef(pool[0])), new Fighter(fighterDef(pool[1]))];
+    controllers = [new AIController('normal'), new AIController('normal')];
+  } else if (mode === '1vCPU') {
+    const opp = settings.opponent;
+    fighters = [new Fighter(fighterDef(settings.fighter)), new Fighter(cpuDef(OPPONENTS[opp], settings.fighter === opp))];
+    controllers = [human, cpu()];
+  } else if (mode === '1v1') {
+    const same = settings.fighter === settings.fighter2;
+    const b = fighterDef(settings.fighter2);
+    fighters = [new Fighter(fighterDef(settings.fighter)), new Fighter(same ? { ...b, name: `${b.name} II`, colors: { ...b.colors, trunks: 0x1a1a1a, gloves: 0xd8a400 } } : b)];
+    controllers = versus;
   } else {
-    const opp = app.fromHub != null ? app.fromHub : settings.opponent;
-    aDef = fighterDef(settings.fighter);
-    bDef = OPPONENTS[opp];
-    // Mirror match: give the opponent a different kit so you can tell them apart.
-    if (settings.fighter === opp) {
-      bDef = { ...bDef, name: `${bDef.name} II`, colors: { ...bDef.colors, trunks: 0x1a1a1a, gloves: 0xd8a400 } };
-    }
+    // 2 players vs the whole roster. Order [P1, CPU, P2, CPU, CPU] keeps f[0] and
+    // f[1] opponents (the HUD's two sides and the camera use them).
+    const p1 = new Fighter(fighterDef(settings.fighter));
+    const p2def = fighterDef(settings.fighter2);
+    const p2 = new Fighter(settings.fighter2 === settings.fighter ? { ...p2def, name: `${p2def.name} II`, colors: { ...p2def.colors, trunks: 0x10a0a0, gloves: 0x10a0a0 } } : p2def);
+    const cpus = OPPONENTS.slice(0, TEAM_CPUS.boxing).map((d, i) => new Fighter(cpuDef(d, i === settings.fighter || i === settings.fighter2)));
+    fighters = [p1, cpus[0], p2, cpus[1], cpus[2]];
+    teams = [0, 1, 0, 1, 1];
+    controllers = [versus[0], cpu(), versus[1], cpu(), cpu()];
   }
-  const a = new Fighter(aDef);
-  const b = new Fighter(bDef);
-  const twoP = !demo && app.twoP;
   const m = new Match({
-    fighters: [a, b],
-    controllers: demo ? [new AIController('normal'), new AIController('normal')]
-      : twoP ? versus
-        : [human, new AIController(settings.difficulty)],
+    fighters, controllers, teams,
     rounds: demo ? 3 : settings.rounds,
     roundTime: demo ? 45 : settings.roundTime,
     demo,
-    weapons: settings.weapons !== false,
   });
-  renderer.setFighters(a, b);
+  renderer.setFighters(...fighters);
   m.on((e) => renderer.effect(e));
   if (!demo) {
     m.on(onMatchEvent);
-    ui.setNames(a, b, twoP);
+    ui.setNames(m, sideLabels(m));
   }
   m.start();
   return m;
 }
 
+// What each HUD side is called: a fighter's name in 1-on-1, the team in team fights.
+function sideLabels(m) {
+  if (app.mode === '2vCPU') return ['PLAYERS', 'CPUs'];
+  if (app.mode === '1v1') return [`P1 · ${m.f[0].name}`, `${m.f[1].name} · P2`];
+  return [m.f[0].name, m.f[1].name];
+}
+const teamTitle = (m, team) => (app.mode === '2vCPU' ? ['PLAYERS', 'CPUs'][team] : m.members(team)[0].name.toUpperCase());
+
 function onMatchEvent(e, m) {
-  const side = (f) => m.f.indexOf(f); // 0 = left HUD (player 1), 1 = right
-  // Rumble the controller of whoever drives fighter f (only player 1 vs the CPU).
+  const side = (f) => m.teamOf(f); // 0 = left HUD, 1 = right
+  // Rumble the controller of whoever drives fighter f (only humans have one).
   const feel = (f, strong, weak, ms) => {
-    if (app.twoP) input.rumble(strong, weak, ms, m.f.indexOf(f));
-    else if (f === m.f[0]) input.rumble(strong, weak, ms);
+    const c = m.c[m.indexOf(f)];
+    if (c && c.isHuman) input.rumble(strong, weak, ms, c.slot);
   };
   switch (e.type) {
     case 'roundIntro':
@@ -186,9 +230,11 @@ function onMatchEvent(e, m) {
       feel(e.attacker, 0.3, 0.6, 250);
       break;
     case 'powerReady':
-      ui.popup('POWER READY!', side(e.fighter), 'counter');
-      if (app.twoP || side(e.fighter) === 0) sound.powerReady();
-      feel(e.fighter, 0.15, 0.5, 120);
+      if (m.c[m.indexOf(e.fighter)].isHuman) {
+        ui.popup('POWER READY!', side(e.fighter), 'counter');
+        sound.powerReady();
+        feel(e.fighter, 0.15, 0.5, 120);
+      }
       break;
     case 'hit': {
       const strength = e.damage / 10;
@@ -218,25 +264,13 @@ function onMatchEvent(e, m) {
       ui.popup('SLIP!', side(e.defender));
       break;
     case 'tenSeconds': ui.popup('10 SECONDS', 2); break;
-    // Weapons (game/weapons.js)
-    case 'weaponSpawn':
-      ui.popup(`${WEAPONS[e.weapon].icon} WEAPON DROP!`, 2);
-      sound.whoosh();
-      break;
-    case 'weaponPickup':
-      ui.popup(`${WEAPONS[e.weapon].icon} ${WEAPONS[e.weapon].name.toUpperCase()}!`, side(e.fighter), 'counter');
-      sound.powerReady();
-      feel(e.fighter, 0.2, 0.4, 100);
-      break;
-    case 'weaponBreak':
-      ui.popup(`${WEAPONS[e.weapon].name.toUpperCase()} BROKE!`, side(e.fighter), 'counter');
-      sound.block();
-      sound.cheer(0.7);
-      feel(e.fighter, 0.6, 0.6, 180);
-      break;
-    case 'weaponDrop':
-      ui.popup('DROPPED IT!', side(e.fighter));
-      sound.cheer(0.5);
+    case 'down':
+      // A team fight: one fighter is out, but their side fights on.
+      ui.popup(`${e.fighter.name.toUpperCase()} IS DOWN!`, side(e.fighter), 'counter');
+      sound.cheer(1.3);
+      feel(e.fighter, 1, 1, 450);
+      setTimeout(() => feel(e.fighter, 0.8, 0.5, 400), 900);
+      feel(e.by, 0.2, 0.4, 200);
       break;
     case 'ko':
       ui.flash('K.O.!', e.perfect ? 'PERFECT!' : '', 2300, 'ko');
@@ -253,90 +287,196 @@ function onMatchEvent(e, m) {
       sound.bell(2);
       break;
     case 'roundEnd': {
-      const w = e.winner;
       const score = `${e.wins[0]} – ${e.wins[1]}`;
-      const title = !w ? 'DRAW ROUND' : e.matchOver ? `${w.name.toUpperCase()} WINS!` : `${w.name.toUpperCase()} TAKES ROUND ${e.round}`;
+      const who = e.team >= 0 ? teamTitle(m, e.team) : '';
+      const title = e.team < 0 ? 'DRAW ROUND' : e.matchOver ? `${who} WIN${app.mode === '2vCPU' ? '' : 'S'}!` : `${who} TAKE${app.mode === '2vCPU' ? '' : 'S'} ROUND ${e.round}`;
       ui.flash(title, e.perfect ? `Perfect! · ${score}` : score, 2700);
-      if (w) sound.cheer(1.2);
+      if (e.team >= 0) sound.cheer(1.2);
       break;
     }
     case 'over':
-      if (app.fromHub != null && e.result.winner === m.f[0]) markBeaten(app.fromHub);
       if (!e.result.winner) ui.flash('DRAW', `Rounds ${e.result.detail}`, 2800);
       app.resultT = 1.5;
       break;
   }
 }
 
-// ------------------------------------------------------------------ menus
-const DIFFS = ['easy', 'normal', 'hard'];
+// ================================================================== AIRPLANES
+const airUI = new AirUI({
+  ui, sound, input,
+  actions: { resume: () => goto('air'), retry: () => startAir(), quit: () => toMenu('air') },
+});
+
+function airPilots() {
+  const p1 = fighterDef(settings.fighter).name;
+  if (app.mode === '1vCPU') {
+    return { names: ['YOU', 'CPU'], pilots: [
+      { team: 0, name: p1, kind: 'human', slot: null, craft: settings.craft },
+      { team: 1, name: 'CPU', kind: 'cpu' },
+    ] };
+  }
+  if (app.mode === '1v1') {
+    return { names: ['P1', 'P2'], pilots: [
+      { team: 0, name: `P1 · ${p1}`, kind: 'human', slot: 0, craft: settings.craft },
+      { team: 1, name: `P2 · ${fighterDef(settings.fighter2).name}`, kind: 'human', slot: 1, craft: settings.craft2 },
+    ] };
+  }
+  const reds = [0xe0402a, 0xe07a20, 0xc02a5a, 0xd8a400];
+  return { names: ['PLAYERS', 'CPU'], pilots: [
+    { team: 0, name: `P1 · ${p1}`, kind: 'human', slot: 0, craft: settings.craft },
+    { team: 0, name: `P2 · ${fighterDef(settings.fighter2).name}`, kind: 'human', slot: 1, color: 0x10b0a0, craft: settings.craft2 },
+    ...reds.slice(0, TEAM_CPUS.air).map((color, i) => ({ team: 1, name: `CPU ${i + 1}`, kind: 'cpu', color, craft: CRAFT_IDS[i % CRAFT_IDS.length] })),
+  ] };
+}
+
+function setAir(game) {
+  if (app.sky) app.sky.dispose();
+  app.air = game;
+  app.sky = game ? new SkyScene(renderer, game) : null;
+}
+
+function startAir() {
+  sound.unlock();
+  ui.clearBanner();
+  app.mode = settings.mode;
+  const { names, pilots } = airPilots();
+  app.airNames = names;
+  const game = new AirGame({ pilots, input, killsToWin: settings.kills, timeLimit: settings.airTime });
+  game.on((e, g) => airUI.onEvent(e, g));
+  setAir(game);
+  airUI.start(game, app.sky, names);
+  app.resultT = 2.8;
+  game.start();
+  goto('air');
+}
+
+// Background for the Airplanes menu: four CPUs having a friendly scrap.
+function airDemo() {
+  const pilots = [0, 1, 0, 1].map((team, i) => ({ team, name: `CPU ${i + 1}`, kind: 'cpu', craft: ['plane', 'quad', 'rocket', 'plane'][i] }));
+  const g = new AirGame({ pilots, killsToWin: 999, timeLimit: 99999, demo: true });
+  setAir(g);
+  g.start();
+}
+
+// ================================================================== MENUS
 const ROUNDS = [1, 3, 5];       // best of
 const TIMES = [30, 60, 99];     // seconds
+const KILLS = [3, 5, 10];
+const AIR_TIMES = [120, 180, 300];
 
 const moveTag = (def) => `<small>★ ${esc(cleanPower(def.powerMove).name)}</small>`;
+const fighterItem = (label, key) => ({
+  label: () => `${label()}: ${esc(fighterDef(settings[key]).name)} ${moveTag(fighterDef(settings[key]))}`,
+  left: () => { settings[key] = cycle(FIGHTER_CHOICES, settings[key], -1); saveSettings(); },
+  right: () => { settings[key] = cycle(FIGHTER_CHOICES, settings[key], 1); saveSettings(); },
+});
+const modeItem = {
+  label: () => `Mode: ${MODE_LABELS[settings.mode]}`,
+  left: () => { settings.mode = cycle(MODES, settings.mode, -1); saveSettings(); syncTitleItems(); },
+  right: () => { settings.mode = cycle(MODES, settings.mode, 1); saveSettings(); syncTitleItems(); },
+};
+const craftItem = (label, key) => ({
+  label: () => `${label()}: ${CRAFTS[settings[key]].label} <small>${CRAFTS[settings[key]].desc}</small>`,
+  left: () => { settings[key] = cycle(CRAFT_IDS, settings[key], -1); saveSettings(); },
+  right: () => { settings[key] = cycle(CRAFT_IDS, settings[key], 1); saveSettings(); },
+});
+const backItem = { label: '◀ Back to Games', action: () => openMenu('pick') };
 
-const versusMode = () => settings.players === 2;
-function setPlayers() {
-  settings.players = versusMode() ? 1 : 2;
-  saveSettings();
-  syncTitleItems();
-}
-// The CPU difficulty row only applies to 1 player.
+const MENUS = {
+  pick: {
+    heading: 'BLOCK BRAWLERS',
+    items: [
+      { label: '🥊 Boxing', action: () => openMenu('boxing') },
+      { label: '✈️ Airplanes', action: () => openMenu('air') },
+      { label: 'Controls', action: () => goto('controls') },
+      // Embedded views (like VS Code's Simple Browser) don't allow fullscreen.
+      ...(document.fullscreenEnabled ? [{ label: 'Toggle Fullscreen', action: toggleFullscreen }] : []),
+    ],
+  },
+  boxing: {
+    heading: '🥊 BOXING',
+    items: [
+      { label: 'Start Fight', action: startFight },
+      modeItem,
+      fighterItem(() => (twoHumans() ? 'P1 Fighter' : 'Fighter'), 'fighter'),
+      { show: twoHumans, ...fighterItem(() => 'P2 Fighter', 'fighter2') },
+      { show: () => settings.mode === '1vCPU',
+        label: () => `Opponent: ${esc(OPPONENTS[settings.opponent].name)} ${moveTag(OPPONENTS[settings.opponent])}`,
+        left: () => { settings.opponent = (settings.opponent + OPPONENTS.length - 1) % OPPONENTS.length; saveSettings(); },
+        right: () => { settings.opponent = (settings.opponent + 1) % OPPONENTS.length; saveSettings(); } },
+      { show: () => settings.mode === '2vCPU', label: () => `Opponents: ${OPPONENTS.map((o) => esc(o.name.split(' ')[0])).join(', ')} (CPU)` },
+      { label: 'Create Fighter', action: () => goto('create') },
+      { label: () => (settings.rounds === 1 ? 'Rounds: 1' : `Rounds: Best of ${settings.rounds}`),
+        left: () => { settings.rounds = cycle(ROUNDS, settings.rounds, -1); saveSettings(); },
+        right: () => { settings.rounds = cycle(ROUNDS, settings.rounds, 1); saveSettings(); } },
+      { label: () => `Round Time: ${settings.roundTime}s`,
+        left: () => { settings.roundTime = cycle(TIMES, settings.roundTime, -1); saveSettings(); },
+        right: () => { settings.roundTime = cycle(TIMES, settings.roundTime, 1); saveSettings(); } },
+      backItem,
+    ],
+  },
+  air: {
+    heading: '✈️ AIRPLANES',
+    items: [
+      { label: 'Take Off!', action: startAir },
+      modeItem,
+      craftItem(() => (twoHumans() ? 'P1 Aircraft' : 'Aircraft'), 'craft'),
+      { show: twoHumans, ...craftItem(() => 'P2 Aircraft', 'craft2') },
+      { show: () => settings.mode === '2vCPU', label: () => `Opponents: ${TEAM_CPUS.air} CPU aircraft` },
+      { label: () => `Shoot Downs to Win: ${settings.kills}`,
+        left: () => { settings.kills = cycle(KILLS, settings.kills, -1); saveSettings(); },
+        right: () => { settings.kills = cycle(KILLS, settings.kills, 1); saveSettings(); } },
+      { label: () => `Time Limit: ${settings.airTime / 60} min`,
+        left: () => { settings.airTime = cycle(AIR_TIMES, settings.airTime, -1); saveSettings(); },
+        right: () => { settings.airTime = cycle(AIR_TIMES, settings.airTime, 1); saveSettings(); } },
+      { label: () => `Graphics: ${settings.graphics.toUpperCase()}`, left: () => setGraphics(-1), right: () => setGraphics(1) },
+      backItem,
+    ],
+  },
+};
+const titleMenu = new Menu(document.getElementById('title-menu'), [], { onBack: () => { if (app.menu !== 'pick') openMenu('pick'); } });
+const visibleItems = () => MENUS[app.menu].items.filter((it) => !it.show || it.show());
+
 function syncTitleItems() {
   const cur = titleMenu.items[titleMenu.index];
-  titleMenu.items = TITLE_ITEMS.filter((it) => !(it.cpuOnly && versusMode()));
+  titleMenu.items = visibleItems();
   titleMenu.index = Math.max(0, titleMenu.items.indexOf(cur));
+  titleMenu.render();
 }
 
-const TITLE_ITEMS = [
-  { label: 'Start Fight', action: startFight },
-  { label: 'Explore Block Street', action: () => enterHub() },
-  { label: 'Battlefield: 1 vs Army', action: () => startBattle() },
-  { label: () => `Players: ${versusMode() ? '2 (Versus)' : '1 (vs CPU)'}`, left: setPlayers, right: setPlayers },
-  { label: () => `${versusMode() ? 'P1 Fighter' : 'Fighter'}: ${esc(fighterDef(settings.fighter).name)} ${moveTag(fighterDef(settings.fighter))}`,
-    left: () => { settings.fighter = cycle(FIGHTER_CHOICES, settings.fighter, -1); saveSettings(); },
-    right: () => { settings.fighter = cycle(FIGHTER_CHOICES, settings.fighter, 1); saveSettings(); } },
-  { label: 'Create Fighter', action: () => goto('create') },
-  { label: () => `${versusMode() ? 'P2 Fighter' : 'Opponent'}: ${esc(OPPONENTS[settings.opponent].name)} ${moveTag(OPPONENTS[settings.opponent])}`,
-    left: () => { settings.opponent = (settings.opponent + OPPONENTS.length - 1) % OPPONENTS.length; saveSettings(); },
-    right: () => { settings.opponent = (settings.opponent + 1) % OPPONENTS.length; saveSettings(); } },
-  { cpuOnly: true,
-    label: () => `Difficulty: ${settings.difficulty.toUpperCase()}`,
-    left: () => { settings.difficulty = cycle(DIFFS, settings.difficulty, -1); saveSettings(); },
-    right: () => { settings.difficulty = cycle(DIFFS, settings.difficulty, 1); saveSettings(); } },
-  { label: () => (settings.rounds === 1 ? 'Rounds: 1' : `Rounds: Best of ${settings.rounds}`),
-    left: () => { settings.rounds = cycle(ROUNDS, settings.rounds, -1); saveSettings(); },
-    right: () => { settings.rounds = cycle(ROUNDS, settings.rounds, 1); saveSettings(); } },
-  { label: () => `Weapons: ${settings.weapons !== false ? 'ON' : 'OFF'}`,
-    left: () => { settings.weapons = settings.weapons === false; saveSettings(); },
-    right: () => { settings.weapons = settings.weapons === false; saveSettings(); } },
-  { label: () => `Round Time: ${settings.roundTime}s`,
-    left: () => { settings.roundTime = cycle(TIMES, settings.roundTime, -1); saveSettings(); },
-    right: () => { settings.roundTime = cycle(TIMES, settings.roundTime, 1); saveSettings(); } },
-  { label: () => `Graphics: ${settings.graphics.toUpperCase()}`, left: () => setGraphics(-1), right: () => setGraphics(1) },
-  { label: 'Controls', action: () => goto('controls') },
-  // Embedded views (like VS Code's Simple Browser) don't allow fullscreen.
-  ...(document.fullscreenEnabled ? [{ label: 'Toggle Fullscreen', action: toggleFullscreen }] : []),
-];
-const titleMenu = new Menu(document.getElementById('title-menu'),
-  TITLE_ITEMS.filter((it) => !(it.cpuOnly && versusMode())));
+// Switch the title screen between the game picker and a game's menu.
+function openMenu(which) {
+  const was = app.menu;
+  app.menu = which;
+  document.getElementById('title-heading').textContent = MENUS[which].heading;
+  titleMenu.items = visibleItems();
+  titleMenu.index = 0;
+  titleMenu.render();
+  // The Airplanes menu shows planes behind it; the others show a boxing demo.
+  if (which !== 'air' && was === 'air') setAir(null);
+  syncTier();
+  if (which === 'air' && !app.air) airDemo();
+}
 
 const pauseMenu = new Menu(document.getElementById('pause-menu'), [
   { label: 'Resume', action: resume },
   { label: () => `Camera: ${app.camMode === 'fight' ? 'Behind Fighter' : 'Broadcast'}`, action: () => { app.camMode = app.camMode === 'fight' ? 'side' : 'fight'; } },
   { label: 'Restart Fight', action: startFight },
-  { label: 'Quit to Title', action: toTitle },
+  { label: 'Quit to Menu', action: () => toMenu('boxing') },
 ], { onBack: resume });
 
-const resultMenu = new Menu(document.getElementById('result-menu'), [
+const RESULT_ITEMS = [
   { label: 'Rematch', action: startFight },
-  { label: () => (app.fromHub != null ? 'Back to Block Street' : app.twoP ? 'Next P2 Fighter' : 'Next Opponent'),
+  { show: () => app.mode !== '2vCPU', label: () => (app.mode === '1v1' ? 'Next P2 Fighter' : 'Next Opponent'),
     action: () => {
-      if (app.fromHub != null) { returnToHub(); return; }
-      settings.opponent = (settings.opponent + 1) % OPPONENTS.length; saveSettings(); startFight();
+      if (app.mode === '1v1') settings.fighter2 = cycle(FIGHTER_CHOICES, settings.fighter2, 1);
+      else settings.opponent = (settings.opponent + 1) % OPPONENTS.length;
+      saveSettings();
+      startFight();
     } },
-  { label: 'Main Menu', action: toTitle },
-]);
+  { label: 'Menu', action: () => toMenu('boxing') },
+];
+const resultMenu = new Menu(document.getElementById('result-menu'), RESULT_ITEMS);
 
 // ------------------------------------------------------------------ create fighter
 // Edits your custom fighter, with a live preview in the arena: you against a
@@ -351,17 +491,11 @@ const pick = (palette, cur, d) => {
 };
 const paletteName = (palette, cur) => (palette.find((p) => p[1] === cur) || palette[0])[0];
 
-// palette: a list, or a function returning one (palettes grow with Golden Blocks found on Block Street).
-const colorItem = (label, key, palette) => {
-  const pal = () => (typeof palette === 'function' ? palette() : palette);
-  return {
-    label: () => `${label}: ${paletteName(pal(), custom.colors[key])}${swatch(custom.colors[key])}`,
-    left: () => { custom.colors[key] = pick(pal(), custom.colors[key], -1); changed({ look: true }); },
-    right: () => { custom.colors[key] = pick(pal(), custom.colors[key], 1); changed({ look: true }); },
-  };
-};
-const hairColors = () => [...HAIRS, ...hubUnlocks('hair')];
-const kitColors = () => [...KIT, ...hubUnlocks('kit')];
+const colorItem = (label, key, palette) => ({
+  label: () => `${label}: ${paletteName(palette, custom.colors[key])}${swatch(custom.colors[key])}`,
+  left: () => { custom.colors[key] = pick(palette, custom.colors[key], -1); changed({ look: true }); },
+  right: () => { custom.colors[key] = pick(palette, custom.colors[key], 1); changed({ look: true }); },
+});
 const statItem = (label, key) => ({
   label: () => `${label}: <span class="pips">${'●'.repeat(pm()[key])}${'○'.repeat(STAT_MAX - pm()[key])}</span>`,
   left: () => { if (pm()[key] > STAT_MIN) { pm()[key]--; changed(); } },
@@ -372,10 +506,10 @@ const STYLE_KEYS = Object.keys(STYLES), ELEMENT_KEYS = Object.keys(ELEMENTS);
 const createMenu = new Menu($('create-menu'), [
   { label: () => `Name: ${esc(custom.name)}`, action: () => editText('Fighter name', 16, () => custom.name, (v) => { custom.name = v || 'YOU'; }) },
   colorItem('Skin', 'skin', SKINS),
-  colorItem('Hair', 'hair', hairColors),
+  colorItem('Hair', 'hair', HAIRS),
   // Saved as 'trunks' / 'gloves' (the original names) so existing fighters keep their colors.
-  colorItem('Shorts', 'trunks', kitColors),
-  colorItem('Hand Wraps', 'gloves', kitColors),
+  colorItem('Shorts', 'trunks', KIT),
+  colorItem('Hand Wraps', 'gloves', KIT),
   { label: () => `Power Move: ${esc(pm().name)}`, action: () => editText('Power move name', 20, () => pm().name, (v) => { pm().name = v; }) },
   { label: () => `Move Style: ${STYLES[pm().style].label}`,
     left: () => { pm().style = cycle(STYLE_KEYS, pm().style, -1); changed({ demo: true }); },
@@ -462,80 +596,38 @@ function leaveCreate() {
   saveCustom();
   settings.fighter = -1; // you built them, so fight as them
   saveSettings();
-  toTitle();
+  toMenu('boxing');
 }
 
-// ------------------------------------------------------------------ block street
-// Walk around between fights: challenge the roster where they hang out, and find
-// Golden Blocks that unlock new colors in Create Fighter (game/hub.js).
-const hubUI = new HubUI();
-hubUI.onOption = (i) => { const ev = app.hub && app.hub.choose(i); if (ev) onHubEvent(ev); };
-
-function enterHub(spawn) {
-  sound.unlock();
-  ui.clearBanner();
-  app.twoP = false;
-  app.fromHub = null;
-  app.hub = new Hub({ playerDef: fighterDef(settings.fighter), roster: OPPONENTS, spawn });
-  if (app.hubScene) app.hubScene.dispose();
-  app.hubScene = new HubScene(renderer, app.hub);
-  goto('hub');
-}
-
-function returnToHub() {
-  const spot = app.hub && app.fromHub != null ? app.hub.returnSpot(app.fromHub) : undefined;
-  enterHub(spot);
-}
-
-function leaveHub() { toTitle(); }
-
-function onHubEvent(ev) {
-  if (ev.type === 'leave') { leaveHub(); return; }
-  if (ev.type === 'challenge') {
-    sound.unlock();
-    app.fromHub = ev.index;
-    app.twoP = false;
-    app.match = makeMatch(false);
-    app.resultT = 0;
-    ui.clearBanner();
-    goto('fight');
-    return;
-  }
-  if (ev.type === 'collect') {
-    app.hubScene.collectFx(ev.block);
-    sound.powerReady();
-    sound.cheer(0.8);
-    input.rumble(0.2, 0.6, 150);
-    const r = ev.reward;
-    const what = r ? `Unlocked ${r.kind === 'hair' ? 'hair color' : 'outfit color'}: <span class="hub-chip" style="background:${hex(r.color)}"></span>${esc(r.name)} (Create Fighter)` : '';
-    const all = ev.count === ev.total ? '<br><b>Every Golden Block found!</b>' : '';
-    hubUI.toast('GOLDEN BLOCK!', `${ev.count} / ${ev.total} found<br>${what}${all}`, all ? 4000 : 2800);
-  }
-}
-
+// ------------------------------------------------------------------ screens
 function goto(screen) {
   app.screen = screen;
-  ui.show({ title: 'title', controls: 'controls', create: 'create', paused: 'pause', result: 'result', fight: 'none', hub: 'none',
-    battle: 'none', battlePause: 'battle-pause', battleResult: 'battle-result' }[screen]);
-  battleUI.show(screen);
+  syncTier();
+  ui.show({ title: 'title', controls: 'controls', create: 'create', paused: 'pause', result: 'result', fight: 'none',
+    air: 'none', airPause: 'air-pause', airResult: 'air-result' }[screen]);
   ui.showHud(screen === 'fight' || screen === 'paused');
-  hubUI.show(screen === 'hub');
+  airUI.show(screen);
   if (screen === 'create') {
     ui.clearBanner();
+    setAir(null);
     startPreview();
     createMenu.index = 0;
     createMenu.render();
     updateCreateInfo();
   }
-  if (screen === 'title') { syncTitleItems(); titleMenu.render(); }
+  if (screen === 'title') syncTitleItems();
   if (screen === 'paused') { pauseMenu.index = 0; pauseMenu.render(); }
-  if (screen === 'result') { resultMenu.index = 0; resultMenu.render(); }
+  if (screen === 'result') {
+    resultMenu.items = RESULT_ITEMS.filter((it) => !it.show || it.show());
+    resultMenu.index = 0;
+    resultMenu.render();
+  }
 }
 
 function startFight() {
   sound.unlock();
-  // Rematch after a Block Street fight stays a 1-player fight against the same person.
-  app.twoP = app.fromHub == null && versusMode();
+  setAir(null);
+  app.mode = settings.mode;
   app.match = makeMatch(false);
   app.resultT = 0;
   ui.clearBanner();
@@ -544,47 +636,22 @@ function startFight() {
 
 function resume() { goto('fight'); }
 
-function toTitle() {
+// Back to the title screen, on a game's menu (or the game picker).
+function toMenu(which = 'pick') {
   ui.clearBanner();
-  app.twoP = false;
-  app.fromHub = null;
-  if (app.hubScene) app.hubScene.dispose();
-  app.hub = app.hubScene = null;
-  endBattle();
+  app.mode = '1vCPU';
+  setAir(null);
   app.match = makeMatch(true);
   goto('title');
-}
-
-// ------------------------------------------------------------------ battlefield
-// 1 vs Army (game/battle.js): your fighter, with a sword, against waves of soldiers.
-const battleUI = new BattleUI({
-  ui, sound, input,
-  actions: { resume: () => goto('battle'), retry: () => startBattle(), quit: () => toTitle() },
-});
-
-function startBattle() {
-  sound.unlock();
-  endBattle();
-  ui.clearBanner();
-  app.twoP = false;
-  app.resultT = 2.5;
-  app.battle = new Battle({ heroDef: fighterDef(settings.fighter), heroController: human, difficulty: settings.difficulty });
-  app.battle.on((e, b) => battleUI.onEvent(e, b));
-  app.battleScene = new BattleScene(renderer, app.battle);
-  battleUI.start(app.battle);
-  app.battle.start();
-  goto('battle');
-}
-
-function endBattle() {
-  if (app.battleScene) app.battleScene.dispose();
-  app.battle = app.battleScene = null;
+  openMenu(which);
 }
 
 function toggleFullscreen() {
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   else document.documentElement.requestFullscreen?.().catch(() => {});
 }
+
+createRenderer();
 
 // ------------------------------------------------------------------ loop
 let last = performance.now();
@@ -599,7 +666,8 @@ function frame(now) {
   const s = input.poll(dt);
   if (s.anyPress) sound.unlock();
   // With 2 players set up, show who plays on what (it changes as controllers connect).
-  const showSlots = app.twoP || (versusMode() && (app.screen === 'title' || app.screen === 'controls'));
+  const playing = app.screen === 'fight' || app.screen.startsWith('air');
+  const showSlots = (playing && app.mode !== '1vCPU') || (twoHumans() && (app.screen === 'title' || app.screen === 'controls'));
   const padKey = input.padName + (input.gamepadBlocked ? '#blocked' : '') + (showSlots ? input.slotSummary : '');
   if (padShown !== padKey) { padShown = padKey; ui.setPad(input.padName, input.gamepadBlocked, showSlots ? input.slots.map((x) => x.label) : null); }
   updateFocusOverlay();
@@ -608,12 +676,16 @@ function frame(now) {
   switch (app.screen) {
     case 'title':
       titleMenu.handle(s);
-      m.update(dt);
-      if (m.phase === 'over' && m.phaseT > 4) app.match = makeMatch(true);
+      if (app.air) {
+        app.air.update(dt);
+      } else if (m) {
+        m.update(dt);
+        if (m.phase === 'over' && m.phaseT > 4) app.match = makeMatch(true);
+      }
       break;
     case 'controls':
       if (s.back || s.confirm) goto('title');
-      m.update(dt);
+      if (app.air) app.air.update(dt); else m.update(dt);
       break;
     case 'create':
       if (app.editing) {
@@ -636,7 +708,7 @@ function frame(now) {
       ui.updateHud(m);
       if (m.phase === 'over') {
         app.resultT -= dt;
-        if (app.resultT <= 0) { ui.showResult(m, 0, app.twoP); goto('result'); }
+        if (app.resultT <= 0) { ui.showResult(m, sideLabels(m), app.mode); goto('result'); }
       }
       break;
     case 'paused':
@@ -647,33 +719,29 @@ function frame(now) {
       resultMenu.handle(s);
       m.update(dt);
       break;
-    case 'hub': {
-      const ev = app.hub.update(dt, s);
-      if (ev) onHubEvent(ev);
-      if (app.screen === 'hub') hubUI.update(app.hub);
-      break;
-    }
-    case 'battle':
-      if (s.pause || s.disconnected) { goto('battlePause'); break; }
-      app.battle.update(dt);
-      battleUI.update(app.battle);
-      if (app.battle.phase === 'over') {
+    case 'air':
+      if (s.pause || s.disconnected) { goto('airPause'); break; }
+      app.air.update(dt);
+      if (app.air.phase === 'over') {
         app.resultT -= dt;
-        if (app.resultT <= 0) { battleUI.showResult(app.battle); goto('battleResult'); }
+        if (app.resultT <= 0) { airUI.showResult(app.air); goto('airResult'); }
       }
       break;
-    case 'battlePause':
-      if (s.pause) { goto('battle'); break; }
-      battleUI.pauseMenu.handle(s);
+    case 'airPause':
+      if (s.pause) { goto('air'); break; }
+      airUI.pauseMenu.handle(s);
       break;
-    case 'battleResult':
-      battleUI.resultMenu.handle(s);
-      if (app.battle) app.battle.update(dt);
+    case 'airResult':
+      airUI.resultMenu.handle(s);
+      if (app.air) app.air.update(dt);
       break;
   }
 
-  if (app.screen === 'hub') { app.hubScene.render(dt); return; }
-  if (app.battleScene && app.screen.startsWith('battle')) { app.battleScene.render(app.screen === 'battlePause' ? 0 : dt); return; }
+  if (app.sky) {
+    app.sky.render(app.screen === 'airPause' ? 0 : dt);
+    if (app.screen === 'air' || app.screen === 'airPause') airUI.update();
+    return;
+  }
   const mode = app.screen === 'title' || app.screen === 'controls' ? 'orbit' : app.screen === 'create' ? 'side' : app.camMode;
   renderer.render(app.screen === 'paused' ? 0 : dt, { mode, match: app.match });
 }
@@ -681,7 +749,7 @@ function frame(now) {
 // ------------------------------------------------------------------ focus
 // When the game is embedded (VS Code's Simple Browser, an iframe, etc.) keys go
 // to the surrounding app until the game is clicked. Show a prompt until it has
-// focus, and pause the fight whenever focus leaves.
+// focus, and pause whenever focus leaves.
 const focusEl = document.getElementById('focus-overlay');
 let hadFocus = true;
 function updateFocusOverlay() {
@@ -690,21 +758,23 @@ function updateFocusOverlay() {
     hadFocus = has;
     focusEl.classList.toggle('hidden', has);
     if (!has && app.screen === 'fight') goto('paused');
-    if (!has && app.screen === 'battle') goto('battlePause');
+    if (!has && app.screen === 'air') goto('airPause');
   }
 }
 focusEl.addEventListener('pointerdown', () => { window.focus(); focusEl.classList.add('hidden'); });
 // Start audio directly inside a user gesture: embedded frames require it.
 for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => sound.unlock());
 
-toTitle();
-// Dev shortcut: index.html?autostart jumps straight into a fight (?autostart=2 for 2 players,
-// ?autostart=battle for Battlefield mode).
+toMenu('pick');
+// Dev shortcut: index.html?autostart jumps straight in. Values: (none) boxing vs CPU,
+// 2 = boxing versus, team = boxing 2 vs CPUs, air / air2 / airteam = the same for planes.
+// The mode applies to this visit only (not saved).
 const auto = new URLSearchParams(location.search).get('autostart');
-if (auto === 'battle') startBattle();
-else if (auto !== null) {
-  if (auto === '2') settings.players = 2; // this visit only; not saved
-  startFight();
+if (auto !== null) {
+  const air = auto.startsWith('air');
+  const kind = air ? auto.slice(3) : auto;
+  settings.mode = kind === '2' ? '1v1' : kind === 'team' ? '2vCPU' : '1vCPU';
+  if (air) startAir(); else startFight();
 }
 requestAnimationFrame(frame);
 

@@ -118,6 +118,7 @@ export class Input {
     if (btns[BTN.UP]) s.moveY = 1;
     if (btns[BTN.DOWN]) s.moveY = -1;
     s.block = btns[BTN.LT] || btns[BTN.RT];
+    s.fireHeld = btns[BTN.A];     // airplanes: hold to keep firing
     s.jab = edge(BTN.A);
     s.cross = edge(BTN.B);
     s.hook = edge(BTN.X);
@@ -151,6 +152,7 @@ export class Input {
     if (held(k.down)) s.moveY = -1;
     if (s.moveX && s.moveY) { s.moveX *= Math.SQRT1_2; s.moveY *= Math.SQRT1_2; }
     s.block = held(k.block);
+    s.fireHeld = held(k.jab);
     s.jab = hit(k.jab);
     s.cross = hit(k.cross);
     s.hook = hit(k.hook);
@@ -244,7 +246,7 @@ function cap(s) { return s[0].toUpperCase() + s.slice(1); }
 
 function emptyState() {
   return {
-    moveX: 0, moveY: 0, block: false,
+    moveX: 0, moveY: 0, block: false, fireHeld: false,
     jab: false, cross: false, hook: false, upper: false, power: false, slipL: false, slipR: false,
     pause: false, camToggle: false, confirm: false, back: false,
     navUp: false, navDown: false, navLeft: false, navRight: false,

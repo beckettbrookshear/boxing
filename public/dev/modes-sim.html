@@ -1,0 +1,88 @@
+<!doctype html><meta charset="utf-8"><pre id="out">running</pre><script type="module">
+// Plays every mode of both games with no graphics, to check they finish and how
+// hard the (extremely easy) CPUs are. Stand-ins for the human players:
+//  - Boxing: a 'normal' AI plays each human's fighter.
+//  - Airplanes: a fake controller that chases the nearest enemy and holds fire.
+import { Fighter } from '../js/game/fighter.js';
+import { Match } from '../js/game/match.js';
+import { AIController } from '../js/game/controllers.js';
+import { AirGame } from '../js/game/air.js';
+const lines = [];
+const def = (name) => ({ name, colors: {} });
+const weak = (name) => ({ name, colors: {}, power: 0.7 });
+try {
+  // ---- Boxing
+  for (const mode of ['1vCPU', '2vCPU']) {
+    const res = { players: 0, cpus: 0, draw: 0 };
+    const counts = {};
+    for (let n = 0; n < 10; n++) {
+      let fighters, controllers, teams = null;
+      if (mode === '1vCPU') {
+        fighters = [new Fighter(def('P1')), new Fighter(weak('CPU'))];
+        controllers = [new AIController('normal'), new AIController('beginner')];
+      } else {
+        fighters = [new Fighter(def('P1')), new Fighter(weak('C1')), new Fighter(def('P2')), new Fighter(weak('C2')), new Fighter(weak('C3'))];
+        teams = [0, 1, 0, 1, 1];
+        controllers = [new AIController('normal'), new AIController('beginner'), new AIController('normal'), new AIController('beginner'), new AIController('beginner')];
+      }
+      const m = new Match({ fighters, controllers, teams, rounds: 3, roundTime: 60 });
+      m.on((e) => { counts[e.type] = (counts[e.type] || 0) + 1; });
+      m.start();
+      let t = 0;
+      while (m.phase !== 'over' && t < 600) { m.update(1 / 60); t += 1 / 60; }
+      for (const f of fighters) if (!Number.isFinite(f.hp) || !Number.isFinite(f.pos.x)) throw new Error('NaN in boxing ' + mode);
+      if (!m.result) throw new Error('boxing ' + mode + ' did not finish');
+      if (m.result.team === 0) res.players++; else if (m.result.team === 1) res.cpus++; else res.draw++;
+    }
+    lines.push(`boxing ${mode}: players won ${res.players}/10, CPUs ${res.cpus}, draws ${res.draw}`, '  events ' + JSON.stringify(counts));
+  }
+
+  // ---- Airplanes
+  const fakeInput = (game) => {
+    const st = () => ({ moveX: 0, moveY: 0, fireHeld: false, block: false, cross: false, slipL: false, slipR: false });
+    const inp = { state: st(), players: [st(), st()] };
+    inp.think = () => {
+      game.humans.forEach((p, i) => {
+        const s = p.pilot.slot == null ? inp.state : inp.players[p.pilot.slot];
+        Object.assign(s, st());
+        if (!p.alive) return;
+        let t = null, best = 1e9;
+        for (const q of game.enemiesOf(p)) { if (!q.alive) continue; const d = Math.hypot(q.pos.x - p.pos.x, q.pos.y - p.pos.y, q.pos.z - p.pos.z); if (d < best) { best = d; t = q; } }
+        if (!t) return;
+        const yaw = Math.atan2(t.pos.x - p.pos.x, t.pos.z - p.pos.z);
+        let err = yaw - p.yaw; while (err > Math.PI) err -= 2 * Math.PI; while (err < -Math.PI) err += 2 * Math.PI;
+        s.moveX = Math.max(-1, Math.min(1, -err * 2));
+        s.moveY = Math.max(-1, Math.min(1, (Math.atan2(t.pos.y - p.pos.y, Math.hypot(t.pos.x - p.pos.x, t.pos.z - p.pos.z)) - p.pitch) * 2));
+        s.fireHeld = Math.abs(err) < 0.3 && best < 200;
+        s.cross = Math.random() < 0.01;
+        s.slipL = Math.random() < 0.003;
+      });
+    };
+    return inp;
+  };
+  for (const mode of ['1vCPU', '1v1', '2vCPU']) {
+    const res = { 0: 0, 1: 0, '-1': 0 };
+    const counts = {};
+    let scores = [];
+    for (let n = 0; n < 6; n++) {
+      const pilots = mode === '1vCPU' ? [{ team: 0, name: 'YOU', kind: 'human', slot: null }, { team: 1, name: 'CPU', kind: 'cpu' }]
+        : mode === '1v1' ? [{ team: 0, name: 'P1', kind: 'human', slot: 0 }, { team: 1, name: 'P2', kind: 'human', slot: 1 }]
+          : [{ team: 0, name: 'P1', kind: 'human', slot: 0 }, { team: 0, name: 'P2', kind: 'human', slot: 1 }, ...[1, 2, 3, 4].map((i) => ({ team: 1, name: 'CPU ' + i, kind: 'cpu' }))];
+      const g = new AirGame({ pilots, input: null, killsToWin: 5, timeLimit: 180 });
+      g.input = fakeInput(g);
+      g.on((e) => { counts[e.type] = (counts[e.type] || 0) + 1; });
+      g.start();
+      let t = 0;
+      while (g.phase !== 'over' && t < 400) { g.input.think(); g.update(1 / 60); t += 1 / 60; }
+      for (const p of g.planes) if (!Number.isFinite(p.pos.x) || !Number.isFinite(p.pos.y)) throw new Error('NaN in air ' + mode);
+      if (!g.result) throw new Error('air ' + mode + ' did not finish');
+      res[g.result.team]++;
+      scores.push(g.result.score.join('-') + ' ' + Math.round(g.result.time) + 's');
+    }
+    lines.push(`air ${mode}: team0 won ${res[0]}/6, team1 ${res[1]}, draws ${res[-1]} | ${scores.join(', ')}`);
+    delete counts.shot;
+    lines.push('  events ' + JSON.stringify(counts));
+  }
+} catch (e) { lines.push('ERROR ' + e.stack); }
+document.getElementById('out').textContent = lines.join('\n');
+</script>

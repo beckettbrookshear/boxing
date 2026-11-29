@@ -1,0 +1,441 @@
+// Draws the Airplanes game (game/air.js): sea, islands, clouds, blocky planes,
+// tracers, missiles with smoke, and explosions. Renders through the active
+// graphics tier's WebGLRenderer into its own scene. With two human pilots the
+// screen is split left/right, one chase camera each.
+import * as THREE from '../../vendor/three.module.js';
+import { ARENA_R, CEILING, forwardOf } from '../game/air.js';
+
+const v = (x, y, z) => new THREE.Vector3(x, y, z);
+const rand = (a, b) => a + Math.random() * (b - a);
+
+export class SkyScene {
+  constructor(tier, game) {
+    this.tier = tier;
+    this.gl = tier.renderer;
+    this.g = game;
+    this.time = 0;
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x8ec4f0);
+    this.scene.fog = new THREE.Fog(0x8ec4f0, 180, 620);
+
+    this.buildWorld();
+    this.planes = game.planes.map((p) => this.buildPlane(p));
+    this.buildFx();
+
+    // One chase camera per human pilot (the demo follows a CPU instead).
+    const watch = game.humans.length ? game.humans : [game.planes[0]];
+    this.views = watch.map((p) => ({
+      plane: p,
+      camera: new THREE.PerspectiveCamera(62, 1, 0.5, 1200),
+      pos: v(p.pos ? p.pos.x : 0, 60, 0),
+      look: v(0, 50, 0),
+      shake: 0,
+      rect: { x: 0, y: 0, w: 1, h: 1 },
+    }));
+    this.demoT = 0;
+    game.on((e) => this.effect(e));
+  }
+
+  dispose() {
+    this.scene.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+      const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
+      for (const m of mats) { if (m.map) m.map.dispose(); m.dispose(); }
+    });
+  }
+
+  // ---------------------------------------------------------------- world
+  buildWorld() {
+    const s = this.scene;
+    s.add(new THREE.HemisphereLight(0xdff0ff, 0x3a6a8a, 1.4));
+    const sun = new THREE.DirectionalLight(0xfff0d8, 2.0);
+    sun.position.set(-200, 300, 120);
+    s.add(sun);
+
+    // Sea with gentle bands of color
+    const c = document.createElement('canvas');
+    c.width = c.height = 256;
+    const g2 = c.getContext('2d');
+    g2.fillStyle = '#2a78b0';
+    g2.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 300; i++) {
+      g2.fillStyle = Math.random() < 0.5 ? '#3a8cc4' : '#246aa0';
+      g2.globalAlpha = 0.4;
+      g2.fillRect(Math.random() * 256, Math.random() * 256, 20 + Math.random() * 30, 2);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(60, 60);
+    this.seaTex = tex;
+    const sea = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000).rotateX(-Math.PI / 2),
+      new THREE.MeshStandardMaterial({ map: tex, roughness: 0.35, metalness: 0.1 }));
+    s.add(sea);
+
+    // Islands
+    const sand = new THREE.MeshStandardMaterial({ color: 0xe8d49a, roughness: 1, flatShading: true });
+    const grass = new THREE.MeshStandardMaterial({ color: 0x4a8a3a, roughness: 1, flatShading: true });
+    const rock = new THREE.MeshStandardMaterial({ color: 0x7a7468, roughness: 1, flatShading: true });
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * Math.PI * 2 + rand(-0.3, 0.3), r = rand(40, ARENA_R + 60);
+      const x = Math.cos(a) * r, z = Math.sin(a) * r, size = rand(14, 34);
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(size, size * 1.15, 3, 9), sand);
+      base.position.set(x, 0.5, z);
+      s.add(base);
+      const hill = new THREE.Mesh(new THREE.ConeGeometry(size * 0.8, rand(12, 40), 7), i % 3 ? grass : rock);
+      hill.position.set(x, 2 + hill.geometry.parameters.height / 2, z);
+      s.add(hill);
+    }
+
+    // Clouds: clusters of white blocks at different heights (they show your speed)
+    const cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.92, flatShading: true });
+    const cloudGeo = new THREE.BoxGeometry(1, 1, 1);
+    for (let i = 0; i < 46; i++) {
+      const grp = new THREE.Group();
+      const n = 3 + Math.floor(Math.random() * 4);
+      for (let k = 0; k < n; k++) {
+        const b = new THREE.Mesh(cloudGeo, cloudMat);
+        b.scale.set(rand(10, 22), rand(5, 9), rand(8, 16));
+        b.position.set(rand(-12, 12), rand(-2, 3), rand(-8, 8));
+        grp.add(b);
+      }
+      const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * (ARENA_R + 120);
+      grp.position.set(Math.cos(a) * r, rand(45, CEILING + 30), Math.sin(a) * r);
+      s.add(grp);
+    }
+
+    // The arena edge: a faint red curtain
+    const wall = new THREE.Mesh(new THREE.CylinderGeometry(ARENA_R + 20, ARENA_R + 20, CEILING + 60, 64, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0xff5040, transparent: true, opacity: 0.07, side: THREE.DoubleSide, depthWrite: false }));
+    wall.position.y = (CEILING + 60) / 2;
+    s.add(wall);
+  }
+
+  // ---------------------------------------------------------------- planes
+  buildPlane(p) {
+    const root = new THREE.Group();
+    root.rotation.order = 'YXZ';
+    const body = new THREE.MeshStandardMaterial({ color: p.color, roughness: 0.45, metalness: 0.2, flatShading: true });
+    const white = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.5, flatShading: true });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x222428, roughness: 0.6 });
+    const glass = new THREE.MeshStandardMaterial({ color: 0x9fd8ff, roughness: 0.1, metalness: 0.6 });
+    const add = (geo, mat, x, y, z, parent = root) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); parent.add(m); return m; };
+    const parts = { root, body };
+    // Nose points +z
+    if (p.craftId === 'quad') this.buildQuad(add, parts, { body, white, dark, glass });
+    else if (p.craftId === 'rocket') this.buildRocket(add, parts, { body, white, dark, glass });
+    else this.buildPlaneBody(add, parts, { body, white, dark, glass });
+    this.scene.add(root);
+
+    // Name tag and team marker that stay the same size on screen
+    const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.tagTexture(p.name, p.color), depthTest: false, sizeAttenuation: false, transparent: true }));
+    tag.scale.set(0.12, 0.03, 1);
+    tag.renderOrder = 10;
+    this.scene.add(tag);
+    parts.tag = tag;
+    return parts;
+  }
+
+  // Quadcopter: a flat body on an X of arms, a spinning rotor at each corner.
+  buildQuad(add, parts, { body, white, dark, glass }) {
+    add(new THREE.BoxGeometry(1.7, 0.6, 1.9), body, 0, 0, 0);                 // body
+    add(new THREE.BoxGeometry(1.2, 0.3, 1.3), white, 0, 0.42, -0.1);          // lid
+    add(new THREE.BoxGeometry(0.7, 0.45, 0.35), glass, 0, -0.05, 1.05);       // camera / gun pod
+    for (const a of [Math.PI / 4, -Math.PI / 4]) {                            // arms
+      const arm = add(new THREE.BoxGeometry(0.3, 0.22, 5.2), dark, 0, 0.1, 0);
+      arm.rotation.y = a;
+    }
+    const rotorBlade = new THREE.BoxGeometry(2.0, 0.06, 0.2);
+    const discGeo = new THREE.CylinderGeometry(1.05, 1.05, 0.02, 20);
+    const discMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.18, depthWrite: false });
+    parts.rotors = [];
+    for (const [x, z] of [[1.84, 1.84], [-1.84, 1.84], [1.84, -1.84], [-1.84, -1.84]]) {
+      // Front motors are white so you can tell which way it faces.
+      add(new THREE.CylinderGeometry(0.28, 0.32, 0.5, 8), z > 0 ? white : body, x, 0.3, z);
+      const rotor = new THREE.Group();
+      rotor.position.set(x, 0.6, z);
+      parts.root.add(rotor);
+      add(rotorBlade, dark, 0, 0, 0, rotor);
+      add(rotorBlade, dark, 0, 0, 0, rotor).rotation.y = Math.PI / 2;
+      add(discGeo, discMat, 0, 0, 0, rotor);
+      parts.rotors.push(rotor);
+    }
+    for (const x of [-0.6, 0.6]) add(new THREE.BoxGeometry(0.12, 0.12, 1.8), dark, x, -0.6, 0);   // skids
+  }
+
+  // Rocket: a round body with a pointed nose, four tail fins and a flame.
+  buildRocket(add, parts, { body, white, dark, glass }) {
+    const along = (geo) => geo.rotateX(Math.PI / 2);                          // cylinder axis along z
+    add(along(new THREE.CylinderGeometry(0.75, 0.75, 4.6, 12)), body, 0, 0, 0);
+    add(along(new THREE.ConeGeometry(0.75, 1.8, 12)), white, 0, 0, 3.2);      // nose cone
+    add(along(new THREE.CylinderGeometry(0.77, 0.77, 0.35, 12)), white, 0, 0, 1.4);   // stripe
+    add(new THREE.SphereGeometry(0.38, 10, 8), glass, 0, 0.55, 1.9);          // window
+    for (let i = 0; i < 4; i++) {                                             // fins
+      const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      const fin = add(new THREE.BoxGeometry(0.14, 1.5, 1.5), i % 2 ? white : body, Math.cos(a) * 0.95, Math.sin(a) * 0.95, -1.8);
+      fin.rotation.z = a - Math.PI / 2;
+    }
+    add(along(new THREE.CylinderGeometry(0.5, 0.65, 0.5, 12)), dark, 0, 0, -2.5);     // nozzle
+    const flame = add(along(new THREE.ConeGeometry(0.5, 2.4, 10)).rotateX(Math.PI), new THREE.MeshBasicMaterial({ color: 0xffa030, transparent: true, opacity: 0.85, depthWrite: false }), 0, 0, -3.9);
+    parts.flame = flame;
+  }
+
+  buildPlaneBody(add, parts, { body, white, dark, glass }) {
+    const root = parts.root;
+    add(new THREE.BoxGeometry(1.1, 1.1, 4.6), body, 0, 0, 0);                 // fuselage
+    add(new THREE.BoxGeometry(0.9, 0.9, 0.6), white, 0, 0, 2.5);              // nose
+    add(new THREE.BoxGeometry(0.8, 0.55, 1.2), glass, 0, 0.75, 0.6);          // cockpit
+    add(new THREE.BoxGeometry(6.4, 0.18, 1.5), body, 0, -0.15, 0.4);          // wings
+    add(new THREE.BoxGeometry(1.2, 0.2, 1.4), white, -2.8, -0.12, 0.4);       // wing tips
+    add(new THREE.BoxGeometry(1.2, 0.2, 1.4), white, 2.8, -0.12, 0.4);
+    add(new THREE.BoxGeometry(2.6, 0.14, 0.9), body, 0, 0.1, -2.1);           // tailplane
+    add(new THREE.BoxGeometry(0.16, 1.3, 1.0), white, 0, 0.75, -2.1);         // fin
+    const prop = new THREE.Group();
+    prop.position.set(0, 0, 2.86);
+    root.add(prop);
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.4, 0.08), dark);
+    prop.add(blade);
+    const blade2 = blade.clone();
+    blade2.rotation.z = Math.PI / 2;
+    prop.add(blade2);
+    parts.prop = prop;
+  }
+
+  tagTexture(text, color) {
+    const c = document.createElement('canvas');
+    c.width = 256; c.height = 64;
+    const g = c.getContext('2d');
+    g.fillStyle = 'rgba(0,0,0,0.55)';
+    g.fillRect(0, 8, 256, 48);
+    g.fillStyle = '#' + new THREE.Color(color).getHexString();
+    g.fillRect(0, 8, 10, 48);
+    g.font = 'bold 34px sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillStyle = '#fff';
+    g.fillText(text.slice(0, 12), 133, 33);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  }
+
+  // ---------------------------------------------------------------- effects
+  buildFx() {
+    // Tracers
+    this.maxBullets = 500;
+    this.bulletMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.18, 0.18, 3.2), new THREE.MeshBasicMaterial({ color: 0xffe066 }), this.maxBullets);
+    this.bulletMesh.frustumCulled = false;
+    this.scene.add(this.bulletMesh);
+    // Missiles
+    this.missileMeshes = [];
+    const mGeo = new THREE.BoxGeometry(0.35, 0.35, 2.2);
+    const mMat = new THREE.MeshStandardMaterial({ color: 0xeeeeee, emissive: 0x442200 });
+    for (let i = 0; i < 24; i++) {
+      const m = new THREE.Mesh(mGeo, mMat);
+      m.visible = false;
+      this.scene.add(m);
+      this.missileMeshes.push(m);
+    }
+    // Puffs: smoke, fire and sparks share one pool of fading cubes
+    this.puffs = [];
+    const pGeo = new THREE.BoxGeometry(1, 1, 1);
+    for (let i = 0; i < 400; i++) {
+      const m = new THREE.Mesh(pGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthWrite: false }));
+      m.visible = false;
+      this.scene.add(m);
+      this.puffs.push({ mesh: m, vel: v(0, 0, 0), life: 0, max: 1, size: 1, grow: 1, grav: 0 });
+    }
+    this.puffI = 0;
+  }
+
+  puff(at, color, { size = 1, life = 1, grow = 2, vel = null, spread = 0, grav = 0, opacity = 0.8 } = {}) {
+    const p = this.puffs[this.puffI++ % this.puffs.length];
+    p.mesh.position.set(at.x, at.y, at.z);
+    p.vel.set(vel ? vel.x : 0, vel ? vel.y : 0, vel ? vel.z : 0).add(v(rand(-spread, spread), rand(-spread, spread), rand(-spread, spread)));
+    p.mesh.material.color.setHex(color);
+    p.mesh.material.opacity = opacity;
+    p.opacity = opacity;
+    p.life = p.max = life * rand(0.8, 1.2);
+    p.size = size;
+    p.grow = grow;
+    p.grav = grav;
+    p.mesh.rotation.set(rand(0, 3), rand(0, 3), rand(0, 3));
+    p.mesh.visible = true;
+  }
+
+  explosion(at, big = true) {
+    const n = big ? 26 : 10;
+    for (let i = 0; i < n; i++) this.puff(at, [0xffd040, 0xff7a20, 0xff3a10][i % 3], { size: big ? 2.4 : 1.2, life: 0.7, grow: 3, spread: big ? 14 : 6, opacity: 1 });
+    for (let i = 0; i < (big ? 14 : 4); i++) this.puff(at, 0x333333, { size: 2.6, life: 1.8, grow: 2.5, spread: 5, grav: -2, opacity: 0.7 });
+    if (big) for (let i = 0; i < 12; i++) this.puff(at, 0x555a60, { size: 0.5, life: 1.6, grow: 0, spread: 20, grav: 18, opacity: 1 });
+  }
+
+  effect(e) {
+    if (e.type === 'hit') {
+      for (let i = 0; i < 5; i++) this.puff(e.at, 0xfff0a0, { size: 0.5, life: 0.25, grow: 1, spread: 8, opacity: 1 });
+      for (const view of this.views) if (view.plane === e.plane) view.shake = Math.max(view.shake, e.how === 'missile' ? 1.2 : 0.35);
+    } else if (e.type === 'explode') {
+      this.explosion(e.at, true);
+      for (const view of this.views) {
+        const d = Math.hypot(view.pos.x - e.at.x, view.pos.y - e.at.y, view.pos.z - e.at.z);
+        view.shake = Math.max(view.shake, view.plane === e.plane ? 1.5 : Math.max(0, 1 - d / 120));
+      }
+    } else if (e.type === 'boom') {
+      this.explosion(e.at, e.big);
+    }
+  }
+
+  // ---------------------------------------------------------------- frame
+  layout() {
+    const w = window.innerWidth, h = window.innerHeight;
+    const n = this.views.length;
+    this.views.forEach((view, i) => {
+      view.rect = { x: (i * w) / n, y: 0, w: w / n, h };
+      const aspect = view.rect.w / h;
+      if (view.camera.aspect !== aspect) { view.camera.aspect = aspect; view.camera.updateProjectionMatrix(); }
+    });
+  }
+
+  // Where a world point lands on a view's part of the screen (CSS pixels).
+  project(view, p) {
+    const q = v(p.x, p.y, p.z).project(view.camera);
+    const behind = q.z > 1;
+    return {
+      x: view.rect.x + (q.x * 0.5 + 0.5) * view.rect.w,
+      y: view.rect.y + (-q.y * 0.5 + 0.5) * view.rect.h,
+      behind, nx: q.x, ny: q.y,
+    };
+  }
+
+  render(dt) {
+    this.time += dt;
+    const g = this.g;
+    this.seaTex.offset.x += dt * 0.004;
+
+    // Planes
+    g.planes.forEach((p, i) => {
+      const m = this.planes[i];
+      const visible = p.alive || !p.exploded;
+      m.root.visible = visible;
+      m.tag.visible = visible && p.alive;
+      if (!visible) return;
+      m.root.position.set(p.pos.x, p.pos.y, p.pos.z);
+      // Nose is +z, so pitching up is a negative x rotation; +z rotation lifts the
+      // left wing (+x), which is a bank to the right.
+      m.root.rotation.set(-p.pitch, p.yaw, p.roll);
+      if (m.prop) m.prop.rotation.z += dt * 40;
+      if (m.rotors) m.rotors.forEach((r, k) => { r.rotation.y += dt * (k % 3 ? -45 : 45); });
+      if (m.flame) {
+        // Flicker, and roar longer while boosting
+        const len = (p.boosting ? 1.7 : 1) * (0.85 + Math.random() * 0.3);
+        m.flame.scale.set(1, 1, len);
+        m.flame.position.z = -2.7 - 1.2 * len;
+        m.flame.visible = p.alive;
+      }
+      // Blink while protected after respawning
+      m.body.emissive.setHex(p.safeT > 0 && Math.sin(this.time * 20) > 0 ? 0x444444 : 0x000000);
+      m.tag.position.set(p.pos.x, p.pos.y + 3.2, p.pos.z);
+      // Smoke when badly damaged or going down; contrails while boosting
+      const f = forwardOf(p.yaw, p.pitch);
+      const tail = { x: p.pos.x - f.x * 2.5, y: p.pos.y - f.y * 2.5, z: p.pos.z - f.z * 2.5 };
+      if (dt > 0) {
+        if (!p.alive) { if (Math.random() < 0.8) this.puff(tail, Math.random() < 0.4 ? 0xff7a20 : 0x2a2a2a, { size: 1.6, life: 1.4, grow: 2, spread: 1, opacity: 0.8 }); }
+        else if (p.hp < 40 && Math.random() < dt * 25) this.puff(tail, 0x3a3a3a, { size: 1, life: 1.2, grow: 2, spread: 0.5, opacity: 0.6 });
+        if (p.alive && p.boosting && Math.random() < dt * 40) {
+          for (const s of [-1, 1]) this.puff({ x: tail.x - Math.cos(p.yaw) * 3 * s, y: tail.y, z: tail.z + Math.sin(p.yaw) * 3 * s }, 0xffffff, { size: 0.35, life: 0.6, grow: 0.5, opacity: 0.5 });
+        }
+      }
+    });
+
+    // Bullets
+    const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), one = v(1, 1, 1), Z = v(0, 0, 1);
+    let n = 0;
+    for (const b of g.bullets) {
+      if (n >= this.maxBullets) break;
+      const d = v(b.vel.x, b.vel.y, b.vel.z).normalize();
+      q.setFromUnitVectors(Z, d);
+      mtx.compose(v(b.pos.x, b.pos.y, b.pos.z), q, one);
+      this.bulletMesh.setMatrixAt(n++, mtx);
+    }
+    this.bulletMesh.count = n;
+    this.bulletMesh.instanceMatrix.needsUpdate = true;
+
+    // Missiles and their smoke
+    this.missileMeshes.forEach((mesh, i) => {
+      const m = g.missiles[i];
+      mesh.visible = !!m;
+      if (!m) return;
+      mesh.position.set(m.pos.x, m.pos.y, m.pos.z);
+      mesh.quaternion.setFromUnitVectors(Z, v(m.dir.x, m.dir.y, m.dir.z));
+      if (dt > 0) this.puff({ x: m.pos.x - m.dir.x * 1.4, y: m.pos.y - m.dir.y * 1.4, z: m.pos.z - m.dir.z * 1.4 }, 0xdddddd, { size: 0.8, life: 1.2, grow: 2.5, opacity: 0.6 });
+    });
+
+    for (const p of this.puffs) {
+      if (p.life <= 0) continue;
+      p.life -= dt;
+      p.vel.y -= p.grav * dt;
+      p.mesh.position.addScaledVector(p.vel, dt);
+      const k = 1 - p.life / p.max;
+      p.mesh.scale.setScalar(p.size * (1 + k * p.grow));
+      p.mesh.material.opacity = p.opacity * (1 - k);
+      if (p.life <= 0) p.mesh.visible = false;
+    }
+
+    // In the demo, the camera hops between planes every few seconds.
+    if (g.demo) {
+      this.demoT += dt;
+      if (this.demoT > 7 || !this.views[0].plane.alive) {
+        const alive = g.planes.filter((p) => p.alive);
+        if (alive.length && (this.demoT > 7 || this.views[0].plane.deadT > 2)) { this.views[0].plane = alive[Math.floor(Math.random() * alive.length)]; this.demoT = 0; }
+      }
+    }
+
+    this.layout();
+    const gl = this.gl;
+    const split = this.views.length > 1;
+    if (split) gl.setScissorTest(true);
+    for (const view of this.views) {
+      this.updateCamera(view, dt);
+      const r = view.rect, H = window.innerHeight;
+      gl.setViewport(r.x, H - r.y - r.h, r.w, r.h);
+      if (split) gl.setScissor(r.x, H - r.y - r.h, r.w, r.h);
+      // Hide your own name tag in your own view
+      const own = this.planes[g.planes.indexOf(view.plane)];
+      if (own) own.tag.visible = false;
+      gl.render(this.scene, view.camera);
+      if (own) own.tag.visible = view.plane.alive;
+    }
+    if (split) gl.setScissorTest(false);
+    gl.setViewport(0, 0, window.innerWidth, window.innerHeight);
+  }
+
+  // Chase camera: behind and a little above the plane, looking past its nose.
+  updateCamera(view, dt) {
+    const p = view.plane;
+    const f = forwardOf(p.yaw, p.pitch * 0.6);
+    let pos, look;
+    if (!p.alive && p.exploded) {
+      // Watch the wreck from where you were, then swing to your respawn.
+      pos = view.pos.clone();
+      look = view.look.clone();
+    } else {
+      pos = v(p.pos.x - f.x * 15, p.pos.y - f.y * 15 + 4.5, p.pos.z - f.z * 15);
+      look = v(p.pos.x + f.x * 25, p.pos.y + f.y * 25 + 1.5, p.pos.z + f.z * 25);
+    }
+    const k = dt > 0 ? 1 - Math.exp(-6 * dt) : 0;
+    if (view.pos.distanceTo(pos) > 80) view.pos.copy(pos); // respawned far away: cut
+    else view.pos.lerp(pos, k);
+    view.look.lerp(look, dt > 0 ? 1 - Math.exp(-8 * dt) : 0);
+    const cam = view.camera;
+    cam.position.copy(view.pos);
+    if (view.shake > 0.01) {
+      cam.position.add(v(rand(-1, 1) * view.shake, rand(-1, 1) * view.shake, rand(-1, 1) * view.shake));
+      view.shake *= Math.exp(-6 * dt);
+    }
+    cam.up.set(Math.sin(p.alive ? p.roll * 0.25 : 0) * -Math.cos(p.yaw), 1, Math.sin(p.alive ? p.roll * 0.25 : 0) * Math.sin(p.yaw)).normalize();
+    cam.lookAt(view.look);
+    // A wider view while boosting feels faster.
+    const fov = p.boosting ? 72 : 62;
+    if (Math.abs(cam.fov - fov) > 0.1) { cam.fov += (fov - cam.fov) * (1 - Math.exp(-4 * dt)); cam.updateProjectionMatrix(); }
+  }
+}

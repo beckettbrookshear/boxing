@@ -1,6 +1,14 @@
 # Block Brawlers
 
-A 3D arcade fighting game built to be played with an **Xbox controller**. It runs in a web browser
+Two 3D arcade games in one, built to be played with an **Xbox controller**:
+
+- **🥊 Boxing:** a fighting game with power moves and your own custom fighter.
+- **✈️ Airplanes:** a dogfight over the sea with machine guns, homing missiles and barrel rolls.
+
+Both have the same three modes: **1 player vs a CPU**, **2 players versus each other**, or **2 players
+together vs a team of CPUs**. Every CPU opponent is set to extremely easy.
+
+It It runs in a web browser
 (including Microsoft Edge on the Xbox itself), is served by a tiny server, and is set up so it can
 be packaged as an installable app later.
 
@@ -55,35 +63,53 @@ docker run -p 8080:8080 block-brawl
 
 1. Start the server on a computer that's on the same network as the Xbox.
 2. On the Xbox, open **Microsoft Edge** and go to `http://<your-ip>:8080`.
-3. Press any button on the controller, then choose **Start Fight**.
+3. Press any button on the controller, then choose **Boxing** or **Airplanes**.
 4. Choose **Toggle Fullscreen** from the menu for the best view. The game asks Edge to send
    controller input straight to the game. If the controller drives a mouse cursor instead, check
    Edge's settings on the console for a controller or gamepad input mode.
 
 A controller plugged into a PC (USB or Bluetooth) works the same way in Edge or Chrome.
 
+## Choosing a game and mode
+
+The title screen asks which game to play. Each game has its own menu with a **Mode** setting:
+
+| Mode | Boxing | Airplanes |
+|---|---|---|
+| 1 Player vs CPU | You against one roster fighter | You against one CPU plane |
+| 2 Players: Versus | Player 1 against player 2 | Split screen, player 1 against player 2 |
+| 2 Players vs CPUs | You two against all 3 roster fighters at once | Split screen, you two against 4 CPU planes |
+
+Press **B** / Esc on a game's menu to go back to the game picker. Controls and Fullscreen are on
+the game picker. Boxing always uses Blocky graphics; the **Graphics** setting is on the Airplanes menu.
+
 ## Controls
 
 | Action | Xbox controller | Keyboard |
 |---|---|---|
+| **Boxing** | | |
 | Move / circle | Left stick / D-pad | WASD |
-| Jab | A | J |
-| Cross | B | K |
-| Hook | X | L |
-| Uppercut | Y | I |
+| Jab / Cross / Hook / Uppercut | A / B / X / Y | J / K / L / I |
 | Block (hold) | LT or RT | Space / Shift |
 | Slip left / right | LB / RB | Q / E |
 | Power move (meter full) | RS (click the right stick) | U |
 | Switch camera | View | C |
+| **Airplanes** | | |
+| Turn, climb, dive (stick up = climb) | Left stick / D-pad | WASD |
+| Machine guns (hold) | A | J |
+| Homing missile | B | K |
+| Boost (hold) | LT or RT | Space / Shift |
+| Barrel roll | LB / RB | Q / E |
+| **Both** | | |
 | Pause | Menu | Esc |
 
-Hit-landed rumble works on controllers that support it.
+Rumble works on controllers that support it.
 
 ### 2 players
 
-Set **Players: 2 (Versus)** on the title menu, pick a fighter for each player, and start the fight.
-2-player fights use the broadcast camera by default (switch with View / C). The bottom-right corner
-of the title screen shows who is using what:
+Pick a 2-player mode on a game's menu. Boxing fights use the broadcast camera by default (switch
+with View / C); Airplanes splits the screen left and right. The bottom-right corner of the menu
+shows who is using what:
 
 - **Two controllers:** one each.
 - **One controller:** player 1 uses the controller; player 2 uses the keyboard keys in the table above.
@@ -91,19 +117,20 @@ of the title screen shows who is using what:
 
 | Action | Player 1 (left) | Player 2 (right) |
 |---|---|---|
-| Move | W A S D | Arrow keys |
-| Jab / Cross / Hook / Uppercut | F / G / R / T | J / K / L / I |
-| Block (hold) | Space or Left Shift | M or Right Shift |
-| Slip left / right | Q / E | U / O |
+| Move / fly | W A S D | Arrow keys |
+| Jab (guns) / Cross (missile) / Hook / Uppercut | F / G / R / T | J / K / L / I |
+| Block / boost (hold) | Space or Left Shift | M or Right Shift |
+| Slip / barrel roll | Q / E | U / O |
 | Power move | V | Enter |
 
 Either player can pause with Menu or Esc.
 
-## How the fight works
+## 🥊 Boxing
 
 - **Rounds:** each fight is best of 3 rounds (1, 3 or 5 on the title menu). Every round starts
   on full health; the power meter carries over.
-- **K.O.:** empty your opponent's health bar to win the round. If the clock runs out, whoever has
+- **K.O.:** empty your opponent's health bar to win the round. In **2 Players vs CPUs**, a knocked-out
+  fighter is out until the next round; knock out the whole other side to win it. If the clock runs out, whoever has
   more health left takes it (an exact tie gives both fighters the round). Win a round without
   taking any damage for a **Perfect**.
 - **Stamina:** every punch costs stamina. A tired fighter moves slower and hits softer.
@@ -114,10 +141,11 @@ Either player can pause with Menu or Esc.
 - **The arena:** a glowing energy barrier surrounds the floor. Get pinned against it and you can't
   back away.
 
-There are 3 opponents with different strengths, 3 difficulty levels, and options for the number of
-rounds and the round time (30, 60 or 99 seconds).
+There are 3 roster fighters with different strengths, and options for the number of rounds and
+the round time (30, 60 or 99 seconds). CPU boxers are extremely easy: slow to react, they throw one
+punch at a time, hit softer, and almost never block.
 
-## Power moves
+### Power moves
 
 Every fighter has a signature **power move**. Landing punches (and, more slowly, taking them, blocking
 and slipping) fills the purple power meter under the stamina bar. When it's full, the fists glow in
@@ -144,7 +172,7 @@ moves hit at full strength even when you're tired, so save one for when your opp
 
 ### Create Fighter
 
-Choose **Create Fighter** on the title menu to design your own fighter: name, skin, hair, shorts and
+Choose **Create Fighter** on the Boxing menu to design your own fighter: name, skin, hair, shorts and
 hand wraps, plus your own power move. Name the move, pick its style and element, and spend 10 points
 across **Power**, **Speed** and **Reach** (1–5 each). A live preview in the arena shows the move
 whenever you change it (press X to see it again). Your fighter is saved on the device and becomes
@@ -153,22 +181,36 @@ the **Fighter** you play as; you can also pick any roster fighter from the same 
 The move data and rules live in `public/js/game/powers.js`, so adding a new style or element starts
 there (plus a pose in `POWER_POSE` in `render/blocky.js`).
 
-## Block Street (exploration)
+## ✈️ Airplanes
 
-Choose **Explore Block Street** on the title menu to walk your fighter around the neighborhood
-between fights: the street, the Iron Block Gym, the park, and the alleys and backlots behind the
-buildings.
+A dogfight over the sea between two teams of blocky aircraft.
 
-- **Challenge fighters where they hang out.** Walk up to Brick Malone, Cubic Carl or Voxel Vega and
-  press **A** (Enter) to see their power move and pick a fight. Win, and their marker turns gold.
-  After the fight, **Back to Block Street** puts you right back in front of them.
-- **Find the 6 Golden Blocks.** Each one unlocks a new hair or outfit color in **Create Fighter**.
-  Some are in plain sight; others are tucked down alleys, behind buildings or on top of things.
-- **Ask Coach Cube** (near the start) for a hint about where to look next.
+- **Choose your aircraft** with **Aircraft** on the Airplanes menu (each player picks their own in
+  2-player modes):
 
-Move with the left stick or WASD; press **B** / Esc to go back to the title. Progress (blocks found,
-fighters beaten) is saved on the device. The layout and rewards live in `public/js/game/hub.js`;
-the 3D scene is `render/hubscene.js`, which reuses the current graphics style's fighter models.
+  | Aircraft | Speed | Turning | Health | Special |
+  |---|---|---|---|---|
+  | Plane | Medium | Good | 100 | All-rounder |
+  | Quadcopter | Slow | Spins on the spot | 85 | Up/down on the stick climbs and sinks straight, so it can hover-fight; smaller target |
+  | Rocket | Very fast | Wide | 120 | Boosting outruns missiles; boost refills fastest |
+
+  CPU pilots in 2 vs CPU fly a mix of all three.
+
+- **Scoring:** every plane shot down scores a point for the other side, and it's back in the air
+  3.5 seconds later (blinking, and safe for a moment). First side to the target (3, 5 or 10) wins;
+  if the time limit (2, 3 or 5 minutes) runs out first, more points wins.
+- **Guns:** hold A / J. They aim themselves a little toward an enemy near your crosshair.
+- **Missiles:** a red box shows the enemy a missile will chase; press B / K to fire one. They
+  reload in 5 seconds.
+- **Boost:** hold LT/RT / Space. It drains the blue meter, which refills when you let go.
+- **Barrel roll:** LB/RB / Q/E. You can't be hit while rolling, and it usually shakes off a missile
+  that's chasing you.
+- **The edges:** fly too far out and your plane turns back by itself; fly too low and it pulls up.
+  A red arrow points to the nearest enemy when they're off screen.
+
+CPU pilots are extremely easy: they turn lazily, fire short, inaccurate bursts only when lined up,
+and hardly ever use missiles. The rules are in `public/js/game/air.js`, the 3D scene in
+`render/sky.js`, and the HUD in `js/airui.js`.
 
 ## Project layout
 
@@ -179,14 +221,17 @@ public/
   index.html, css/        Page, HUD and menus (sized for TVs, with title-safe margins)
   manifest.webmanifest    Makes it an installable app (PWA)
   sw.js                   Offline caching (works on https or localhost)
-  js/main.js              Game flow, menus, roster
+  js/main.js              Game picker, menus, modes, roster
   js/input.js             Xbox controller + keyboard, rumble
   js/audio.js             Synthesized sound effects (no audio files yet)
-  js/game/                PURE GAME LOGIC: fighter.js, match.js, controllers.js (AI)
-  js/render/blocky.js     Current graphics tier (Three.js boxes)
+  js/game/                PURE GAME LOGIC: fighter.js, match.js (teams too), controllers.js (AI),
+                          powers.js, air.js (Airplanes)
+  js/render/              Boxing graphics tiers (blocky.js, smooth.js, hd.js), sky.js (Airplanes)
+  js/airui.js             Airplanes HUD, pause and results screens
   vendor/three.module.js  Three.js r170, stored locally so it works offline
   vendor/addons/          Official Three.js add-ons used by HD (bloom, reflections)
   dev/sim.html            Simulates 12 CPU-vs-CPU fights, for balance testing
+  dev/modes-sim.html      Plays every mode of both games without graphics (balance and crash check)
 tools/make_icons.py       Regenerates the PNG app icons
 ```
 
@@ -211,8 +256,8 @@ Gameplay never touches the graphics code. A renderer only has to provide `setFig
    `dev/model.html?g=hd&view=down&state=getup&t=0.95` (`state` is down, ko or getup; `t` is
    seconds in; `effort` 0 to 1 is how hard they're struggling).
 
-   Switch between styles with **Graphics** on the title menu. `dev/model.html?g=hd&view=face`
-   shows close-ups of the fighter models.
+   Boxing is currently locked to Blocky (see `wantedTier()` in `main.js`); Smooth and HD are
+   kept for later. `dev/model.html?g=hd&view=face` still shows close-ups of those fighter models.
 4. **Modeled:** replace the code-built bodies with `.glb` models (made in Blender) loaded with
    Three.js's `GLTFLoader`, and add recorded sound effects.
 5. **Detailed:** rigged and skinned characters with mocap animations, PBR materials,
