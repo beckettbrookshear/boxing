@@ -3,11 +3,16 @@
 // runs out, the side with more health left takes it.
 //
 // Fighters are on two teams. 1-on-1 is teams [0, 1]. "2 players vs CPUs" is
-// [P1, CPU, P2, CPU, CPU] with teams [0, 1, 0, 1, 1]: f[0] and f[1] are always
-// opponents (the HUD's two sides and the default camera use them).
-import { MOVES } from './fighter.js';
+// [P1, CPU, P2, CPU, CPU] with teams [0, 1, 0, 1, 1]; "2 players vs the boss" is
+// [P1, boss, P2] with teams [0, 1, 0]. f[0] and f[1] are always opponents (the
+// HUD's two sides and the default camera use them).
+//
+// Arenas: 'barrier' (an energy wall keeps everyone in) or 'platform' (no wall:
+// get knocked off the edge and you're out of the round: a RING OUT).
+import { MOVES, lineOf, PARRY_WINDOW } from './fighter.js';
 
-export const ARENA_HALF = 3.55;  // playable half-width inside the arena barrier
+export const ARENA_HALF = 3.55;    // playable half-width inside the arena barrier
+export const PLATFORM_EDGE = 4.35; // platform arena: past this, you fall
 const MIN_SEP = 0.95;
 
 // The simulation always advances in fixed steps, whatever the display's frame
@@ -40,10 +45,11 @@ class IntentLatch {
 export class Match {
   // rounds: "best of" this many (3 = first to win 2 rounds).
   // teams: team (0 or 1) of each fighter; defaults to alternating.
-  constructor({ fighters, controllers, teams = null, rounds = 3, roundTime = 60, demo = false }) {
+  constructor({ fighters, controllers, teams = null, arena = 'barrier', rounds = 3, roundTime = 60, demo = false }) {
     this.f = fighters;
     this.c = controllers;
     this.teams = teams || fighters.map((_, i) => i % 2);
+    this.arena = arena;
     this.rounds = rounds;
     this.winsNeeded = Math.ceil(rounds / 2);
     this.roundTime = roundTime;
@@ -51,15 +57,19 @@ export class Match {
     this.listeners = [];
     this.round = 0;
     this.wins = [0, 0];         // rounds won by each team
-    this.roundLog = [];         // [{ winner: 0 | 1 | -1 (draw), how: 'KO' | 'Time' | 'Draw', perfect }]
+    this.roundLog = [];         // [{ winner: 0 | 1 | -1 (draw), how: 'KO' | 'Ring Out' | 'Time' | 'Draw', perfect }]
     this.result = null;
     this.timeScale = 1;
     this.acc = 0;
+    this.simTime = 0;
     this.latch = fighters.map(() => new IntentLatch());
     this.targets = fighters.map(() => null);
   }
 
   get teamFight() { return this.f.length > 2; }
+  get handicap() { return this.f.length === 3; }
+  // How far from the center a fighter can go.
+  get half() { return this.arena === 'platform' ? PLATFORM_EDGE : ARENA_HALF; }
   teamOf(f) { return this.teams[this.f.indexOf(f)]; }
   members(team) { return this.f.filter((_, i) => this.teams[i] === team); }
   enemies(f) { const t = this.teamOf(f); return this.f.filter((_, i) => this.teams[i] !== t); }
@@ -68,7 +78,8 @@ export class Match {
   indexOf(f) { return this.f.indexOf(f); }
   // Who f is facing and fighting right now.
   targetOf(f) { return this.targets[this.f.indexOf(f)] || this.other(f); }
-  teamUp(team) { return this.members(team).some((f) => !f.isDown); }
+  // Is anyone on this team still in the fight (not K.O.'d, not off the platform)?
+  teamUp(team) { return this.members(team).some((f) => f.standing); }
 
   // Human controllers are read once per frame (that's when input changes);
   // computer controllers think every step, since they keep their own timers.
@@ -97,8 +108,9 @@ export class Match {
     this.downed = null;
     for (const team of [0, 1]) {
       const list = this.members(team);
+      const gap = list.length === 2 ? 2.2 : 1.5;
       list.forEach((f, k) => {
-        const z = list.length > 1 ? (k - (list.length - 1) / 2) * 1.5 : 0;
+        const z = list.length > 1 ? (k - (list.length - 1) / 2) * gap : 0;
         f.resetForRound(team === 0 ? -1.7 : 1.7, z);
       });
     }
@@ -114,37 +126,46 @@ export class Match {
 
   // Everyone faces the nearest opponent still standing. Keep the same one until
   // they go down or someone else is much closer, so nobody's facing flickers.
+  // Against several, turn to face whoever is winding up a punch close by
+  // (that's how a boss gets ganged up on).
   pickTargets() {
     this.f.forEach((f, i) => {
       const foes = this.enemies(f);
-      const up = foes.filter((e) => !e.isDown);
+      const up = foes.filter((e) => e.standing);
       const d = (e) => Math.hypot(e.pos.x - f.pos.x, e.pos.z - f.pos.z);
       let best = null;
       for (const e of up) if (!best || d(e) < d(best)) best = e;
       const cur = this.targets[i];
-      if (cur && !cur.isDown && !(best && d(best) < d(cur) * 0.7)) return;
-      this.targets[i] = best || cur || foes[0];
+      const threat = up.find((e) => e !== cur && e.state === 'attack' && e.attackPhase === 'windup' && d(e) < 2.2);
+      if (threat && cur && d(threat) < d(cur)) { this.targets[i] = threat; return; }
+      if (cur && cur.standing && !(best && d(best) < d(cur) * 0.7)) return;
+      this.targets[i] = best || (cur && !cur.isOut ? cur : null) || foes.find((e) => !e.isOut) || foes[0];
     });
   }
 
   // Called once per display frame with the real elapsed time. Returns the
   // (slow-motion scaled) game time that passed.
   update(rawDt) {
-    // Slow motion during the knockout moment
-    this.slowT = Math.max(0, (this.slowT || 0) - rawDt);
-    this.timeScale = this.phase === 'ko' && this.phaseT < 1.6 ? 0.35 : this.slowT > 0 ? 0.45 : 1;
-    const dt = rawDt * this.timeScale;
-
     this.f.forEach((f, i) => {
-      if (this.c[i].isHuman) this.latch[i].sample(this.c[i].getIntent(f, this.targetOf(f), dt, this));
+      if (this.c[i].isHuman) this.latch[i].sample(this.c[i].getIntent(f, this.targetOf(f), rawDt * this.timeScale, this));
     });
 
-    this.acc = Math.min(this.acc + dt, STEP * MAX_STEPS);
-    while (this.acc >= STEP) {
-      this.acc -= STEP;
+    // Every step advances the game by STEP. Slow motion makes each step cost
+    // more real time, and it's decided step by step too, so it lasts exactly
+    // as long at any frame rate.
+    const before = this.simTime;
+    this.acc = Math.min(this.acc + rawDt, STEP * MAX_STEPS / 0.35);
+    for (;;) {
+      this.timeScale = this.phase === 'ko' && this.phaseT < 1.6 ? 0.35 : this.slowT > 0 ? 0.45 : 1;
+      const real = STEP / this.timeScale;
+      if (this.acc < real) break;
+      this.acc -= real;
+      this.slowT = Math.max(0, (this.slowT || 0) - real); // slow-mo beats are timed in real seconds
       this.step(STEP);
+      this.simTime += STEP;
+      this.steps = (this.steps || 0) + 1;   // dev/zz-swordplay-test.html compares runs step by step
     }
-    return dt;
+    return this.simTime - before;
   }
 
   step(dt) {
@@ -161,10 +182,9 @@ export class Match {
       case 'fight':
         this.clock -= dt;
         if (this.clock <= 10 && this.clock + dt > 10) this.emit('tenSeconds');
-        if (this.clock <= 0) { this.clock = 0; this.timeUp(); }
         break;
       case 'ko':
-        if (this.phaseT >= 2.4) this.roundOver(this.koTeam, 'KO');
+        if (this.phaseT >= 2.4) this.roundOver(this.koTeam, this.koHow);
         break;
       case 'roundEnd':
         if (this.phaseT >= 2.8) {
@@ -178,34 +198,42 @@ export class Match {
 
     this.pickTargets();
     // Intents first (so everyone reacts to the same moment), then movement.
-    const intents = this.f.map((f, i) => (fighting && !f.isDown ? this.intentFor(i, f, this.targetOf(f), dt) : IDLE_INTENT));
-    this.f.forEach((f, i) => f.update(dt, intents[i], this.targetOf(f), this));
+    const intents = this.f.map((f, i) => (fighting && f.standing ? this.intentFor(i, f, this.targetOf(f), dt) : IDLE_INTENT));
+    this.f.forEach((f, i) => {
+      const wasOut = f.state === 'out';
+      f.update(dt, intents[i], this.targetOf(f), this);
+      if (!wasOut && f.state === 'out') this.eliminated(f);
+    });
     this.constrain();
+
+    if (this.phase === 'fight' && this.clock <= 0) { this.clock = 0; this.timeUp(); }
   }
 
-  // Keep the fighters apart and inside the arena barrier. Both are real contacts:
+  // Keep the fighters apart and inside the arena. Both are real contacts:
   // positions are corrected AND the velocity into the contact is removed (with
   // a little bounce), so nobody keeps "pushing" into a wall they're touching.
   constrain() {
-    const n = this.f.length;
+    const solid = this.f.filter((f) => !f.isOut);
+    const n = solid.length;
     // A few passes so a fighter pinned on the barrier still gets separated from
     // the others instead of being pushed back through them next step.
     for (let pass = 0; pass < 3; pass++) {
-      for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) this.separate(this.f[i], this.f[j]);
-      for (const f of this.f) this.walls(f);
+      for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) this.separate(solid[i], solid[j]);
+      for (const f of solid) this.edges(f);
     }
   }
 
   separate(a, b) {
+    if (a.isOut || b.isOut) return;
     const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z;
     const d = Math.hypot(dx, dz) || 0.0001;
     if (a.isDown && b.isDown) return;
-    const min = a.isDown || b.isDown ? 1.4 : MIN_SEP;
+    const min = a.isDown || b.isDown ? 1.4 : MIN_SEP * (a.scale + b.scale) / 2;
     if (d >= min) return;
     const nx = dx / d, nz = dz / d;
     // Inverse mass: a downed fighter is immovable; one pinned on the barrier
-    // can't give way in its direction.
-    let ia = a.isDown ? 0 : 1, ib = b.isDown ? 0 : 1;
+    // can't give way in its direction. Bigger fighters are heavier.
+    let ia = a.isDown ? 0 : 1 / a.mass, ib = b.isDown ? 0 : 1 / b.mass;
     if (this.pinned(a, -nx, -nz)) ia = 0;
     if (this.pinned(b, nx, nz)) ib = 0;
     if (ia + ib === 0) { ia = a.isDown ? 0 : 1; ib = b.isDown ? 0 : 1; if (ia + ib === 0) return; }
@@ -222,32 +250,77 @@ export class Match {
     }
   }
 
-  // Is f touching the barrier on the side that direction (nx, nz) points to?
+  // Is f held at the arena edge on the side that direction (nx, nz) points to?
   pinned(f, nx, nz) {
-    const e = ARENA_HALF - 0.001;
+    if (this.arena === 'platform' && this.canFall(f)) return false; // nothing holds you up there
+    const e = this.half - 0.001;
     return (nx > 0.3 && f.pos.x >= e) || (nx < -0.3 && f.pos.x <= -e)
         || (nz > 0.3 && f.pos.z >= e) || (nz < -0.3 && f.pos.z <= -e);
   }
 
-  walls(f) {
+  // On a platform you can't just walk off; you have to be knocked off
+  // (staggered by a hit, or still sliding from being shoved, even on a block).
+  canFall(f) { return f.state === 'hitstun' || f.pushT > 0; }
+
+  edges(f) {
+    if (f.isOut) return; // already went over (this runs several passes per step)
+    const half = this.half;
     for (const k of ['x', 'z']) {
       const p = f.pos[k];
-      if (p > ARENA_HALF || p < -ARENA_HALF) {
+      if (p > half || p < -half) {
+        if (this.arena === 'platform' && this.canFall(f) && !f.isDown) {
+          this.ringOut(f);
+          return;
+        }
         const s = Math.sign(p);
-        f.pos[k] = s * ARENA_HALF;
-        if (f.vel[k] * s > 0) f.vel[k] = -f.vel[k] * WALL_BOUNCE;
+        f.pos[k] = s * half;
+        if (f.vel[k] * s > 0) f.vel[k] = this.arena === 'platform' ? 0 : -f.vel[k] * WALL_BOUNCE;
       }
     }
   }
 
+  // Knocked over the edge of the platform. If that was the last one standing
+  // on their side, the round ends as they go over (so the slow motion shows the fall).
+  ringOut(f) {
+    f.startFall();
+    const team = this.teamOf(f);
+    const final = this.phase === 'fight' && !this.teamUp(team);
+    if (final) {
+      const by = f.lastAttacker;
+      const winner = by && this.teamOf(by) !== team ? by : this.other(f);
+      for (const m of this.members(1 - team)) if (m.standing) m.setState('victory');
+      this.endRoundEarly(f, 1 - team, 'Ring Out');
+      this.emit('ko', { winner, loser: f, team: 1 - team, round: this.round, ringOut: true, perfect: this.members(1 - team).every((m) => m.hp >= m.maxHp) });
+    } else if (this.phase === 'fight') {
+      this.emit('down', { fighter: f, by: f.lastAttacker, ringOut: true });
+    }
+    this.emit('ringOut', { fighter: f, by: f.lastAttacker, final });
+  }
+
+  // Fell all the way off the platform: whoever knocked them off gets the credit.
+  eliminated(f) {
+    const by = f.lastAttacker;
+    if (by && this.teamOf(by) !== this.teamOf(f)) by.stats.kos++;
+  }
+
+  // How hard a hit shoves: a heavier attacker hits with more weight behind it,
+  // and a heavier defender is harder to move (see Fighter.mass).
+  // On a platform, knockback also grows the more hurt you are.
+  knockScale(att, def) {
+    const hurt = this.arena === 'platform' ? 1.35 + 1.25 * (1 - Math.max(0, def.hp) / def.maxHp) : 1;
+    return Math.sqrt(att.mass) / def.mass * hurt;
+  }
+
   // Can att's strike reach def right now? Returns the hit direction, or null.
   reachable(att, def, move) {
-    if (def.isDown || def.state === 'getup') return null;
+    if (!def || def.ghost || !def.standing || def.state === 'getup') return null;
     const dx = def.pos.x - att.pos.x, dz = def.pos.z - att.pos.z;
     const dist = Math.hypot(dx, dz) || 0.0001;
     const nx = dx / dist, nz = dz / dist;
     const facing = Math.sin(att.yaw) * nx + Math.cos(att.yaw) * nz;
-    return dist <= move.reach && facing >= 0.6 ? { nx, nz, dist } : null;
+    // Bigger bodies are easier to reach.
+    const reach = move.reach + (def.scale - 1) * 0.6;
+    return dist <= reach && facing >= 0.6 ? { nx, nz, dist } : null;
   }
 
   resolveHit(att, aimed, move, type) {
@@ -273,19 +346,36 @@ export class Match {
 
     const power = move.isPower ? move : null;
     const hits = move.hits || 1;
+    const line = lineOf(move);
     const counter = def.state === 'attack' && def.attackPhase !== 'active';
     // Power moves keep full strength even when tired: the meter paid for them.
     const staminaFactor = power ? 1 : 0.55 + 0.45 * (att.stamina / 100);
     let dmg = (move.damage / hits) * att.power * staminaFactor * (counter ? 1.5 : 1);
     if (power?.element === 'fire') dmg *= 1.15;
+    const push = this.knockScale(att, def);
+    def.lastAttacker = att;
 
-    if (def.blocking) {
+    const rightGuard = def.blocking && def.guard === line;
+    // Parry: the right guard, raised just in time, turns a punch away and
+    // leaves the attacker wide open. (Power moves are too heavy to parry.)
+    if (rightGuard && !power && def.guardT <= PARRY_WINDOW) {
+      att.stunTime = 0.55;
+      att.setState('hitstun');
+      att.lastHit = { type: 'parried', counter: false, power: false };
+      att.knock(-nx, -nz, 2.2 * this.knockScale(def, att));
+      def.addMeter(8, this);
+      def.stamina = Math.min(100, def.stamina + 6);
+      this.emit('parry', { attacker: att, defender: def, punch: type, line });
+      return;
+    }
+
+    if (rightGuard) {
       dmg *= Math.min(1, move.blockMult * (power?.element === 'shadow' ? 1.7 : 1));
       def.hp = Math.max(1, def.hp - dmg);
       def.stamina -= power ? 32 / hits : move.stamina * 0.7;
-      def.knock(nx, nz, move.push * 2.5);
+      def.knock(nx, nz, move.push * 2.5 * push);
       // Equal and opposite: striking a solid guard bounces you back a bit.
-      att.knock(-nx, -nz, move.push * 1.2);
+      att.knock(-nx, -nz, move.push * 1.2 * Math.sqrt(def.mass) / att.mass);
       let guardBreak = false;
       if (def.stamina <= 0) {
         def.stamina = 0;
@@ -295,16 +385,19 @@ export class Match {
       }
       def.addMeter(3, this);
       if (!power) att.addMeter(1.5, this);
-      this.emit('block', { attacker: att, defender: def, punch: type, guardBreak, power });
+      this.emit('block', { attacker: att, defender: def, punch: type, guardBreak, power, line });
       return;
     }
 
+    // Guarding the wrong line: the punch slips right past it.
+    const wrongGuard = def.blocking;
     const dealt = def.takeHit(dmg, move, nx, nz, counter, type);
+    if (push !== 1) def.knock(nx, nz, move.push * 6 * push);
     if (power) {
       // Element twists
       if (power.element === 'ice') def.stunTime *= 1.6;
       if (power.element === 'lightning') def.stamina = Math.max(0, def.stamina - 28 / hits);
-      if (power.element === 'wind') def.knock(nx, nz, move.push * 6 * 1.8);
+      if (power.element === 'wind') def.knock(nx, nz, move.push * 6 * 1.8 * push);
     } else {
       att.addMeter(dealt * 1.5 * (counter ? 1.3 : 1), this);
     }
@@ -316,7 +409,7 @@ export class Match {
       if (power) att.stats.powerLanded++;
     }
     att.stats.damage += dealt;
-    this.emit('hit', { attacker: att, defender: def, punch: type, counter, damage: dealt, power, hitIndex: att.hitsDone - 1, hits });
+    this.emit('hit', { attacker: att, defender: def, punch: type, counter, damage: dealt, power, hitIndex: att.hitsDone - 1, hits, wrongGuard, line });
 
     if (def.hp <= 0) this.knockout(def, att);
   }
@@ -334,25 +427,30 @@ export class Match {
       return;
     }
     const winTeam = 1 - team;
-    for (const f of this.members(winTeam)) if (!f.isDown) f.setState('victory');
-    this.downed = def;
-    this.koTeam = winTeam;
-    this.setPhase('ko');
+    for (const f of this.members(winTeam)) if (f.standing) f.setState('victory');
+    this.endRoundEarly(def, winTeam, 'KO');
     this.emit('ko', { winner: att, loser: def, team: winTeam, round: this.round, perfect: this.members(winTeam).every((f) => f.hp >= f.maxHp) });
   }
 
-  // How much fight a team has left: average health of its members (0 when down).
+  endRoundEarly(loser, winTeam, how) {
+    this.downed = loser;
+    this.koTeam = winTeam;
+    this.koHow = how;
+    this.setPhase('ko');
+  }
+
+  // How much fight a team has left: average health of its members (0 when out).
   teamHealth(team) {
     const list = this.members(team);
-    return list.reduce((t, f) => t + (f.isDown ? 0 : Math.max(0, f.hp) / f.maxHp), 0) / list.length;
+    return list.reduce((t, f) => t + (f.standing ? Math.max(0, f.hp) / f.maxHp : 0), 0) / list.length;
   }
 
   // The clock ran out: whichever side has more health left takes the round.
   timeUp() {
     const ha = this.teamHealth(0), hb = this.teamHealth(1);
     const w = Math.abs(ha - hb) < 0.005 ? -1 : ha > hb ? 0 : 1;
-    for (const f of this.f) if (!f.isDown) f.setState('idle');
-    if (w >= 0) for (const f of this.members(w)) if (!f.isDown) f.setState('victory');
+    for (const f of this.f) if (f.standing) f.setState('idle');
+    if (w >= 0) for (const f of this.members(w)) if (f.standing) f.setState('victory');
     this.emit('timeUp');
     this.roundOver(w, w < 0 ? 'Draw' : 'Time');
   }
@@ -366,8 +464,9 @@ export class Match {
     // K.O.'d fighters pick themselves up for the next round.
     if (!this.decided) for (const f of this.f) if (f.state === 'ko') f.setState('getup');
     this.setPhase('roundEnd');
+    const winners = w >= 0 ? this.members(w) : [];
     this.emit('roundEnd', {
-      round: this.round, team: w, winner: w >= 0 ? this.members(w)[0] : null,
+      round: this.round, team: w, winner: winners.find((f) => f.standing) || winners[0] || null,
       how, perfect, wins: [...this.wins], matchOver: this.decided,
     });
   }
@@ -380,12 +479,12 @@ export class Match {
     const base = { round: this.round, time: this.roundTime - this.clock, detail: `${Math.max(wa, wb)}-${Math.min(wa, wb)}` };
     if (wa === wb) {
       this.result = { ...base, team: -1, winner: null, loser: null, method: 'Draw' };
-      for (const f of this.f) if (!f.isDown) f.setState('idle');
+      for (const f of this.f) if (f.standing) f.setState('idle');
     } else {
       const team = wa > wb ? 0 : 1;
       const winner = this.members(team)[0];
-      this.result = { ...base, team, winner, loser: this.members(1 - team)[0], method: last.how === 'KO' ? 'KO' : 'Time' };
-      for (const f of this.members(team)) if (!f.isDown) f.setState('victory');
+      this.result = { ...base, team, winner, loser: this.members(1 - team)[0], method: last.how === 'Time' ? 'Time' : last.how };
+      for (const f of this.members(team)) if (f.standing) f.setState('victory');
     }
     this.setPhase('over');
     this.emit('over', { result: this.result });

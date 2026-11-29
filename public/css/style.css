@@ -134,3 +134,10 @@ th { color: var(--gold); }
 .extra .mate.out { opacity: 0.4; text-decoration: line-through; }
 h3 { margin: 1.2vh 0 0.6vh; font-size: clamp(16px, 2vw, 28px); font-style: italic; }
 .panel.wide { max-height: 94vh; overflow-y: auto; }
+
+/* 2-on-1: player 2's smaller bars under player 1's */
+.side .mini { margin-top: 1.2vh; width: 78%; }
+.side .mini.hidden { display: none; }
+.side .mini .name { font-size: 0.8em; }
+.side .mini .bar.hp { height: 0.9em; }
+.name.out { opacity: 0.45; text-decoration: line-through; }

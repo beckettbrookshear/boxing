@@ -1,0 +1,141 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Swordplay rules test</title>
+<pre id="out">running…</pre>
+<script type="module">
+// Headless checks for 2-on-1, directional guards / parries, and ring-outs.
+const out = document.getElementById('out');
+try {
+const { Fighter } = await import('../js/game/fighter.js');
+const { Match, PLATFORM_EDGE } = await import('../js/game/match.js');
+const { AIController, DummyController } = await import('../js/game/controllers.js');
+const lines = [];
+let fails = 0;
+const check = (name, ok, extra = '') => { if (!ok) fails++; lines.push(`${ok ? 'ok  ' : 'FAIL'} ${name}${extra ? '  ' + extra : ''}`); };
+const seed = (n) => { let s = n; Math.random = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32); };
+const mk = (name, extra = {}) => new Fighter({ name, colors: {}, ...extra });
+
+// A script that feeds a fixed intent every step.
+class Script { constructor(intent = {}) { this.isHuman = false; this.intent = intent; } getIntent() { const i = { moveX: 0, moveY: 0, block: false, attack: null, slip: 0, ...this.intent }; this.intent = { ...this.intent, attack: null }; return i; } }
+
+function fightTo(m, until, maxT = 30) { let t = 0; while (!until(m) && t < maxT) { m.update(1 / 60); t += 1 / 60; } return t; }
+function setup(arena, ca, cb) {
+  const m = new Match({ fighters: [mk('A'), mk('B')], controllers: [ca, cb], arena, rounds: 1, roundTime: 99 });
+  const ev = []; m.on((e) => ev.push(e));
+  m.start(); fightTo(m, (m) => m.phase === 'fight');
+  return { m, ev };
+}
+
+// 1. Determinism across frame rates, both arenas, 1v1 and 2-on-1
+for (const arena of ['barrier', 'platform']) {
+  for (const three of [false, true]) {
+    const res = [30, 60, 144].map((fps) => {
+      seed(7);
+      const fs = three ? [mk('P1'), mk('Boss', { maxHp: 266, scale: 1.22, poise: 0.6, weight: 2 }), mk('P2')] : [mk('A'), mk('B')];
+      const cs = fs.map(() => new AIController('hard'));
+      const m = new Match({ fighters: fs, controllers: cs, teams: three ? [0, 1, 0] : null, arena, rounds: 3, roundTime: 30 });
+      m.start();
+      // Compare the state at the same simulation step (frames end at different steps).
+      let snap = null;
+      const step = m.step.bind(m);
+      m.step = (dt) => { step(dt); if (m.steps + 1 === 6000) snap = fs.map((f) => `${f.hp.toFixed(2)}@${f.pos.x.toFixed(2)},${f.pos.z.toFixed(2)}`).join(' ') + ` r${m.round}`; };
+      while (!snap) m.update(1 / fps);
+      return snap;
+    });
+    check(`same result at 30/60/144 fps (${arena}, ${three ? '2-on-1' : '1v1'})`, res.every((r) => r === res[0]), res[0]);
+  }
+}
+
+// 2. Full 2-on-1 matches finish, with sane state
+{
+  const tally = { over: 0, ringOut: 0, parry: 0, wrong: 0, partialKO: 0, nan: 0, team0: 0, team1: 0, draw: 0 };
+  for (let n = 0; n < 16; n++) {
+    seed(100 + n);
+    const fs = [mk('P1'), mk('Boss', { maxHp: 266, scale: 1.22, power: 1.12, poise: 0.6, weight: 2 }), mk('P2')];
+    const m = new Match({ fighters: fs, controllers: [new AIController('normal'), new AIController(['easy', 'normal', 'hard'][n % 3]), new AIController('normal')], teams: [0, 1, 0], arena: n % 2 ? 'platform' : 'barrier', rounds: 3, roundTime: 60 });
+    m.on((e) => { if (e.type === 'ringOut') tally.ringOut++; if (e.type === 'parry') tally.parry++; if (e.type === 'hit' && e.wrongGuard) tally.wrong++; if (e.type === 'ko' && e.partial) tally.partialKO++; });
+    m.start();
+    let t = 0;
+    while (m.phase !== 'over' && t < 600) { m.update(1 / 60); t += 1 / 60; if (fs.some((f) => !isFinite(f.pos.x + f.pos.z + f.vel.x + f.hp))) tally.nan++; }
+    if (m.phase === 'over') { tally.over++; if (m.result.team === 0) tally.team0++; else if (m.result.team === 1) tally.team1++; else tally.draw++; }
+  }
+  check('16 2-on-1 matches all finish', tally.over === 16, JSON.stringify(tally));
+  check('no NaN positions', tally.nan === 0);
+}
+
+// 3. 1v1 platform matches produce ring-outs
+{
+  let ringOuts = 0, over = 0;
+  for (let n = 0; n < 12; n++) {
+    seed(300 + n);
+    const m = new Match({ fighters: [mk('A'), mk('B')], controllers: [new AIController('hard'), new AIController('normal')], arena: 'platform', rounds: 3, roundTime: 60 });
+    m.on((e) => { if (e.type === 'ringOut') ringOuts++; });
+    m.start();
+    let t = 0;
+    while (m.phase !== 'over' && t < 600) { m.update(1 / 60); t += 1 / 60; }
+    if (m.phase === 'over') over++;
+  }
+  check('12 platform 1v1 matches finish', over === 12, `ring outs: ${ringOuts}`);
+}
+
+// 4. Parry: high guard raised just in time vs a jab
+{
+  const atk = new Script(), def = new Script({ block: true, guard: 'high' });
+  const { m, ev } = setup('barrier', atk, def);
+  m.f[0].pos = { x: -0.6, z: 0 }; m.f[1].pos = { x: 0.6, z: 0 }; m.f[0].yaw = Math.PI / 2;
+  def.intent.block = false; fightTo(m, () => false, 0.1);
+  atk.intent.attack = 'jab';
+  // raise the guard ~0.05 s before the jab lands (windup 0.07)
+  m.update(1 / 60); def.intent.block = true;
+  fightTo(m, () => ev.some((e) => e.type === 'parry' || e.type === 'hit' || e.type === 'block'), 1);
+  const e = ev.find((e) => e.type === 'parry' || e.type === 'hit' || e.type === 'block');
+  check('right guard, just in time = parry', e && e.type === 'parry', e && e.type);
+  check('parried attacker is staggered', m.f[0].state === 'hitstun');
+}
+
+// 5. Held guard (not a parry) on the right line = block; wrong line = hit
+for (const [guard, punch, want] of [['high', 'jab', 'block'], ['low', 'jab', 'hit'], ['side', 'hook', 'block'], ['high', 'hook', 'hit'], ['low', 'upper', 'block'], ['side', 'upper', 'hit']]) {
+  const atk = new Script(), def = new Script({ block: true, guard });
+  const { m, ev } = setup('barrier', atk, def);
+  m.f[0].pos = { x: -0.5, z: 0 }; m.f[1].pos = { x: 0.5, z: 0 }; m.f[0].yaw = Math.PI / 2;
+  fightTo(m, () => false, 0.5); // guard has been up a while: no parry
+  atk.intent.attack = punch;
+  fightTo(m, () => ev.some((e) => ['parry', 'hit', 'block'].includes(e.type)), 1);
+  const e = ev.find((e) => ['parry', 'hit', 'block'].includes(e.type));
+  check(`${guard} guard vs ${punch} = ${want}`, e && e.type === want, e && `${e.type}${e.wrongGuard ? ' (wrong guard)' : ''}`);
+}
+
+// 6. Can't walk off a platform; can be knocked off
+{
+  const walker = new Script({ moveY: -1 }); // back away from the opponent, toward the edge
+  const { m } = setup('platform', walker, new DummyController());
+  m.f[0].pos = { x: -3.8, z: 0 }; m.f[1].pos = { x: 0, z: 0 };
+  fightTo(m, () => false, 3);
+  check('walking backward stops at the edge', m.f[0].state !== 'fall' && Math.abs(m.f[0].pos.x) <= PLATFORM_EDGE + 1e-6, `x=${m.f[0].pos.x.toFixed(3)} state=${m.f[0].state}`);
+
+  const { m: m2, ev } = setup('platform', new Script(), new DummyController());
+  const f = m2.f[0];
+  f.pos = { x: -4.0, z: 0 }; f.setState('hitstun'); f.stunTime = 0.6; f.vel = { x: -4, z: 0 };
+  fightTo(m2, (m) => m.phase === 'roundEnd', 6);
+  check('knocked over the edge = ring out, round to the other side', ev.some((e) => e.type === 'ringOut') && m2.roundLog[0]?.how === 'Ring Out' && m2.roundLog[0]?.winner === 1, JSON.stringify(m2.roundLog[0]));
+  check('fallen fighter is out', f.state === 'out' || f.state === 'resetting' || m2.phase === 'roundEnd');
+}
+
+// 7. 2-on-1: one player K.O.'d, partner fights on; both down = boss takes the round
+{
+  const fs = [mk('P1'), mk('Boss', { maxHp: 266 }), mk('P2')];
+  const m = new Match({ fighters: fs, controllers: [new DummyController(), new DummyController(), new DummyController()], teams: [0, 1, 0], rounds: 3 });
+  const ev = []; m.on((e) => ev.push(e));
+  m.start(); fightTo(m, (m) => m.phase === 'fight');
+  m.knockout(fs[0], fs[1]);
+  check('first player down: round continues', m.phase === 'fight' && ev.some((e) => e.type === 'down' && e.fighter === fs[0]));
+  m.knockout(fs[2], fs[1]);
+  fightTo(m, (m) => m.phase === 'roundEnd', 10);
+  check('both players down: boss takes the round', m.roundLog[0]?.winner === 1, JSON.stringify(m.roundLog[0]));
+  fightTo(m, (m) => m.phase === 'fight', 8);
+  check('next round: everyone back up', fs.every((f) => f.state === 'idle' && f.hp === f.maxHp), fs.map((f) => f.state).join(','));
+}
+
+out.textContent = (fails ? `FAILED ${fails}\n` : 'OK\n') + lines.join('\n');
+} catch (err) { out.textContent = 'ERROR ' + err.stack; }
+</script>

@@ -135,11 +135,17 @@ Either player can pause with Menu or Esc.
   taking any damage for a **Perfect**.
 - **Stamina:** every punch costs stamina. A tired fighter moves slower and hits softer.
 - **Counters:** hitting someone while they are winding up or recovering does 1.5× damage.
-- **Blocking:** absorbs most damage but drains stamina. Run out of stamina and your guard breaks.
-  Uppercuts get through a guard the most.
+- **Blocking and guards:** absorbs most damage but drains stamina. Run out of stamina and your
+  guard breaks. Every punch comes in on a line: jabs and crosses **high**, hooks from the **side**,
+  uppercuts **low**. Hold block for a high guard, or tilt the stick (left/right = side, down = low);
+  the wrong guard doesn't stop the punch. Raise the right guard just before it lands to **PARRY**:
+  no damage, and the attacker is left wide open.
 - **Slips:** a well-timed LB/RB slip dodges a punch entirely.
-- **The arena:** a glowing energy barrier surrounds the floor. Get pinned against it and you can't
-  back away.
+- **The arena** (Arena on the Boxing menu): **Platform** has no walls. Knock your opponent off the
+  edge for a **RING OUT**; the more hurt a fighter is, the farther punches send them. **Barrier**
+  surrounds the floor with a glowing energy wall instead.
+- **2 Players vs Boss:** in 2 Players vs CPU, set **Opponents** to **1 Big CPU Boss** to team up
+  against one huge, heavy CPU boxer with almost twice the health.
 
 There are 3 roster fighters with different strengths, and options for the number of rounds and
 the round time (30, 60 or 99 seconds). CPU boxers are extremely easy: slow to react, they throw one

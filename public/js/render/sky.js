@@ -180,25 +180,77 @@ export class SkyScene {
     parts.flame = flame;
   }
 
+  // Fighter jet: a pointed, smooth fuselage, bubble canopy, swept wings, twin canted
+  // tails and two engines with afterburners. About the same size as the old plane.
   buildPlaneBody(add, parts, { body, white, dark, glass }) {
-    const root = parts.root;
-    add(new THREE.BoxGeometry(1.1, 1.1, 4.6), body, 0, 0, 0);                 // fuselage
-    add(new THREE.BoxGeometry(0.9, 0.9, 0.6), white, 0, 0, 2.5);              // nose
-    add(new THREE.BoxGeometry(0.8, 0.55, 1.2), glass, 0, 0.75, 0.6);          // cockpit
-    add(new THREE.BoxGeometry(6.4, 0.18, 1.5), body, 0, -0.15, 0.4);          // wings
-    add(new THREE.BoxGeometry(1.2, 0.2, 1.4), white, -2.8, -0.12, 0.4);       // wing tips
-    add(new THREE.BoxGeometry(1.2, 0.2, 1.4), white, 2.8, -0.12, 0.4);
-    add(new THREE.BoxGeometry(2.6, 0.14, 0.9), body, 0, 0.1, -2.1);           // tailplane
-    add(new THREE.BoxGeometry(0.16, 1.3, 1.0), white, 0, 0.75, -2.1);         // fin
-    const prop = new THREE.Group();
-    prop.position.set(0, 0, 2.86);
-    root.add(prop);
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.4, 0.08), dark);
-    prop.add(blade);
-    const blade2 = blade.clone();
-    blade2.rotation.z = Math.PI / 2;
-    prop.add(blade2);
-    parts.prop = prop;
+    body.flatShading = false;
+    body.metalness = 0.35;
+    body.roughness = 0.35;
+    const along = (geo) => geo.rotateX(Math.PI / 2);                          // cylinder axis along z
+    // A flat plate from an outline of [x, z] points (seen from above), `t` thick.
+    const plate = (pts, t) => {
+      const s = new THREE.Shape(pts.map(([x, z]) => new THREE.Vector2(x, z)));
+      const geo = new THREE.ExtrudeGeometry(s, { depth: t, bevelEnabled: false });
+      return geo.rotateX(Math.PI / 2).translate(0, t / 2, 0);                  // shape y -> z
+    };
+    // The same plate on both sides (mirroring the outline keeps the faces lit correctly)
+    const pair = (pts, t, mat, y) => {
+      add(plate(pts, t), mat, 0, y, 0);
+      add(plate(pts.map(([x, z]) => [-x, z]), t), mat, 0, y, 0);
+    };
+    const gunmetal = new THREE.MeshStandardMaterial({ color: 0x3a3e44, roughness: 0.4, metalness: 0.7 });
+
+    // Fuselage: wide at the engines, tapering forward into a long needle nose.
+    const fus = add(along(new THREE.CylinderGeometry(0.42, 0.56, 4.4, 16)), body, 0, 0, -0.4);
+    fus.scale.set(1.15, 0.78, 1);
+    const nose = add(along(new THREE.CylinderGeometry(0.06, 0.42, 2.1, 16)), body, 0, 0, 2.85);
+    nose.scale.set(1.15, 0.78, 1);
+    add(along(new THREE.ConeGeometry(0.06, 0.35, 8)), dark, 0, 0, 4.05);      // pitot tip
+    // Bubble canopy with a dark frame behind it
+    const canopy = add(new THREE.SphereGeometry(0.34, 16, 10), glass, 0, 0.33, 1.75);
+    canopy.scale.set(1, 0.85, 2.6);
+    const spine = add(new THREE.SphereGeometry(0.3, 12, 8), body, 0, 0.28, 0.3);
+    spine.scale.set(1.1, 0.7, 3.2);
+    // Air intakes on each side, under the wing roots
+    for (const s of [-1, 1]) {
+      const intake = add(new THREE.BoxGeometry(0.34, 0.5, 1.6), body, s * 0.58, -0.06, 0.35);
+      intake.rotation.y = s * 0.06;
+      add(new THREE.BoxGeometry(0.3, 0.42, 0.05), dark, s * 0.6, -0.06, 1.16);
+    }
+
+    // Swept main wings, with a white band near each tip
+    pair([[0.45, 1.3], [3.05, -1.25], [3.05, -1.9], [0.45, -2.1]], 0.12, body, -0.08);
+    pair([[2.25, -0.5], [2.6, -0.85], [2.6, -1.85], [2.25, -1.9]], 0.13, white, -0.08);
+    // Wingtip missiles
+    for (const s of [-1, 1]) {
+      add(along(new THREE.CylinderGeometry(0.07, 0.07, 1.5, 8)), white, s * 3.12, -0.08, -1.2);
+      add(along(new THREE.ConeGeometry(0.07, 0.25, 8)), gunmetal, s * 3.12, -0.08, -0.33);
+    }
+    // Tailplanes
+    pair([[0.5, -2.0], [1.75, -2.95], [1.75, -3.25], [0.5, -3.0]], 0.09, body, -0.1);
+    // Twin tails, leaning outward
+    const finGeo = plate([[0, -1.2], [1.35, -2.4], [1.35, -2.85], [0, -2.95]], 0.08)
+      .rotateZ(Math.PI / 2);                                                  // stand it up (x -> y)
+    for (const s of [-1, 1]) {
+      const fin = add(finGeo, white, s * 0.42, 0.25, 0);
+      fin.rotation.z = -s * 0.32;
+    }
+
+    // Two engine nozzles with afterburner flames
+    const flameMat = new THREE.MeshBasicMaterial({ color: 0xffb040, transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending });
+    const coreMat = new THREE.MeshBasicMaterial({ color: 0x9fd0ff, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending });
+    parts.jetFlames = [];
+    for (const s of [-1, 1]) {
+      add(along(new THREE.CylinderGeometry(0.24, 0.2, 0.55, 14, 1, true)), gunmetal, s * 0.27, -0.02, -2.75);
+      add(new THREE.CircleGeometry(0.2, 14).rotateY(Math.PI), dark, s * 0.27, -0.02, -2.95);
+      const flame = new THREE.Group();
+      flame.position.set(s * 0.27, -0.02, -3.0);
+      parts.root.add(flame);
+      // Cones pointing backward from the nozzle (their base sits at the nozzle)
+      add(along(new THREE.ConeGeometry(0.19, 1.4, 12)).rotateX(Math.PI).translate(0, 0, -0.7), flameMat, 0, 0, 0, flame);
+      add(along(new THREE.ConeGeometry(0.1, 0.7, 10)).rotateX(Math.PI).translate(0, 0, -0.35), coreMat, 0, 0, 0, flame);
+      parts.jetFlames.push(flame);
+    }
   }
 
   tagTexture(text, color) {
@@ -323,7 +375,11 @@ export class SkyScene {
       // Nose is +z, so pitching up is a negative x rotation; +z rotation lifts the
       // left wing (+x), which is a bank to the right.
       m.root.rotation.set(-p.pitch, p.yaw, p.roll);
-      if (m.prop) m.prop.rotation.z += dt * 40;
+      if (m.jetFlames) {
+        // Afterburners: short glow when cruising, long and flickering while boosting
+        const len = (p.boosting ? 1.5 : 0.45) * (0.9 + Math.random() * 0.2);
+        for (const fl of m.jetFlames) { fl.scale.set(1, 1, len); fl.visible = p.alive; }
+      }
       if (m.rotors) m.rotors.forEach((r, k) => { r.rotation.y += dt * (k % 3 ? -45 : 45); });
       if (m.flame) {
         // Flicker, and roar longer while boosting

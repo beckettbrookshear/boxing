@@ -56,7 +56,7 @@ const customDef = () => ({
 const SETTINGS_KEY = 'blockbrawl.settings';
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') || {}; } catch { saved = {}; }
-const settings = Object.assign({ mode: '1vCPU', rounds: 3, roundTime: 60, opponent: 0, fighter: -1, fighter2: 0, kills: 5, airTime: 180, craft: 'plane', craft2: 'plane' }, saved);
+const settings = Object.assign({ mode: '1vCPU', rounds: 3, roundTime: 60, opponent: 0, fighter: -1, fighter2: 0, kills: 5, airTime: 180, craft: 'plane', craft2: 'plane', arena: 'platform', foes: 'crew' }, saved);
 // Older saves had players: 1 / 2 instead of a mode.
 if (!MODES.includes(settings.mode)) settings.mode = saved.players === 2 ? '1v1' : '1vCPU';
 const validFighter = (i) => i >= -1 && i < OPPONENTS.length;
@@ -69,6 +69,10 @@ if (![30, 60, 99].includes(settings.roundTime)) settings.roundTime = 60;
 if (![3, 5, 10].includes(settings.kills)) settings.kills = 5;
 if (![120, 180, 300].includes(settings.airTime)) settings.airTime = 180;
 for (const k of ['craft', 'craft2']) if (!CRAFTS[settings[k]]) settings[k] = 'plane';
+// arena: 'platform' (no walls: knock them off the edge for a RING OUT) or 'barrier'.
+if (!['platform', 'barrier'].includes(settings.arena)) settings.arena = 'platform';
+// foes (Boxing, 2 Players vs CPU): 'crew' = the whole CPU roster, 'boss' = one big CPU boss.
+if (!['crew', 'boss'].includes(settings.foes)) settings.foes = 'crew';
 const saveSettings = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 const cycle = (arr, cur, d) => arr[(arr.indexOf(cur) + d + arr.length) % arr.length];
 // -1 is your custom fighter; 0..n are the roster.
@@ -127,7 +131,7 @@ function createRenderer() {
     document.getElementById('fatal').classList.remove('hidden');
     throw err;
   }
-  if (app.match) renderer.setFighters(...app.match.f);
+  if (app.match) { renderer.setFighters(...app.match.f); renderer.setArena(app.match.arena); }
   // The sky draws through the tier's WebGL renderer, so rebuild it too.
   if (app.air) {
     if (app.sky) app.sky.dispose();
@@ -146,6 +150,12 @@ function syncTier() { if (rendererTier !== wantedTier()) createRenderer(); }
 const human = new HumanController(input);               // 1 player: any device
 const versus = [new HumanController(input, 0), new HumanController(input, 1)]; // 2 players
 const cpu = () => new AIController(CPU_LEVEL);
+
+// The CPU boss in 2 Players vs Boss: bigger, heavier, and much more health.
+// Tuning: poise = stagger time when hit; weight = extra heft on top of size
+// (harder to knock off a platform).
+const BOSS_HP = 1.9, BOSS_POWER = 1.12, BOSS_SCALE = 1.22, BOSS_POISE = 0.6, BOSS_WEIGHT = 2;
+const bossFight = () => app.mode === '2vCPU' && settings.foes === 'boss';
 
 // ================================================================== BOXING
 // A CPU boxer: the roster fighter, hitting softer. `twin` renames a mirror match.
@@ -171,6 +181,19 @@ function makeMatch(demo) {
     const b = fighterDef(settings.fighter2);
     fighters = [new Fighter(fighterDef(settings.fighter)), new Fighter(same ? { ...b, name: `${b.name} II`, colors: { ...b.colors, trunks: 0x1a1a1a, gloves: 0xd8a400 } } : b)];
     controllers = versus;
+  } else if (settings.foes === 'boss') {
+    // 2 players vs one big CPU boss: [P1, boss, P2], teams [0, 1, 0].
+    const p1 = new Fighter(fighterDef(settings.fighter));
+    const p2def = fighterDef(settings.fighter2);
+    const p2 = new Fighter(settings.fighter2 === settings.fighter ? { ...p2def, name: `${p2def.name} II`, colors: { ...p2def.colors, trunks: 0x10a0a0, gloves: 0x10a0a0 } } : p2def);
+    const bDef = cpuDef(OPPONENTS[settings.opponent]);
+    const boss = new Fighter({
+      ...bDef, name: `BOSS ${bDef.name}`, maxHp: 140 * BOSS_HP, scale: BOSS_SCALE, poise: BOSS_POISE, weight: BOSS_WEIGHT,
+      power: (bDef.power || 1) * BOSS_POWER,
+    });
+    fighters = [p1, boss, p2];
+    teams = [0, 1, 0];
+    controllers = [versus[0], cpu(), versus[1]];
   } else {
     // 2 players vs the whole roster. Order [P1, CPU, P2, CPU, CPU] keeps f[0] and
     // f[1] opponents (the HUD's two sides and the camera use them).
@@ -183,12 +206,13 @@ function makeMatch(demo) {
     controllers = [versus[0], cpu(), versus[1], cpu(), cpu()];
   }
   const m = new Match({
-    fighters, controllers, teams,
+    fighters, controllers, teams, arena: settings.arena,
     rounds: demo ? 3 : settings.rounds,
     roundTime: demo ? 45 : settings.roundTime,
     demo,
   });
   renderer.setFighters(...fighters);
+  renderer.setArena(m.arena);
   m.on((e) => renderer.effect(e));
   if (!demo) {
     m.on(onMatchEvent);
@@ -200,11 +224,12 @@ function makeMatch(demo) {
 
 // What each HUD side is called: a fighter's name in 1-on-1, the team in team fights.
 function sideLabels(m) {
-  if (app.mode === '2vCPU') return ['PLAYERS', 'CPUs'];
+  if (app.mode === '2vCPU') return ['PLAYERS', m.handicap ? m.f[1].name : 'CPUs'];
   if (app.mode === '1v1') return [`P1 · ${m.f[0].name}`, `${m.f[1].name} · P2`];
   return [m.f[0].name, m.f[1].name];
 }
-const teamTitle = (m, team) => (app.mode === '2vCPU' ? ['PLAYERS', 'CPUs'][team] : m.members(team)[0].name.toUpperCase());
+const teamTitle = (m, team) => (app.mode === '2vCPU' && !(m.handicap && team === 1) ? ['PLAYERS', 'CPUs'][team] : m.members(team)[0].name.toUpperCase());
+const pluralTeam = (m, team) => app.mode === '2vCPU' && !(m.handicap && team === 1);
 
 function onMatchEvent(e, m) {
   const side = (f) => m.teamOf(f); // 0 = left HUD, 1 = right
@@ -249,6 +274,7 @@ function onMatchEvent(e, m) {
       }
       sound.punch(Math.min(1.5, strength));
       if (e.counter) { ui.popup('COUNTER!', side(e.attacker), 'counter'); sound.cheer(0.5); }
+      else if (e.wrongGuard) ui.popup('WRONG GUARD!', side(e.defender));
       feel(e.defender, 0.4 + strength * 0.4, 0.6, 140 + strength * 60);
       feel(e.attacker, 0.1, 0.3 + strength * 0.2, 60);
       break;
@@ -258,6 +284,22 @@ function onMatchEvent(e, m) {
       if (e.guardBreak) ui.popup('GUARD BREAK!', side(e.attacker), 'counter');
       feel(e.defender, 0.05, 0.25, 50);
       break;
+    case 'parry':
+      sound.block();
+      sound.cheer(0.7);
+      ui.popup('PARRY!', side(e.defender), 'counter');
+      feel(e.defender, 0.2, 0.7, 120);
+      feel(e.attacker, 0.5, 0.3, 200);
+      break;
+    case 'ringOut':
+      // Knocked off the platform. The last one off a side also gets a 'ko' (below).
+      sound.whoosh();
+      sound.cheer(e.final ? 2 : 1.2);
+      if (!e.final) {
+        ui.popup('RING OUT!', side(e.fighter), 'counter');
+        feel(e.fighter, 1, 0.6, 500);
+      }
+      break;
     case 'whiff': sound.whoosh(); break;
     case 'slipped':
       sound.whoosh();
@@ -266,6 +308,7 @@ function onMatchEvent(e, m) {
     case 'tenSeconds': ui.popup('10 SECONDS', 2); break;
     case 'down':
       // A team fight: one fighter is out, but their side fights on.
+      if (e.ringOut) break; // 'ringOut' already showed it
       ui.popup(`${e.fighter.name.toUpperCase()} IS DOWN!`, side(e.fighter), 'counter');
       sound.cheer(1.3);
       feel(e.fighter, 1, 1, 450);
@@ -273,7 +316,7 @@ function onMatchEvent(e, m) {
       feel(e.by, 0.2, 0.4, 200);
       break;
     case 'ko':
-      ui.flash('K.O.!', e.perfect ? 'PERFECT!' : '', 2300, 'ko');
+      ui.flash(e.ringOut ? 'RING OUT!' : 'K.O.!', e.perfect ? 'PERFECT!' : '', 2300, 'ko');
       sound.bell(3);
       sound.cheer(2);
       // Knocked to the ground: a heavy hit, then a second thud as the body
@@ -289,8 +332,10 @@ function onMatchEvent(e, m) {
     case 'roundEnd': {
       const score = `${e.wins[0]} – ${e.wins[1]}`;
       const who = e.team >= 0 ? teamTitle(m, e.team) : '';
-      const title = e.team < 0 ? 'DRAW ROUND' : e.matchOver ? `${who} WIN${app.mode === '2vCPU' ? '' : 'S'}!` : `${who} TAKE${app.mode === '2vCPU' ? '' : 'S'} ROUND ${e.round}`;
-      ui.flash(title, e.perfect ? `Perfect! · ${score}` : score, 2700);
+      const s = e.team >= 0 && pluralTeam(m, e.team) ? '' : 'S';
+      const title = e.team < 0 ? 'DRAW ROUND' : e.matchOver ? `${who} WIN${s}!` : `${who} TAKE${s} ROUND ${e.round}`;
+      const how = e.how === 'Ring Out' ? 'Ring out · ' : '';
+      ui.flash(title, e.perfect ? `Perfect! · ${how}${score}` : how + score, 2700);
       if (e.team >= 0) sound.cheer(1.2);
       break;
     }
@@ -380,6 +425,12 @@ const craftItem = (label, key) => ({
   left: () => { settings[key] = cycle(CRAFT_IDS, settings[key], -1); saveSettings(); },
   right: () => { settings[key] = cycle(CRAFT_IDS, settings[key], 1); saveSettings(); },
 });
+function setArena() {
+  settings.arena = settings.arena === 'platform' ? 'barrier' : 'platform';
+  saveSettings();
+  // Show it right away in the menu's demo fight.
+  if (app.screen === 'title' && app.match && app.match.demo) app.match = makeMatch(true);
+}
 const backItem = { label: '◀ Back to Games', action: () => openMenu('pick') };
 
 const MENUS = {
@@ -404,7 +455,15 @@ const MENUS = {
         label: () => `Opponent: ${esc(OPPONENTS[settings.opponent].name)} ${moveTag(OPPONENTS[settings.opponent])}`,
         left: () => { settings.opponent = (settings.opponent + OPPONENTS.length - 1) % OPPONENTS.length; saveSettings(); },
         right: () => { settings.opponent = (settings.opponent + 1) % OPPONENTS.length; saveSettings(); } },
-      { show: () => settings.mode === '2vCPU', label: () => `Opponents: ${OPPONENTS.map((o) => esc(o.name.split(' ')[0])).join(', ')} (CPU)` },
+      { show: () => settings.mode === '2vCPU',
+        label: () => (settings.foes === 'boss' ? 'Opponents: 1 Big CPU Boss' : `Opponents: ${OPPONENTS.map((o) => esc(o.name.split(' ')[0])).join(', ')} (CPU)`),
+        left: () => { settings.foes = settings.foes === 'boss' ? 'crew' : 'boss'; saveSettings(); syncTitleItems(); },
+        right: () => { settings.foes = settings.foes === 'boss' ? 'crew' : 'boss'; saveSettings(); syncTitleItems(); } },
+      { show: () => settings.mode === '2vCPU' && settings.foes === 'boss',
+        label: () => `Boss: ${esc(OPPONENTS[settings.opponent].name)} ${moveTag(OPPONENTS[settings.opponent])}`,
+        left: () => { settings.opponent = (settings.opponent + OPPONENTS.length - 1) % OPPONENTS.length; saveSettings(); },
+        right: () => { settings.opponent = (settings.opponent + 1) % OPPONENTS.length; saveSettings(); } },
+      { label: () => `Arena: ${settings.arena === 'platform' ? 'Platform (ring-outs)' : 'Barrier (walled in)'}`, left: setArena, right: setArena },
       { label: 'Create Fighter', action: () => goto('create') },
       { label: () => (settings.rounds === 1 ? 'Rounds: 1' : `Rounds: Best of ${settings.rounds}`),
         left: () => { settings.rounds = cycle(ROUNDS, settings.rounds, -1); saveSettings(); },
@@ -580,6 +639,7 @@ function startPreview() {
   app.previewCtl = new PreviewController();
   const m = new Match({ fighters: [a, b], controllers: [app.previewCtl, new DummyController()], rounds: 1, roundTime: 99999, demo: true });
   renderer.setFighters(a, b);
+  renderer.setArena(m.arena); // walled in, so the power-move test never knocks the partner off
   m.on((e) => {
     renderer.effect(e);
     if (e.type === 'powerStart') sound.powerUp();
