@@ -1,0 +1,91 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Army 2-player / walking test</title>
+<pre id="out">running…</pre>
+<script type="module">
+// Headless checks for game/army.js: walking, the tower, getting hurt and
+// respawning, 2-player controls, and whole battles running to the end.
+const out = document.getElementById('out');
+try {
+const { ArmyGame, TOWER, SNIPER, FIELD, DOWN_TIME } = await import('../js/game/army.js');
+const { KEYMAPS } = await import('../js/input.js');
+const lines = [];
+let fails = 0;
+const check = (name, ok, extra = '') => { if (!ok) fails++; lines.push(`${ok ? 'ok  ' : 'FAIL'} ${name}${extra ? '  ' + extra : ''}`); };
+const seed = (n) => { let s = n; Math.random = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32); };
+const blank = () => ({ moveX: 0, moveY: 0, block: false, fireHeld: false, jab: false, cross: false, hook: false, upper: false, power: false, slipL: false, slipR: false, pause: false, camToggle: false, confirm: false, back: false, anyPress: false, disconnected: false });
+// A fake Input: two players sharing the keyboard (left / right halves).
+const fakeInput = () => ({ keys: new Set(), pads: [], state: blank(), players: [blank(), blank()],
+  slots: [{ label: KEYMAPS.left.label, pad: null }, { label: KEYMAPS.right.label, pad: null }] });
+const run = (g, t, each) => { for (let i = 0; i < t * 60; i++) { if (each) each(g); g.update(1 / 60); } };
+
+// 1. Two snipers start on the tower
+seed(1);
+let inp = fakeInput();
+let g = new ArmyGame({ input: inp, players: 2 });
+check('2 players = 2 snipers on the tower', g.snipers.length === 2 && g.snipers.every((s) => s.y === TOWER.floor), g.snipers.map((s) => `${s.x},${s.y},${s.z}`).join(' '));
+check('left / right keyboard schemes', g.scheme(g.snipers[0]) === 'left' && g.scheme(g.snipers[1]) === 'right' && g.usesMouse(g.snipers[0]) && !g.usesMouse(g.snipers[1]));
+
+// 2. Walking forward stops at the sandbags; backward walks off and falls; under the tower climbs
+inp.keys.add('KeyW'); run(g, 1.5); inp.keys.delete('KeyW');
+const p1 = g.snipers[0];
+check('sandbags stop you walking off the front', p1.y === TOWER.floor && p1.z >= TOWER.z - TOWER.hd, `z=${p1.z.toFixed(2)} y=${p1.y.toFixed(2)}`);
+inp.keys.add('KeyS'); run(g, 1.5); inp.keys.delete('KeyS');
+check('walking off the back: fall to the ground', p1.y === 0 && p1.z > TOWER.z + TOWER.hd, `z=${p1.z.toFixed(2)} y=${p1.y.toFixed(2)}`);
+inp.keys.add('KeyW'); run(g, 1.0); inp.keys.delete('KeyW');
+run(g, 2.5);
+check('walk under the tower: climb the ladder back up', Math.abs(p1.y - TOWER.floor) < 1e-6, `z=${p1.z.toFixed(2)} y=${p1.y.toFixed(2)}`);
+
+// 3. Player 2 (right keys): arrows walk, J / L turn
+const p2 = g.snipers[1], yaw0 = p2.yaw;
+inp.keys.add('KeyL'); run(g, 0.5); inp.keys.delete('KeyL');
+check('player 2 turns with L', p2.yaw > yaw0 + 0.2, `yaw ${yaw0.toFixed(2)} -> ${p2.yaw.toFixed(2)}`);
+const x0 = p2.x;
+inp.keys.add('ArrowRight'); run(g, 0.3); inp.keys.delete('ArrowRight');
+check('player 2 walks with the arrows, player 1 stays put', Math.abs(p2.x - x0) > 0.3 && Math.abs(p1.x - p1.x) < 1e-9, `dx=${(p2.x - x0).toFixed(2)}`);
+// Turn all the way around (no limit)
+inp.keys.add('KeyL'); run(g, 3); inp.keys.delete('KeyL');
+check('can turn all the way around', isFinite(p2.yaw) && Math.abs(p2.yaw) <= Math.PI + 1e-9);
+
+// 4. Shooting: player 2 fires with O; ammo and stats are per player
+const before = p2.ammo[p2.gun];
+inp.keys.add('KeyO'); run(g, 1 / 60); inp.keys.delete('KeyO'); run(g, 0.2);
+check('player 2 shoots with O (own ammo)', p2.ammo[p2.gun] === before - 1 && p1.ammo[p1.gun] === 5 && p2.stats.shots === 1 && p1.stats.shots === 0, `${before} -> ${p2.ammo[p2.gun]}`);
+
+// 5. Hurt, down, back on the tower
+p1.x = 0; p1.z = -20; p1.y = 0;
+g.hurtSniper(p1, 60);
+check('hurt but standing', p1.alive && p1.hp === 40);
+g.hurtSniper(p1, 60);
+check('down at 0 health', !p1.alive && p1.downT > 0 && p1.stats.downs === 1);
+run(g, DOWN_TIME + 0.2);
+check('back on the tower, healed', p1.alive && p1.hp === p1.maxHp && p1.y === TOWER.floor && Math.abs(p1.z - SNIPER.z) < 1e-9, `y=${p1.y} hp=${p1.hp}`);
+
+// 6. Enemy soldiers shoot a sniper standing near them
+{
+  seed(5);
+  const g2 = new ArmyGame({ input: fakeInput(), players: 2 });
+  const s = g2.snipers[0];
+  let hurt = 0; g2.on((e) => { if (e.type === 'hurt' && e.sniper === s) hurt++; });
+  run(g2, 3);
+  const foe = g2.spawn(1, 'rifle'); foe.z = -10; foe.x = 0;
+  g2.units = [foe]; g2.queue = []; // just this one enemy
+  Object.assign(s, { x: 0, z: -2, y: 0 });
+  run(g2, 6, () => { g2.units = g2.units.filter((u) => u === foe); g2.queue = []; if (s.alive) { s.x = 0; s.z = -2; s.y = 0; } foe.z = -10; });
+  check('enemies shoot at a sniper in range', hurt > 0, `hits: ${hurt}`);
+}
+
+// 7. Whole battles run to the end: 1 player, 2 players, and the menu demo
+for (const [label, opts] of [['1 player', { players: 1 }], ['2 players', { players: 2 }], ['demo', { demo: true }]]) {
+  seed(42);
+  const gg = new ArmyGame({ input: opts.demo ? null : fakeInput(), ...opts });
+  let t = 0, nan = false;
+  while (!gg.over && t < 900) { gg.update(1 / 30); t += 1 / 30; for (const s of gg.snipers) if (!isFinite(s.x + s.y + s.z + s.yaw + s.pitch)) nan = true; }
+  check(`${label}: battle finishes`, gg.over, `${gg.phase} after ${t.toFixed(0)}s, wave ${gg.wave}, kills ${gg.stats.kills}`);
+  check(`${label}: no NaN`, !nan);
+  if (!opts.demo) check(`${label}: result has a row per player`, gg.result && gg.result.players.length === (opts.players || 1));
+}
+
+out.textContent = (fails ? `FAILED ${fails}\n` : 'OK\n') + lines.join('\n');
+} catch (err) { out.textContent = 'ERROR ' + err.stack; }
+</script>
