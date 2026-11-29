@@ -8,6 +8,7 @@
 // Arenas: 'barrier' (an energy wall keeps everyone in) or 'platform' (no wall:
 // get knocked off the edge and you're out of the round: a RING OUT).
 import { MOVES, lineOf, PARRY_WINDOW } from './fighter.js';
+import { WeaponSystem } from './weapons.js';
 
 export const ARENA_HALF = 3.55;    // playable half-width inside the arena barrier
 export const PLATFORM_EDGE = 4.35; // platform arena: past this, you fall
@@ -42,7 +43,8 @@ class IntentLatch {
 
 export class Match {
   // rounds: "best of" this many (3 = first to win 2 rounds).
-  constructor({ fighters, controllers, teams = null, arena = 'barrier', rounds = 3, roundTime = 60, demo = false }) {
+  // weapons: drop weapon pickups into the arena (game/weapons.js); match.weapons is null without them.
+  constructor({ fighters, controllers, teams = null, arena = 'barrier', rounds = 3, roundTime = 60, demo = false, weapons = false }) {
     this.f = fighters;
     this.c = controllers;
     this.teams = teams || fighters.map((_, i) => i % 2);
@@ -61,6 +63,7 @@ export class Match {
     this.latch = fighters.map(() => new IntentLatch());
     this.targets = fighters.map(() => null);
     this.retargetT = fighters.map(() => 0);
+    this.weapons = weapons ? new WeaponSystem(this) : null;
   }
 
   get handicap() { return this.f.length > 2; }
@@ -198,6 +201,7 @@ export class Match {
       if (!wasOut && f.state === 'out') this.eliminated(f);
     });
     this.constrain();
+    if (this.weapons) this.weapons.step(dt);
 
     if (this.phase === 'fight' && this.clock <= 0) { this.clock = 0; this.timeUp(); }
   }

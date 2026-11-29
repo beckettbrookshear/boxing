@@ -1,6 +1,6 @@
-# Block Brawl Boxing
+# Block Brawlers
 
-A 3D arcade boxing game built to be played with an **Xbox controller**. It runs in a web browser
+A 3D arcade fighting game built to be played with an **Xbox controller**. It runs in a web browser
 (including Microsoft Edge on the Xbox itself), is served by a tiny server, and is set up so it can
 be packaged as an installable app later.
 
@@ -76,7 +76,6 @@ A controller plugged into a PC (USB or Bluetooth) works the same way in Edge or 
 | Power move (meter full) | RS (click the right stick) | U |
 | Switch camera | View | C |
 | Pause | Menu | Esc |
-| Get up after a knockdown | Mash punch buttons | Mash J/K/L/I |
 
 Hit-landed rumble works on controllers that support it.
 
@@ -102,22 +101,26 @@ Either player can pause with Menu or Esc.
 
 ## How the fight works
 
-- **Stamina:** every punch costs stamina. A tired boxer moves slower and hits softer.
+- **Rounds:** each fight is best of 3 rounds (1, 3 or 5 on the title menu). Every round starts
+  on full health; the power meter carries over.
+- **K.O.:** empty your opponent's health bar to win the round. If the clock runs out, whoever has
+  more health left takes it (an exact tie gives both fighters the round). Win a round without
+  taking any damage for a **Perfect**.
+- **Stamina:** every punch costs stamina. A tired fighter moves slower and hits softer.
 - **Counters:** hitting someone while they are winding up or recovering does 1.5× damage.
 - **Blocking:** absorbs most damage but drains stamina. Run out of stamina and your guard breaks.
   Uppercuts get through a guard the most.
 - **Slips:** a well-timed LB/RB slip dodges a punch entirely.
-- **Knockdowns:** a 10-count. Mash buttons to get up, and each knockdown makes it harder. Three
-  knockdowns in one round is a TKO.
-- **Scoring:** 10-point-must per round (more damage wins the round, and each knockdown costs a point).
+- **The arena:** a glowing energy barrier surrounds the floor. Get pinned against it and you can't
+  back away.
 
 There are 3 opponents with different strengths, 3 difficulty levels, and options for the number of
-rounds and the round length.
+rounds and the round time (30, 60 or 99 seconds).
 
 ## Power moves
 
-Every boxer has a signature **power move**. Landing punches (and, more slowly, taking them, blocking
-and slipping) fills the purple power meter under the stamina bar. When it's full, the gloves glow in
+Every fighter has a signature **power move**. Landing punches (and, more slowly, taking them, blocking
+and slipping) fills the purple power meter under the stamina bar. When it's full, the fists glow in
 the move's color and the move's name lights up on the HUD; press **RS** / **U** to unleash it. Power
 moves hit at full strength even when you're tired, so save one for when your opponent is open.
 
@@ -134,21 +137,38 @@ moves hit at full strength even when you're tired, so save one for when your opp
 - **Rocket Uppercut:** crouch, then launch skyward. Smashes through a guard.
 - **Blitz Rush:** charge in with a six-punch flurry.
 - **Tornado Hook:** full spin into a wide hook. Longest reach, big knockback.
-- **Comet Dash:** rocket across the ring into a straight right.
+- **Comet Dash:** rocket across the arena into a straight right.
 
 **Elements** set the color and add a twist: Fire (+15% damage), Ice (longer stun), Lightning
 (drains stamina), Wind (blasts them back), Shadow (pierces the guard).
 
 ### Create Fighter
 
-Choose **Create Fighter** on the title menu to design your own boxer: name, skin, hair, trunks and
-gloves, plus your own power move. Name the move, pick its style and element, and spend 10 points
-across **Power**, **Speed** and **Reach** (1–5 each). A live preview in the ring shows the move
+Choose **Create Fighter** on the title menu to design your own fighter: name, skin, hair, shorts and
+hand wraps, plus your own power move. Name the move, pick its style and element, and spend 10 points
+across **Power**, **Speed** and **Reach** (1–5 each). A live preview in the arena shows the move
 whenever you change it (press X to see it again). Your fighter is saved on the device and becomes
-the **Fighter** you play as; you can also pick any roster boxer from the same menu.
+the **Fighter** you play as; you can also pick any roster fighter from the same menu.
 
 The move data and rules live in `public/js/game/powers.js`, so adding a new style or element starts
 there (plus a pose in `POWER_POSE` in `render/blocky.js`).
+
+## Block Street (exploration)
+
+Choose **Explore Block Street** on the title menu to walk your fighter around the neighborhood
+between fights: the street, the Iron Block Gym, the park, and the alleys and backlots behind the
+buildings.
+
+- **Challenge fighters where they hang out.** Walk up to Brick Malone, Cubic Carl or Voxel Vega and
+  press **A** (Enter) to see their power move and pick a fight. Win, and their marker turns gold.
+  After the fight, **Back to Block Street** puts you right back in front of them.
+- **Find the 6 Golden Blocks.** Each one unlocks a new hair or outfit color in **Create Fighter**.
+  Some are in plain sight; others are tucked down alleys, behind buildings or on top of things.
+- **Ask Coach Cube** (near the start) for a hint about where to look next.
+
+Move with the left stick or WASD; press **B** / Esc to go back to the title. Progress (blocks found,
+fighters beaten) is saved on the device. The layout and rewards live in `public/js/game/hub.js`;
+the 3D scene is `render/hubscene.js`, which reuses the current graphics style's fighter models.
 
 ## Project layout
 
@@ -176,23 +196,23 @@ Gameplay never touches the graphics code. A renderer only has to provide `setFig
 `effect()`, `render()` and `resize()`.
 
 1. **Blocky** (`render/blocky.js`): boxes built in code, procedural animation, synthesized audio.
-2. **Smooth** (`render/smooth.js`): rounded bodies with muscles and faces, glossy gloves, satin
-   trunks, round ropes, colored rim lighting, and a rounded crowd.
+2. **Smooth** (`render/smooth.js`): rounded bodies with muscles and faces, wrapped fists, satin
+   shorts, rounded arena pillars, colored rim lighting, and a rounded crowd.
 3. **HD** (`render/hd.js`, the default): real human proportions (a ~1.92 m heavyweight with a
-   real-size head, shoulders and 16 oz gloves), one continuous sculpted torso and a head with
+   real-size head, shoulders and wrapped fists), one continuous sculpted torso and a head with
    the brow, nose, lips and chin sculpted into it, arms with fixed bone lengths (no stretching),
-   knees and ankles for a crouched boxing stance, reflections on skin and gloves, glowing lights,
+   knees and ankles for a crouched fighting stance, reflections on skin, glowing lights,
    smoother edges, and soft shadows. It is still built entirely in code. If a device can't run
    it, the game falls back to Smooth, then Blocky.
 
-   Every tier shares the knockdown animation in `render/knockdown.js`: the legs buckle, the
-   boxer sits down hard and falls onto their back, struggles up onto their hands while you mash
-   (sinking back if you stop), then rolls onto one knee and stands. To freeze any moment of it:
+   Every tier shares the K.O. animation in `render/knockdown.js`: the legs buckle, the fighter
+   sits down hard and falls onto their back, then (if the match goes on) rolls onto one knee and
+   stands for the next round. To freeze any moment of it:
    `dev/model.html?g=hd&view=down&state=getup&t=0.95` (`state` is down, ko or getup; `t` is
    seconds in; `effort` 0 to 1 is how hard they're struggling).
 
    Switch between styles with **Graphics** on the title menu. `dev/model.html?g=hd&view=face`
-   shows close-ups of the boxer models.
+   shows close-ups of the fighter models.
 4. **Modeled:** replace the code-built bodies with `.glb` models (made in Blender) loaded with
    Three.js's `GLTFLoader`, and add recorded sound effects.
 5. **Detailed:** rigged and skinned characters with mocap animations, PBR materials,

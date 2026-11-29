@@ -353,9 +353,21 @@ export class HDRenderer extends SmoothRenderer {
     const torso = new THREE.Group();
     torso.position.y = WAIST_Y;
     body.add(torso);
-    part(torsoGeometry(), skinV, torso);
+    // Fitted short-sleeved athletic shirt in the fighter's kit color. It uses the sculpted
+    // torso's vertex shading, so the chest and shoulders still read through the fabric.
+    const shirtColor = new THREE.Color(c.shirt ?? c.trunks);
+    const shirt = track(new THREE.MeshPhysicalMaterial({
+      color: shirtColor, roughness: 0.75, sheen: 0.8, sheenRoughness: 0.5, vertexColors: true,
+      sheenColor: shirtColor.clone().lerp(new THREE.Color(0xffffff), 0.45),
+    }));
+    const shirtPlain = track(new THREE.MeshPhysicalMaterial({
+      color: shirtColor, roughness: 0.75, sheen: 0.8, sheenRoughness: 0.5, side: THREE.DoubleSide,
+      sheenColor: shirtColor.clone().lerp(new THREE.Color(0xffffff), 0.45),
+    }));
+    part(torsoGeometry(), shirt, torso).scale.set(1.025, 1, 1.03);
+    part(new THREE.TorusGeometry(0.072, 0.009, 10, 32).rotateX(PI / 2), white, torso, 0, 0.585, -0.004).scale.set(1, 0.92, 1); // collar
     for (const sx of [-1, 1]) {
-      const delt = part(new THREE.SphereGeometry(1, 24, 18), skin, torso, sx * 0.195, SHOULDER_Y - 0.02, 0);
+      const delt = part(new THREE.SphereGeometry(1, 24, 18), shirtPlain, torso, sx * 0.195, SHOULDER_Y - 0.02, 0);
       delt.scale.set(0.056, 0.074, 0.064);
       delt.rotation.z = sx * 0.45;
     }
@@ -404,6 +416,18 @@ export class HDRenderer extends SmoothRenderer {
     const gloveGeo = gloveGeometry();
     const cuffGeo = latheY([[0.058, 0], [0.056, 0.5], [0.05, 1]], 0.11, 28).rotateX(-PI / 2);
     const seg = (geo) => { const m = new THREE.Mesh(geo, skin); m.castShadow = true; torso.add(m); return m; };
+    // Sleeve rides on the upper arm (a unit-length bone along z, shoulder at z = -0.5),
+    // covering its top 45% with a white hem.
+    const shirtSleeveGeo = new THREE.CylinderGeometry(0.067, 0.071, 0.45, 28, 1, true).rotateX(PI / 2).translate(0, 0, -0.275);
+    const hemGeo = new THREE.TorusGeometry(0.067, 0.006, 8, 28).translate(0, 0, -0.05);
+    const sleeve = (arm) => {
+      for (const [geo, m] of [[shirtSleeveGeo, shirtPlain], [hemGeo, white]]) {
+        const s = new THREE.Mesh(geo, m);
+        s.castShadow = true;
+        arm.add(s);
+      }
+      return arm;
+    };
     const arms = ['L', 'R'].map((hand) => {
       const inner = hand === 'L' ? 1 : -1;
       const g = new THREE.Group();
@@ -414,7 +438,7 @@ export class HDRenderer extends SmoothRenderer {
       part(cuffGeo, glove, g, 0, 0, -0.05);
       return {
         hand,
-        upper: seg(upperGeo),
+        upper: sleeve(seg(upperGeo)),
         fore: seg(foreGeo),
         elbow: seg(new THREE.SphereGeometry(0.045, 16, 12)),
         glove: g,
@@ -432,7 +456,7 @@ export class HDRenderer extends SmoothRenderer {
     mats.push(blob.material);
 
     return {
-      root, body, torso, head, legs, legParts, arms, mats, blob, hitMats: [skin, skinV, trunks], gloveMat: glove,
+      root, body, torso, head, legs, legParts, arms, mats, blob, hitMats: [skin, skinV, shirt, shirtPlain, trunks], gloveMat: glove,
       walk: 0, fallen: 0, dw: 0, lean: 0, twist: 0, headX: 0, headY: 0, slip: 0, dip: 0,
       dispose() {
         blob.removeFromParent();

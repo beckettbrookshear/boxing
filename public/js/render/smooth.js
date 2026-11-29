@@ -222,14 +222,17 @@ export class SmoothRenderer extends BlockyRenderer {
     const torso = new THREE.Group();
     torso.position.y = WAIST_Y;
     body.add(torso);
-    part(roundedBox(0.42, 0.3, 0.25, 0.11), skin, torso, 0, 0.15, 0);
-    part(roundedBox(0.58, 0.3, 0.3, 0.14), skin, torso, 0, 0.42, 0);
+    // Short-sleeved athletic shirt in the fighter's kit color (the muscles show through)
+    const shirt = track(new THREE.MeshPhysicalMaterial({ color: c.shirt ?? c.trunks, roughness: 0.7, sheen: 0.6, sheenColor: new THREE.Color(c.shirt ?? c.trunks).lerp(new THREE.Color(0xffffff), 0.4), sheenRoughness: 0.6 }));
+    part(roundedBox(0.42, 0.3, 0.25, 0.11), shirt, torso, 0, 0.15, 0);
+    part(roundedBox(0.58, 0.3, 0.3, 0.14), shirt, torso, 0, 0.42, 0);
     for (const sx of [-1, 1]) {
-      part(new THREE.SphereGeometry(0.12, 16, 12), skin, torso, sx * 0.12, 0.43, 0.1).scale.set(1.1, 0.75, 0.5);
-      part(new THREE.SphereGeometry(0.11, 16, 12), skin, torso, sx * 0.34, 0.52, 0); // deltoid
-      part(new THREE.SphereGeometry(0.1, 12, 10), skin, torso, sx * 0.2, 0.25, 0.05).scale.set(0.9, 1.3, 0.6); // lats
+      part(new THREE.SphereGeometry(0.12, 16, 12), shirt, torso, sx * 0.12, 0.43, 0.1).scale.set(1.1, 0.75, 0.5);
+      part(new THREE.SphereGeometry(0.11, 16, 12), shirt, torso, sx * 0.34, 0.52, 0); // deltoid
+      part(new THREE.SphereGeometry(0.1, 12, 10), shirt, torso, sx * 0.2, 0.25, 0.05).scale.set(0.9, 1.3, 0.6); // lats
     }
-    part(roundedBox(0.34, 0.1, 0.2, 0.05), skin, torso, 0, 0.59, -0.02);
+    part(roundedBox(0.34, 0.1, 0.2, 0.05), shirt, torso, 0, 0.59, -0.02);
+    part(new THREE.TorusGeometry(0.085, 0.014, 8, 24).rotateX(PI / 2), white, torso, 0, 0.64, -0.01).scale.z = 0.85; // collar
 
     // Head
     const head = new THREE.Group();
@@ -255,6 +258,9 @@ export class SmoothRenderer extends BlockyRenderer {
 
     // Arms + wrapped fists (positions driven every frame by poseFighter)
     const seg = (geo) => { const m = new THREE.Mesh(geo, skin); m.castShadow = true; torso.add(m); return m; };
+    // Sleeve: rides on the upper arm (stretched along z by placeSeg), covering its top 45%
+    const sleeveGeo = new THREE.CylinderGeometry(0.1, 0.11, 0.45, 16).rotateX(PI / 2).translate(0, 0, -0.275);
+    const sleeve = (arm) => { const s = new THREE.Mesh(sleeveGeo, shirt); s.castShadow = true; arm.add(s); return arm; };
     const arms = ['L', 'R'].map((hand) => {
       const inner = hand === 'L' ? 1 : -1;
       const g = new THREE.Group();
@@ -265,7 +271,7 @@ export class SmoothRenderer extends BlockyRenderer {
       part(new THREE.CylinderGeometry(0.068, 0.062, 0.13, 18).rotateX(PI / 2), glove, g, 0, 0, -0.1); // wrapped wrist
       return {
         hand,
-        upper: seg(limb(0.085, 0.07)),
+        upper: sleeve(seg(limb(0.085, 0.07))),
         fore: seg(limb(0.07, 0.058)),
         elbow: seg(new THREE.SphereGeometry(0.07, 12, 10)),
         glove: g,
@@ -274,7 +280,7 @@ export class SmoothRenderer extends BlockyRenderer {
     });
 
     return {
-      root, body, torso, head, legs, legParts, arms, mats, hitMats: [skin, trunks], gloveMat: glove,
+      root, body, torso, head, legs, legParts, arms, mats, hitMats: [skin, shirt, trunks], gloveMat: glove,
       walk: 0, fallen: 0, dw: 0, lean: 0, twist: 0, headX: 0, headY: 0, slip: 0, dip: 0,
       dispose() { root.traverse((o) => o.geometry && o.geometry.dispose()); mats.forEach((m) => m.dispose()); },
     };

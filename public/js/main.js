@@ -1,6 +1,7 @@
 import { Input } from './input.js';
 import { Sound } from './audio.js';
 import { UI, Menu, esc, hex } from './ui.js';
+import { WEAPONS } from './game/weapons.js';
 import { Fighter } from './game/fighter.js';
 import { Match } from './game/match.js';
 import { HumanController, AIController, PreviewController, DummyController } from './game/controllers.js';
@@ -8,6 +9,12 @@ import { STYLES, ELEMENTS, STAT_MIN, STAT_MAX, STAT_BUDGET, DEFAULT_POWER, point
 import { BlockyRenderer } from './render/blocky.js';
 import { SmoothRenderer } from './render/smooth.js';
 import { HDRenderer } from './render/hd.js';
+import { Hub, hubUnlocks, markBeaten } from './game/hub.js';
+import { HubScene } from './render/hubscene.js';
+import { HubUI } from './hubui.js';
+import { Battle } from './game/battle.js';
+import { BattleScene } from './render/battlefield.js';
+import { BattleUI } from './battleui.js';
 
 // ------------------------------------------------------------------ roster
 // Every fighter has a signature power move (see game/powers.js).
@@ -45,7 +52,7 @@ const customDef = () => ({
 const SETTINGS_KEY = 'blockbrawl.settings';
 // players: 1 = you vs the CPU, 2 = player vs player, 3 = two players as a team vs a CPU boss (2-on-1).
 // arena: 'platform' (no walls: knock them off the edge for a RING OUT) or 'barrier'.
-const settings = Object.assign({ difficulty: 'normal', rounds: 3, roundTime: 60, opponent: 0, fighter: -1, partner: 1, players: 1, arena: 'platform' }, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'));
+const settings = Object.assign({ difficulty: 'normal', rounds: 3, roundTime: 60, opponent: 0, fighter: -1, partner: 1, players: 1, arena: 'platform', weapons: true }, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'));
 if (!(settings.fighter >= -1 && settings.fighter < OPPONENTS.length)) settings.fighter = -1;
 if (!(settings.partner >= -1 && settings.partner < OPPONENTS.length)) settings.partner = 1;
 if (![1, 2, 3].includes(settings.players)) settings.players = 1;
@@ -95,6 +102,10 @@ function createRenderer() {
     throw err;
   }
   if (app.match) { renderer.setFighters(...app.match.f); renderer.setArena(app.match.arena); }
+  // Block Street borrows the tier's fighter models, so rebuild it with the new tier.
+  if (app.hub) { if (app.hubScene) app.hubScene.dispose(); app.hubScene = new HubScene(renderer, app.hub); }
+  // So does Battlefield mode.
+  if (app.battle) { if (app.battleScene) app.battleScene.dispose(); app.battleScene = new BattleScene(renderer, app.battle); }
 }
 
 function setGraphics(dir) {
@@ -112,7 +123,9 @@ const BOSS_HP = 1.9, BOSS_POWER = 1.12, BOSS_SCALE = 1.22, BOSS_POISE = 0.6, BOS
 
 // twoP is fixed when a fight starts. Each mode remembers its own camera:
 // 2 players start on the broadcast view, since "behind fighter" favors player 1.
-const app = { screen: 'title', match: null, twoP: false, cams: { 1: 'fight', 2: 'side' }, resultT: 0 };
+// hub / hubScene: Block Street while exploring. fromHub: the roster index of the
+// fighter you challenged there (null for fights started from the title menu).
+const app = { screen: 'title', match: null, twoP: false, cams: { 1: 'fight', 2: 'side' }, resultT: 0, hub: null, hubScene: null, fromHub: null };
 Object.defineProperty(app, 'camMode', {
   get() { return this.cams[this.twoP ? 2 : 1]; },
   set(v) { this.cams[this.twoP ? 2 : 1] = v; },
@@ -127,15 +140,17 @@ function makeMatch(demo) {
     aDef = fighterDef(pool[0]);
     bDef = fighterDef(pool[1]);
   } else {
+    const opp = app.fromHub != null ? app.fromHub : settings.opponent;
     aDef = fighterDef(settings.fighter);
-    bDef = OPPONENTS[settings.opponent];
+    bDef = OPPONENTS[opp];
     // Mirror match: give the opponent a different kit so you can tell them apart.
-    if (settings.fighter === settings.opponent) {
+    if (settings.fighter === opp) {
       bDef = { ...bDef, name: `${bDef.name} II`, colors: { ...bDef.colors, trunks: 0x1a1a1a, gloves: 0xd8a400 } };
     }
   }
-  const coop = !demo && settings.players === 3;
-  const twoP = !demo && settings.players !== 1;
+  // app.twoP is set when the fight starts (Block Street fights are always 1 player).
+  const twoP = !demo && app.twoP;
+  const coop = twoP && settings.players === 3;
   const a = new Fighter(aDef);
   let fighters, controllers, teams;
   if (coop) {
@@ -160,6 +175,7 @@ function makeMatch(demo) {
     rounds: demo ? 3 : settings.rounds,
     roundTime: demo ? 45 : settings.roundTime,
     demo,
+    weapons: settings.weapons !== false,
   });
   renderer.setFighters(...fighters);
   renderer.setArena(m.arena);
@@ -245,6 +261,26 @@ function onMatchEvent(e, m) {
       ui.popup('SLIP!', side(e.defender));
       break;
     case 'tenSeconds': ui.popup('10 SECONDS', 2); break;
+    // Weapons (game/weapons.js)
+    case 'weaponSpawn':
+      ui.popup(`${WEAPONS[e.weapon].icon} WEAPON DROP!`, 2);
+      sound.whoosh();
+      break;
+    case 'weaponPickup':
+      ui.popup(`${WEAPONS[e.weapon].icon} ${WEAPONS[e.weapon].name.toUpperCase()}!`, side(e.fighter), 'counter');
+      sound.powerReady();
+      feel(e.fighter, 0.2, 0.4, 100);
+      break;
+    case 'weaponBreak':
+      ui.popup(`${WEAPONS[e.weapon].name.toUpperCase()} BROKE!`, side(e.fighter), 'counter');
+      sound.block();
+      sound.cheer(0.7);
+      feel(e.fighter, 0.6, 0.6, 180);
+      break;
+    case 'weaponDrop':
+      ui.popup('DROPPED IT!', side(e.fighter));
+      sound.cheer(0.5);
+      break;
     case 'ko':
       if (e.partial) { // 2-on-1: one player down, their partner fights on
         ui.popup(`${e.loser.name.toUpperCase()} IS DOWN!`, side(e.loser), 'counter');
@@ -277,6 +313,7 @@ function onMatchEvent(e, m) {
       break;
     }
     case 'over':
+      if (app.fromHub != null && e.result.winner === m.f[0]) markBeaten(app.fromHub);
       if (!e.result.winner) ui.flash('DRAW', `Rounds ${e.result.detail}`, 2800);
       app.resultT = 1.5;
       break;
@@ -316,6 +353,8 @@ function setArena() {
 
 const TITLE_ITEMS = [
   { label: 'Start Fight', action: startFight },
+  { label: 'Explore Block Street', action: () => enterHub() },
+  { label: 'Battlefield: 1 vs Army', action: () => startBattle() },
   { label: () => `Players: ${PLAYER_LABELS[settings.players]}`, left: () => setPlayers(-1), right: () => setPlayers(1) },
   { label: () => `${twoHumans() ? 'P1 Fighter' : 'Fighter'}: ${esc(fighterDef(settings.fighter).name)} ${moveTag(fighterDef(settings.fighter))}`,
     left: () => { settings.fighter = cycle(FIGHTER_CHOICES, settings.fighter, -1); saveSettings(); },
@@ -336,6 +375,9 @@ const TITLE_ITEMS = [
     left: () => { settings.rounds = cycle(ROUNDS, settings.rounds, -1); saveSettings(); },
     right: () => { settings.rounds = cycle(ROUNDS, settings.rounds, 1); saveSettings(); } },
   { label: () => `Arena: ${settings.arena === 'platform' ? 'Platform (ring-outs)' : 'Barrier (walled in)'}`, left: setArena, right: setArena },
+  { label: () => `Weapons: ${settings.weapons !== false ? 'ON' : 'OFF'}`,
+    left: () => { settings.weapons = settings.weapons === false; saveSettings(); },
+    right: () => { settings.weapons = settings.weapons === false; saveSettings(); } },
   { label: () => `Round Time: ${settings.roundTime}s`,
     left: () => { settings.roundTime = cycle(TIMES, settings.roundTime, -1); saveSettings(); },
     right: () => { settings.roundTime = cycle(TIMES, settings.roundTime, 1); saveSettings(); } },
@@ -355,7 +397,11 @@ const pauseMenu = new Menu(document.getElementById('pause-menu'), [
 
 const resultMenu = new Menu(document.getElementById('result-menu'), [
   { label: 'Rematch', action: startFight },
-  { label: () => (versusMode() ? 'Next P2 Fighter' : coopMode() ? 'Next Boss' : 'Next Opponent'), action: () => { settings.opponent = (settings.opponent + 1) % OPPONENTS.length; saveSettings(); startFight(); } },
+  { label: () => (app.fromHub != null ? 'Back to Block Street' : versusMode() ? 'Next P2 Fighter' : coopMode() ? 'Next Boss' : 'Next Opponent'),
+    action: () => {
+      if (app.fromHub != null) { returnToHub(); return; }
+      settings.opponent = (settings.opponent + 1) % OPPONENTS.length; saveSettings(); startFight();
+    } },
   { label: 'Main Menu', action: toTitle },
 ]);
 
@@ -372,11 +418,17 @@ const pick = (palette, cur, d) => {
 };
 const paletteName = (palette, cur) => (palette.find((p) => p[1] === cur) || palette[0])[0];
 
-const colorItem = (label, key, palette) => ({
-  label: () => `${label}: ${paletteName(palette, custom.colors[key])}${swatch(custom.colors[key])}`,
-  left: () => { custom.colors[key] = pick(palette, custom.colors[key], -1); changed({ look: true }); },
-  right: () => { custom.colors[key] = pick(palette, custom.colors[key], 1); changed({ look: true }); },
-});
+// palette: a list, or a function returning one (palettes grow with Golden Blocks found on Block Street).
+const colorItem = (label, key, palette) => {
+  const pal = () => (typeof palette === 'function' ? palette() : palette);
+  return {
+    label: () => `${label}: ${paletteName(pal(), custom.colors[key])}${swatch(custom.colors[key])}`,
+    left: () => { custom.colors[key] = pick(pal(), custom.colors[key], -1); changed({ look: true }); },
+    right: () => { custom.colors[key] = pick(pal(), custom.colors[key], 1); changed({ look: true }); },
+  };
+};
+const hairColors = () => [...HAIRS, ...hubUnlocks('hair')];
+const kitColors = () => [...KIT, ...hubUnlocks('kit')];
 const statItem = (label, key) => ({
   label: () => `${label}: <span class="pips">${'●'.repeat(pm()[key])}${'○'.repeat(STAT_MAX - pm()[key])}</span>`,
   left: () => { if (pm()[key] > STAT_MIN) { pm()[key]--; changed(); } },
@@ -387,10 +439,10 @@ const STYLE_KEYS = Object.keys(STYLES), ELEMENT_KEYS = Object.keys(ELEMENTS);
 const createMenu = new Menu($('create-menu'), [
   { label: () => `Name: ${esc(custom.name)}`, action: () => editText('Fighter name', 16, () => custom.name, (v) => { custom.name = v || 'YOU'; }) },
   colorItem('Skin', 'skin', SKINS),
-  colorItem('Hair', 'hair', HAIRS),
+  colorItem('Hair', 'hair', hairColors),
   // Saved as 'trunks' / 'gloves' (the original names) so existing fighters keep their colors.
-  colorItem('Shorts', 'trunks', KIT),
-  colorItem('Hand Wraps', 'gloves', KIT),
+  colorItem('Shorts', 'trunks', kitColors),
+  colorItem('Hand Wraps', 'gloves', kitColors),
   { label: () => `Power Move: ${esc(pm().name)}`, action: () => editText('Power move name', 20, () => pm().name, (v) => { pm().name = v; }) },
   { label: () => `Move Style: ${STYLES[pm().style].label}`,
     left: () => { pm().style = cycle(STYLE_KEYS, pm().style, -1); changed({ demo: true }); },
@@ -481,10 +533,61 @@ function leaveCreate() {
   toTitle();
 }
 
+// ------------------------------------------------------------------ block street
+// Walk around between fights: challenge the roster where they hang out, and find
+// Golden Blocks that unlock new colors in Create Fighter (game/hub.js).
+const hubUI = new HubUI();
+hubUI.onOption = (i) => { const ev = app.hub && app.hub.choose(i); if (ev) onHubEvent(ev); };
+
+function enterHub(spawn) {
+  sound.unlock();
+  ui.clearBanner();
+  app.twoP = false;
+  app.fromHub = null;
+  app.hub = new Hub({ playerDef: fighterDef(settings.fighter), roster: OPPONENTS, spawn });
+  if (app.hubScene) app.hubScene.dispose();
+  app.hubScene = new HubScene(renderer, app.hub);
+  goto('hub');
+}
+
+function returnToHub() {
+  const spot = app.hub && app.fromHub != null ? app.hub.returnSpot(app.fromHub) : undefined;
+  enterHub(spot);
+}
+
+function leaveHub() { toTitle(); }
+
+function onHubEvent(ev) {
+  if (ev.type === 'leave') { leaveHub(); return; }
+  if (ev.type === 'challenge') {
+    sound.unlock();
+    app.fromHub = ev.index;
+    app.twoP = false;
+    app.match = makeMatch(false);
+    app.resultT = 0;
+    ui.clearBanner();
+    goto('fight');
+    return;
+  }
+  if (ev.type === 'collect') {
+    app.hubScene.collectFx(ev.block);
+    sound.powerReady();
+    sound.cheer(0.8);
+    input.rumble(0.2, 0.6, 150);
+    const r = ev.reward;
+    const what = r ? `Unlocked ${r.kind === 'hair' ? 'hair color' : 'outfit color'}: <span class="hub-chip" style="background:${hex(r.color)}"></span>${esc(r.name)} (Create Fighter)` : '';
+    const all = ev.count === ev.total ? '<br><b>Every Golden Block found!</b>' : '';
+    hubUI.toast('GOLDEN BLOCK!', `${ev.count} / ${ev.total} found<br>${what}${all}`, all ? 4000 : 2800);
+  }
+}
+
 function goto(screen) {
   app.screen = screen;
-  ui.show({ title: 'title', controls: 'controls', create: 'create', paused: 'pause', result: 'result', fight: 'none' }[screen]);
+  ui.show({ title: 'title', controls: 'controls', create: 'create', paused: 'pause', result: 'result', fight: 'none', hub: 'none',
+    battle: 'none', battlePause: 'battle-pause', battleResult: 'battle-result' }[screen]);
+  battleUI.show(screen);
   ui.showHud(screen === 'fight' || screen === 'paused');
+  hubUI.show(screen === 'hub');
   if (screen === 'create') {
     ui.clearBanner();
     startPreview();
@@ -499,7 +602,8 @@ function goto(screen) {
 
 function startFight() {
   sound.unlock();
-  app.twoP = twoHumans();
+  // Rematch after a Block Street fight stays a 1-player fight against the same person.
+  app.twoP = app.fromHub == null && twoHumans();
   app.match = makeMatch(false);
   app.resultT = 0;
   ui.clearBanner();
@@ -511,8 +615,38 @@ function resume() { goto('fight'); }
 function toTitle() {
   ui.clearBanner();
   app.twoP = false;
+  app.fromHub = null;
+  if (app.hubScene) app.hubScene.dispose();
+  app.hub = app.hubScene = null;
+  endBattle();
   app.match = makeMatch(true);
   goto('title');
+}
+
+// ------------------------------------------------------------------ battlefield
+// 1 vs Army (game/battle.js): your fighter, with a sword, against waves of soldiers.
+const battleUI = new BattleUI({
+  ui, sound, input,
+  actions: { resume: () => goto('battle'), retry: () => startBattle(), quit: () => toTitle() },
+});
+
+function startBattle() {
+  sound.unlock();
+  endBattle();
+  ui.clearBanner();
+  app.twoP = false;
+  app.resultT = 2.5;
+  app.battle = new Battle({ heroDef: fighterDef(settings.fighter), heroController: human, difficulty: settings.difficulty });
+  app.battle.on((e, b) => battleUI.onEvent(e, b));
+  app.battleScene = new BattleScene(renderer, app.battle);
+  battleUI.start(app.battle);
+  app.battle.start();
+  goto('battle');
+}
+
+function endBattle() {
+  if (app.battleScene) app.battleScene.dispose();
+  app.battle = app.battleScene = null;
 }
 
 function toggleFullscreen() {
@@ -581,8 +715,33 @@ function frame(now) {
       resultMenu.handle(s);
       m.update(dt);
       break;
+    case 'hub': {
+      const ev = app.hub.update(dt, s);
+      if (ev) onHubEvent(ev);
+      if (app.screen === 'hub') hubUI.update(app.hub);
+      break;
+    }
+    case 'battle':
+      if (s.pause || s.disconnected) { goto('battlePause'); break; }
+      app.battle.update(dt);
+      battleUI.update(app.battle);
+      if (app.battle.phase === 'over') {
+        app.resultT -= dt;
+        if (app.resultT <= 0) { battleUI.showResult(app.battle); goto('battleResult'); }
+      }
+      break;
+    case 'battlePause':
+      if (s.pause) { goto('battle'); break; }
+      battleUI.pauseMenu.handle(s);
+      break;
+    case 'battleResult':
+      battleUI.resultMenu.handle(s);
+      if (app.battle) app.battle.update(dt);
+      break;
   }
 
+  if (app.screen === 'hub') { app.hubScene.render(dt); return; }
+  if (app.battleScene && app.screen.startsWith('battle')) { app.battleScene.render(app.screen === 'battlePause' ? 0 : dt); return; }
   const mode = app.screen === 'title' || app.screen === 'controls' ? 'orbit' : app.screen === 'create' ? 'side' : app.camMode;
   renderer.render(app.screen === 'paused' ? 0 : dt, { mode, match: app.match });
 }
@@ -599,6 +758,7 @@ function updateFocusOverlay() {
     hadFocus = has;
     focusEl.classList.toggle('hidden', has);
     if (!has && app.screen === 'fight') goto('paused');
+    if (!has && app.screen === 'battle') goto('battlePause');
   }
 }
 focusEl.addEventListener('pointerdown', () => { window.focus(); focusEl.classList.add('hidden'); });
@@ -607,9 +767,10 @@ for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => s
 
 toTitle();
 // Dev shortcut: index.html?autostart jumps straight into a fight (?autostart=2 for 2 players,
-// ?autostart=3 for 2 players vs a CPU boss).
+// ?autostart=3 for 2 players vs a CPU boss, ?autostart=battle for Battlefield mode).
 const auto = new URLSearchParams(location.search).get('autostart');
-if (auto !== null) {
+if (auto === 'battle') startBattle();
+else if (auto !== null) {
   if (auto === '2' || auto === '3') settings.players = Number(auto); // this visit only; not saved
   startFight();
 }

@@ -129,3 +129,5 @@ th { color: var(--gold); }
 .side .mini .name { font-size: 0.8em; }
 .side .mini .bar.hp { height: 0.9em; }
 .name.out { opacity: 0.45; text-decoration: line-through; }
+/* Held weapon under each health bar (game/weapons.js) */
+.wpn { font-size: clamp(12px, 1.5vw, 22px); font-weight: 800; color: #ffd23f; text-shadow: 0 2px 0 #000; min-height: 1.3em; }

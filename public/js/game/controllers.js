@@ -140,6 +140,21 @@ export class AIController {
       // On a platform, don't back up toward the drop: step in instead.
       if (match && match.arena === 'platform' && me.pos.x * fx + me.pos.z * fz > 0) intent.moveY = Math.max(intent.moveY, 0.3);
     }
+
+    // --- Weapons: go and grab one lying nearby (game/weapons.js) ---
+    const it = match && match.weapons && !me.weapon ? match.weapons.nearest(me) : null;
+    if (it) {
+      // Decide once per weapon whether it's worth going for.
+      if (this.weaponFor !== it.id) { this.weaponFor = it.id; this.wantWeapon = Math.random() < 0.3 + 0.6 * c.aggression; }
+      const wx = it.x - me.pos.x, wz = it.z - me.pos.z, wd = Math.hypot(wx, wz) || 1;
+      if (this.wantWeapon && wd < 4 && this.blockT <= 0) {
+        // Movement is relative to facing the opponent: forward and right.
+        const fx = dx / (dist || 1), fz = dz / (dist || 1);
+        intent.moveY = (wx * fx + wz * fz) / wd;
+        intent.moveX = (wx * -fz + wz * fx) / wd;
+        intent.block = false;
+      }
+    }
     return intent;
   }
 }
