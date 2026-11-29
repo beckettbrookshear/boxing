@@ -15,6 +15,7 @@
 //   On foot: stick / WASD move · A / J attack (hold to keep going) · X / L bow
 //            B / K dodge roll · Y / I use (talk, get in the jet, enter a landmark)
 //   Flying:  stick / WASD steer (up = climb) · A / J guns · LT RT / Space boost
+//            X / L drop a bomb · B / K sniper scope (stick aims, A shoots, B closes)
 //            Y / I engines off / on; once landed and stopped, Y / I gets out
 
 import { MOBS as DUNGEON_MOBS, MELEE as DUNGEON_MELEE, RANGED as DUNGEON_RANGED } from './dungeon.js';
@@ -213,6 +214,10 @@ const BOARD_VERB = { jet: 'Fly the jet', quad: 'Fly the quadcopter', rocket: 'Fl
 const FLOOR = 8, CEILING = 160;
 const SPOOL_UP = 0.6, SPOOL_DOWN = 1.6, GRAVITY = 9.8, LAND_MAX_SINK = 11;
 const BULLET_SPEED = 160, GUN_CD = 0.09;
+// Bombs: how many each vehicle carries (they reload on the ground), how fast
+// they fall, and the blast. The scope's sniper shot.
+const BOMBS = 8, BOMB_CD = 0.6, BOMB_G = 22, BOMB_R = 7, BOMB_DMG = 90;
+const SNIPE_CD = 0.9, SNIPE_DMG = 90, SNIPE_RANGE = 420;
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -311,6 +316,8 @@ export class World {
     this.mobs = [];
     this.shots = [];
     this.bullets = [];
+    this.bombs = [];
+    this.war = null;        // the war zones (game/warzones.js), added by whoever starts the game
     this.items = [];
     this.blasts = [];       // (unused here; the dungeon renderer's warning circles)
     this.chests = CHESTS.map((c) => ({ ...c, id: this.nextId++, open: false }));
@@ -627,6 +634,8 @@ export class World {
     this.updateShots(dt);
     this.updateBullets(dt);
     this.updateItems(dt);
+    this.updateBombs(dt);
+    if (this.war) this.war.update(dt);
   }
 
   controls(h) {
@@ -808,6 +817,7 @@ export class World {
 
   // ---------------------------------------------------------------- monsters
   updateMob(m, dt) {
+    if (m.zone) return;            // Red Army soldiers in a war zone: warzones.js runs them
     if (!m.alive) { m.deadT += dt; return; }
     const def = m.def, h = this.nearestHero(m.x, m.z);
     m.hurtT = Math.max(0, m.hurtT - dt);
@@ -987,6 +997,7 @@ export class World {
     const [dx, dz] = spots.find(([a, b]) => groundAt(j.x + a, j.z + b).kind === 'land' && !this.blocked(j.x + a, j.z + b, h.r)) || [0, 0];
     h.x = j.x + dx; h.z = j.z + dz;
     h.inJet = false;
+    j.scope = null;
     h.face = Math.atan2(dz, dx);
     j.engineOn = false;
     this.emit('getOut');
@@ -1012,11 +1023,98 @@ export class World {
     // Pulling back on the ground starts the engines by themselves
     if (j.landed && (s.moveY || 0) > 0.2 && !j.engineOn) { j.engineOn = true; this.emit('engine', { on: true }); }
     j.spool = clamp(j.spool + (j.engineOn ? SPOOL_UP : -SPOOL_DOWN) * dt, 0, 1);
-    if (s.fireHeld && j.gunCD <= 0 && (!j.landed || CRAFT[j.craft].ground)) this.fireGun();
+    const C = CRAFT[j.craft];
+    j.bombCD = (j.bombCD || 0) - dt;
+    j.snipeCD = (j.snipeCD || 0) - dt;
+    if (j.bombs == null) j.bombs = BOMBS;
+    // Bombs reload while you're on the ground
+    if (j.landed && j.bombs < BOMBS) { j.reloadT = (j.reloadT || 0) + dt; if (j.reloadT > 1.2) { j.reloadT = 0; j.bombs++; } }
+    // Sniper scope: B opens and closes it. While it's open the vehicle holds
+    // steady (hovering ones stop, jets fly level), the stick aims, A shoots.
+    if (s.cross) {
+      j.scope = j.scope ? null : { yaw: j.yaw, pitch: j.landed ? -0.05 : -0.45 };
+      this.emit('scope', { on: !!j.scope, hero: h });
+    }
+    if (j.scope) {
+      j.scope.yaw = wrap(j.scope.yaw - (s.moveX || 0) * 0.8 * dt);
+      j.scope.pitch = clamp(j.scope.pitch + (s.moveY || 0) * 0.6 * dt, -1.35, 0.35);
+      if ((s.jab || s.fireHeld) && j.snipeCD <= 0) this.snipe();
+      const steady = { moveX: 0, moveY: 0, block: false };
+      if (C.hover && !j.landed) j.speed = Math.max(0, j.speed - 30 * dt);
+      if (j.landed) this.jetGround(steady, dt); else this.jetAir(steady, dt, true);
+      return;
+    }
+    if (s.hook && !j.landed && !C.ground && j.bombCD <= 0) this.dropBomb();
+    if (s.fireHeld && j.gunCD <= 0 && (!j.landed || C.ground)) this.fireGun();
     if (j.landed) this.jetGround(s, dt); else this.jetAir(s, dt);
   }
 
-  jetAir(s, dt) {
+  // ---------------------------------------------------------------- bombs and the scope
+  dropBomb() {
+    const j = this.jet;
+    if (j.bombs <= 0) { j.bombCD = 0.4; this.emit('nope', { why: 'bombs', hero: this.hero }); return; }
+    j.bombs--;
+    j.bombCD = BOMB_CD;
+    this.bombs.push({ id: this.nextId++, x: j.x, y: j.y - 1.2, z: j.z, vx: j.vel.x, vy: Math.min(0, j.vel.y), vz: j.vel.z, owner: this.hero, t: 0 });
+    this.emit('bombDrop', { hero: this.hero });
+  }
+
+  // Where a bomb dropped right now would land (for the aiming marker)
+  bombLanding(j) {
+    let x = j.x, y = j.y - 1.2, z = j.z, vx = j.vel.x, vy = Math.min(0, j.vel.y), vz = j.vel.z;
+    for (let i = 0; i < 400; i++) {
+      const dt = 0.05;
+      vy -= BOMB_G * dt; x += vx * dt; y += vy * dt; z += vz * dt;
+      if (y <= groundAt(x, z).h) return { x, z };
+    }
+    return { x, z };
+  }
+
+  updateBombs(dt) {
+    for (const b of this.bombs) {
+      b.t += dt;
+      b.vy -= BOMB_G * dt;
+      b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
+      const g = groundAt(b.x, b.z);
+      if (b.y > g.h) continue;
+      b.done = true;
+      if (g.kind === 'sea') { this.emit('bombSplash', { at: { x: b.x, y: g.h, z: b.z } }); continue; }
+      const at = { x: b.x, z: b.z };
+      if (this.war) this.war.explode(at, BOMB_R, BOMB_DMG, false, b.owner);
+      else {
+        this.emit('warBoom', { at: { x: at.x, y: LAND_Y, z: at.z }, radius: BOMB_R, bomb: true });
+        for (const m of this.mobs) { const d = Math.hypot(m.x - at.x, m.z - at.z); if (m.alive && d < BOMB_R) this.hurtMob(m, BOMB_DMG * (1 - d / BOMB_R * 0.5), b.owner, 6); }
+      }
+    }
+    this.bombs = this.bombs.filter((b) => !b.done);
+  }
+
+  // One sniper shot along the scope: the first enemy close to the line of fire
+  // is hit hard; otherwise it hits the ground.
+  snipe() {
+    const j = this.jet, h = this.hero, sc = j.scope;
+    j.snipeCD = SNIPE_CD;
+    const o = { x: j.x, y: j.y - 0.5, z: j.z }, d = forwardOf(sc.yaw, sc.pitch);
+    let best = null, bt = SNIPE_RANGE;
+    for (const m of this.mobs) {
+      if (!m.alive) continue;
+      const cx = m.x - o.x, cy = LAND_Y + 1 - o.y, cz = m.z - o.z;
+      const t = cx * d.x + cy * d.y + cz * d.z;
+      if (t < 2 || t > bt) continue;
+      const px = cx - d.x * t, py = cy - d.y * t, pz = cz - d.z * t;
+      if (Math.hypot(px, py, pz) < m.r + 0.55) { bt = t; best = m; }
+    }
+    let to;
+    if (best) { to = { x: best.x, y: LAND_Y + 1, z: best.z }; this.hurtMob(best, SNIPE_DMG, h, 3); }
+    else {
+      const t = d.y < -0.01 ? Math.min(SNIPE_RANGE, (o.y - LAND_Y) / -d.y) : SNIPE_RANGE;
+      to = { x: o.x + d.x * t, y: o.y + d.y * t, z: o.z + d.z * t };
+    }
+    this.emit('snipe', { hero: h, from: o, to, hit: !!best });
+  }
+
+  // steady: the scope is open (hovering craft hold still instead of cruising)
+  jetAir(s, dt, steady = false) {
     const j = this.jet, C = CRAFT[j.craft];
     let turn = clamp(s.moveX || 0, -1, 1), pitchIn = clamp(s.moveY || 0, -1, 1);
     j.warn = null;
@@ -1039,7 +1137,7 @@ export class World {
     j.boosting = !!s.block && j.boost > 0.02 && j.spool > 0.9;
     j.boost = clamp(j.boost + (j.boosting ? -0.4 : 0.18) * dt, 0, 1);
     const f = forwardOf(j.yaw, j.pitch);
-    const target = j.boosting ? C.boost : C.cruise;
+    const target = steady && C.hover ? 0 : j.boosting ? C.boost : C.cruise;
     const glide = C.hover ? -j.speed * 0.5 : -GRAVITY * f.y * 1.2 - 0.04 * j.speed;
     j.speed = clamp(j.speed + ((target - j.speed) * 2 * j.spool + glide * (1 - j.spool)) * dt, 0, C.boost * 1.1);
     j.sink += ((1 - j.spool) * (C.hover ? 18 : 2.5 + 9 * stall) - j.sink) * (1 - Math.exp(-(C.hover ? 1.2 : 2) * dt));

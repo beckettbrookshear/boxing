@@ -10,6 +10,7 @@ import * as THREE from '../../vendor/three.module.js';
 import { DungeonScene } from './dungeon.js';
 import { SkyScene } from './sky.js';
 import { CRAFTS } from '../game/air.js';
+import { WarZoneArt } from './warzones.js';
 import { ISLANDS, LANDMARKS, TREES, HOUSES, WELLS, LAKES, HOME, LAND_Y, coastR, insideHome, forwardOf, groundAt } from '../game/world.js';
 
 const v = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -70,6 +71,19 @@ export class WorldScene {
     this.bulletMesh.frustumCulled = false;
     this.scene.add(this.bulletMesh);
     world.on((e) => this.effect(e));
+    // The war zones' battles (render/warzones.js), bombs, and sniper shots
+    this.warArt = world.war ? new WarZoneArt(this) : null;
+    this.bombMeshes = new Map();
+    this.bombGeo = new THREE.CapsuleGeometry(0.25, 0.8, 4, 8).rotateX(Math.PI / 2);
+    this.bombMat = new THREE.MeshStandardMaterial({ color: 0x3a3a3a, roughness: 0.5, metalness: 0.4 });
+    this.markers = world.jets.map(() => {
+      const m = new THREE.Mesh(new THREE.RingGeometry(1.6, 2.2, 28).rotateX(-Math.PI / 2),
+        new THREE.MeshBasicMaterial({ color: 0xff5030, transparent: true, opacity: 0.85, depthWrite: false }));
+      m.visible = false;
+      this.scene.add(m);
+      return m;
+    });
+    this.snipeLines = [];
   }
 
   dispose() {
@@ -788,6 +802,15 @@ export class WorldScene {
         dg.burst({ x: j.x, y: LAND_Y + 0.3, z: j.z }, 0xd8c8a0, 14, { speed: 3, up: 1.5, size: 0.4, life: 0.9 });
         break;
       }
+      case 'snipe': {
+        const geo = new THREE.BufferGeometry().setFromPoints([v(e.from.x, e.from.y, e.from.z), v(e.to.x, e.to.y, e.to.z)]);
+        const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0xfff0a0, transparent: true }));
+        this.scene.add(line);
+        this.snipeLines.push({ line, t: 0 });
+        dg.burst(e.to, e.hit ? 0xff5030 : 0xb09a70, e.hit ? 10 : 5, { speed: 2, up: 2, size: 0.12 });
+        break;
+      }
+      case 'bombSplash': dg.burst({ x: e.at.x, y: e.at.y + 0.3, z: e.at.z }, 0xd0e8ff, 30, { speed: 4, up: 10, size: 0.4, life: 1.2 }); break;
       case 'trophy': case 'allTrophies': {
         const h = this.w.hero;
         for (let i = 0; i < (e.type === 'allTrophies' ? 6 : 2); i++) dg.burst({ x: h.x + rand(-4, 4), y: LAND_Y + rand(4, 9), z: h.z + rand(-4, 4) }, [0xffd23f, 0xff5070, 0x50c0ff, 0x80ff80][i % 4], 40, { speed: 6, up: 4, size: 0.18, life: 1.6, grav: 3 });
@@ -867,11 +890,17 @@ export class WorldScene {
     this.drawItems(dt);
     this.drawBullets();
     this.dg.drawParticles(dt);
+    if (this.warArt) this.warArt.render(dt);
+    this.drawBombs(dt);
 
     const gl = this.gl, H = window.innerHeight, split = this.views.length > 1;
     if (split) gl.setScissorTest(true);
     for (const view of this.views) {
       this.updateCamera(view, dt);
+      // Looking through the scope: hide your own vehicle in your own view
+      const own = this.jetParts[view.hero.index], j = w.jets[view.hero.index];
+      const scoping = view.hero.inJet && j.alive && j.scope;
+      if (own) own.root.visible = j.alive && !scoping;
       // The sun's shadow box follows this view's camera
       const c = view.camLook;
       const sx = Math.round(c.x), sz = Math.round(c.z);
@@ -881,9 +910,37 @@ export class WorldScene {
       gl.setViewport(r.x, H - r.y - r.h, r.w, r.h);
       if (split) gl.setScissor(r.x, H - r.y - r.h, r.w, r.h);
       gl.render(this.scene, view.camera);
+      if (own) own.root.visible = j.alive;
     }
     if (split) gl.setScissorTest(false);
     gl.setViewport(0, 0, window.innerWidth, H);
+  }
+
+  // Falling bombs, the bomb-aim marker under each flying vehicle, and the
+  // fading lines of sniper shots
+  drawBombs(dt) {
+    const w = this.w, seen = new Set();
+    for (const b of w.bombs) {
+      seen.add(b.id);
+      let m = this.bombMeshes.get(b.id);
+      if (!m) { m = new THREE.Mesh(this.bombGeo, this.bombMat); m.castShadow = true; this.scene.add(m); this.bombMeshes.set(b.id, m); }
+      m.position.set(b.x, b.y, b.z);
+      m.lookAt(b.x + b.vx, b.y + b.vy, b.z + b.vz);
+    }
+    for (const [id, m] of this.bombMeshes) if (!seen.has(id)) { this.scene.remove(m); this.bombMeshes.delete(id); }
+    w.jets.forEach((j, i) => {
+      const mk = this.markers[i], h = w.heroes[i];
+      const show = h && h.inJet && j.alive && !j.landed && !j.scope && j.bombs > 0 && j.craft !== 'car';
+      mk.visible = !!show;
+      if (show) {
+        const p = w.bombLanding(j);
+        mk.position.set(p.x, groundAt(p.x, p.z).h + 0.1, p.z);
+        mk.scale.setScalar(1 + Math.sin(this.time * 6) * 0.08);
+      }
+    });
+    for (const l of this.snipeLines) { l.t += dt; l.line.material.opacity = Math.max(0, 1 - l.t / 0.25); }
+    for (const l of this.snipeLines.filter((x) => x.t > 0.25)) { this.scene.remove(l.line); l.line.geometry.dispose(); l.line.material.dispose(); }
+    this.snipeLines = this.snipeLines.filter((x) => x.t <= 0.25);
   }
 
   drawJet() {
@@ -989,6 +1046,16 @@ export class WorldScene {
       const a = this.time * 0.08;
       pos = v(Math.cos(a) * 70, 38, Math.sin(a) * 70 + 10);
       look = v(0, 2, 0);
+    } else if (h.inJet && j.alive && j.scope) {
+      // The sniper scope: look out from the vehicle, zoomed in
+      const d = forwardOf(j.scope.yaw, j.scope.pitch);
+      view.camPos.set(j.x, j.y - 0.5, j.z);
+      view.camLook.set(j.x + d.x * 50, j.y - 0.5 + d.y * 50, j.z + d.z * 50);
+      cam.position.copy(view.camPos);
+      cam.up.set(0, 1, 0);
+      cam.lookAt(view.camLook);
+      if (Math.abs(cam.fov - 18) > 0.1) { cam.fov = 18; cam.updateProjectionMatrix(); }
+      return;
     } else if (h.inJet && j.alive) {
       const f = forwardOf(j.yaw, j.pitch * 0.6);
       pos = v(j.x - f.x * 16, j.y - f.y * 16 + 5, j.z - f.z * 16);

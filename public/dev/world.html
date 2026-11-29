@@ -29,6 +29,7 @@ import { UI } from '../js/ui.js';
 import { World, LANDMARKS, TROPHY_KINDS } from '../js/game/world.js';
 import { WorldScene } from '../js/render/world.js';
 import { WorldUI } from '../js/worldui.js';
+import { WarZones } from '../js/game/warzones.js';
 
 const q = new URLSearchParams(location.search);
 const canvas = document.getElementById('game');
@@ -46,6 +47,7 @@ let screen = 'world';
 const wui = new WorldUI({ ui, sound, input, actions: { resume: () => go('world'), quit: () => location.reload() } });
 function go(s) { screen = s; ui.show({ world: 'none', worldPause: 'wd-pause' }[s]); wui.show(s); }
 const world = new World({ input, demo: q.get('demo') === '1' });
+if (!q.get('demo')) world.war = new WarZones(world);
 world.on((e, w) => {
   wui.onEvent(e, w);
   if (e.type === 'mission') { console.log('MISSION ' + e.kind); setTimeout(() => world.missionDone(e.kind, true), 300); }

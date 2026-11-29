@@ -41,6 +41,14 @@ const CSS = `
 #wd-hud .player .card { left: 6%; width: min(80%, 400px); }
 #wd-hud .card .who { font-size: clamp(14px, 1.8vw, 26px); font-style: italic; font-weight: 900; }
 #wd-hud .map.mid { right: auto; left: 50%; transform: translateX(-50%); width: min(16vw, 200px); height: min(16vw, 200px); }
+#wd-hud .scope { position: absolute; inset: 0; background: radial-gradient(circle at 50% 50%, transparent 0 32%, #000d 33%, #000 60%); }
+#wd-hud .scope::before, #wd-hud .scope::after { content: ''; position: absolute; left: 50%; top: 50%; background: #000c; }
+#wd-hud .scope::before { width: 2px; height: 60vh; margin: -30vh 0 0 -1px; }
+#wd-hud .scope::after { width: min(60vh, 66%); height: 2px; margin: -1px 0 0 calc(min(60vh, 66%) / -2); }
+#wd-hud .scope .dot { position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: #ff3030; }
+#wd-hud .scope .tip { position: absolute; left: 50%; bottom: 14vh; transform: translateX(-50%); font-size: clamp(13px, 1.5vw, 22px); white-space: nowrap; }
+#wd-hud .zone { margin-top: 0.5vh; font-size: clamp(13px, 1.5vw, 22px); color: #ff9070; }
+#wd-hud .zone.won { color: #80b0ff; }
 #wd-hud .help { position: absolute; left: 50%; bottom: 1.6vh; transform: translateX(-50%); font-size: clamp(11px, 1.2vw, 17px); opacity: 0.85; white-space: nowrap; }
 `;
 
@@ -90,10 +98,11 @@ export class WorldUI {
     this.nums = [];
     this.hud.innerHTML = `
       <div class="top"><div class="place"></div><div class="trophies">${LANDMARKS.map((l) => `<span data-k="${l.kind}">${l.icon}</span>`).join('')}</div>
-        <div class="stats"></div><div class="quests"></div></div>
+        <div class="stats"></div><div class="zone hidden"></div><div class="quests"></div></div>
       <div class="boss hidden"><div class="name"></div><div class="bar"><div class="fill"></div></div></div>
       <div class="talk hidden"></div>
       ${world.heroes.map((h, i) => `<div class="player" data-i="${i}">
+        <div class="scope hidden"><div class="dot"></div><div class="tip">🎯 Stick aim · A shoot · B close scope</div></div>
         <div class="warn hidden"></div>
         <div class="card">${world.heroes.length > 1 ? `<div class="who" style="color:${hex(h.color)}">${h.name}</div>` : ''}<div class="bar hp"><div class="fill"></div></div>
           <div class="gear"><span class="melee"></span><span class="ranged"></span></div>
@@ -123,7 +132,17 @@ export class WorldUI {
     this.set(this.q('.place'), 'place', g.island ? esc(g.island.name) : g.kind === 'sea' ? (lake ? lake.name : 'Over the sea') : 'Countryside');
     for (const el of this.hud.querySelectorAll('.trophies span')) el.classList.toggle('won', !!w.trophies[el.dataset.k]);
     const freed = CAMP_IDS.filter((c) => w.liberated[c]).length;
-    this.set(this.q('.stats'), 'stats', `🪙 ${w.gold} &nbsp; 🚩 Camps freed ${freed} / ${CAMP_IDS.length}${w.carrying ? ' &nbsp; 📦' : ''}${w.warWon ? ' &nbsp; 🎉 War won!' : ''}`);
+    const zones = w.war ? ` &nbsp; ⚔️ Zones ${w.war.securedCount} / ${w.war.zones.length}` : '';
+    this.set(this.q('.stats'), 'stats', `🪙 ${w.gold} &nbsp; 🚩 Camps freed ${freed} / ${CAMP_IDS.length}${zones}${w.carrying ? ' &nbsp; 📦' : ''}${w.warWon ? ' &nbsp; 🎉 War won!' : ''}`);
+    // The battle you're in (or flying over)
+    const zn = w.war && w.war.zoneAt(px, pz);
+    const zEl = this.q('.zone');
+    zEl.classList.toggle('hidden', !zn);
+    if (zn) {
+      zEl.classList.toggle('won', zn.secured);
+      const left = zn.redLeft + w.war.reds(zn).filter((m) => m.alive).length;
+      this.set(zEl, 'zone', zn.secured ? `⚔️ ${esc(zn.name)}: secured 🟦` : `⚔️ ${esc(zn.name)}: Red Army ${left} left · help the blue soldiers!`);
+    }
     // Quest list: what you're doing right now
     const lines = w.activeQuests.map((q) => {
       const town = ISLANDS.find((i) => i.id === q.town).name;
@@ -159,7 +178,9 @@ export class WorldUI {
       this.set($('.ranged'), k + 'r', r ? `${r.icon} ${r.name} ×${h.arrows}` : '🏹 No bow yet');
       const fly = $('.fly'), st = $('.state');
       fly.classList.toggle('hidden', !h.inJet);
-      if (h.inJet) this.set(fly, k + 'fly', `✈️ Height ${Math.max(0, Math.round(j.agl))} m · Speed ${Math.round(j.speed * 3.6)} km/h · ${j.spool > 0.05 ? '🔥' : '💤'} Engines: Y`);
+      const bombs = j.craft === 'car' ? '' : ` · 💣 ${j.bombs ?? 8}`;
+      if (h.inJet) this.set(fly, k + 'fly', `✈️ Height ${Math.max(0, Math.round(j.agl))} m · Speed ${Math.round(j.speed * 3.6)} km/h · ${j.spool > 0.05 ? '🔥' : '💤'} Engines: Y${bombs}`);
+      $('.scope').classList.toggle('hidden', !(h.inJet && j.alive && j.scope));
       st.classList.toggle('hidden', !h.inJet || !j.status);
       if (h.inJet && j.status) this.set(st, k + 'st', j.status);
       const down = $('.down');
@@ -184,7 +205,7 @@ export class WorldUI {
     this.set(this.q('.help'), 'help', w.heroes.length > 1
       ? '🎮 Each player: A attack · X shoot · B roll · Y talk / use / fly · ⌨ P1 WASD F G R T · P2 arrows J K L I'
       : h.inJet
-        ? '🎮 Stick steer (up = climb) · A guns · LT/RT boost · Y engines (landed: get out) · ⌨ WASD · J · Space · I'
+        ? '🎮 Stick steer (up = climb) · A guns · X bomb · B scope · LT/RT boost · Y engines (landed: get out) · ⌨ WASD · J · L · K · Space · I'
         : `🎮 A punch / swing · X ${h.ranged === 'rifle' ? 'rifle' : 'bow'} · B roll · Y talk / use · ⌨ WASD · J · L · K · I`);
 
     this.drawMap();
@@ -228,6 +249,13 @@ export class WorldUI {
       const tgt = q.type === 'fetch' ? (w.carrying === q.id ? ISLANDS.find((i) => i.id === q.town) : ISLANDS.find((i) => i.id === q.where))
         : q.type === 'liberate' ? ISLANDS.find((i) => i.id === q.camp) : ISLANDS.find((i) => i.id === q.town);
       if (tgt) { c.strokeStyle = '#ffd23f'; c.lineWidth = 3; c.beginPath(); c.arc(X(tgt.x), Z(tgt.z), 11 + Math.sin(performance.now() / 200) * 2, 0, 7); c.stroke(); }
+    }
+    // War zones: crossed swords, red while the battle's on, blue once secured
+    if (w.war) for (const zn of w.war.zones) {
+      c.fillStyle = zn.secured ? '#3a6ae0' : '#d03020';
+      c.beginPath(); c.arc(X(zn.x), Z(zn.z), 7, 0, 7); c.fill();
+      c.fillStyle = '#fff'; c.font = '10px sans-serif'; c.fillText('⚔', X(zn.x), Z(zn.z) + 1);
+      c.font = '18px sans-serif';
     }
     for (const l of LANDMARKS) {
       if (w.trophies[l.kind]) { c.fillStyle = '#ffd23f'; c.beginPath(); c.arc(X(l.x), Z(l.z), 12, 0, 7); c.fill(); }
@@ -289,7 +317,34 @@ export class WorldUI {
       case 'heroHit': this.number(e.at, '-' + e.dmg, 'hurt', 3.8, e.hero.index); if (ok) sound.punch(0.7); input.rumble(0.6, 0.6, 140, e.hero.slot); break;
       case 'kill': if (ok) sound.tone({ freq: 220, endFreq: 90, dur: 0.18, gain: 0.08, type: 'square' }); break;
       case 'roll': if (ok) sound.whoosh(); break;
-      case 'nope': ui.popup(e.why === 'bow' ? 'NO BOW YET: FIND A CHEST!' : 'NO ARROWS!', side, 'counter'); break;
+      case 'nope': ui.popup(e.why === 'bow' ? 'NO BOW YET: FIND A CHEST!' : e.why === 'bombs' ? 'NO BOMBS: LAND TO RELOAD' : 'NO ARROWS!', side, 'counter'); break;
+      case 'bombDrop': if (ok) sound.tone({ freq: 900, endFreq: 200, dur: 0.6, gain: 0.06, type: 'sine' }); break;
+      case 'warBoom':
+        if (ok) {
+          const d = Math.min(...w.heroes.map((h) => Math.hypot(h.x - e.at.x, h.z - e.at.z)));
+          if (d < 120) sound.noiseBurst({ freq: 110, q: 0.4, dur: e.bomb ? 0.9 : 0.6, gain: (e.bomb ? 0.8 : 0.5) * Math.max(0.15, 1 - d / 120), type: 'lowpass' });
+        }
+        if (e.bomb) input.rumble(0.5, 0.4, 150, side === 1 ? 1 : w.heroes.length > 1 ? 0 : null);
+        break;
+      case 'warShot':
+        if (ok && Math.random() < 0.35) {
+          const d = Math.min(...w.heroes.map((h) => Math.hypot(h.x - e.at.x, h.z - e.at.z)));
+          if (d < 80) sound.noiseBurst({ freq: e.red ? 1300 : 1000, q: 0.8, dur: 0.04, gain: 0.08 * (1 - d / 80) });
+        }
+        break;
+      case 'scope': ui.popup(e.on ? '🎯 SCOPE' : 'SCOPE CLOSED', side); break;
+      case 'snipe': if (ok) sound.noiseBurst({ freq: 600, q: 0.5, dur: 0.25, gain: 0.35 }); if (e.hit) ui.popup('🎯 HIT!', side); break;
+      case 'zoneWake':
+        if (!this.seenZones) this.seenZones = new Set();
+        if (!e.zone.secured && !this.seenZones.has(e.zone.id)) { this.seenZones.add(e.zone.id); ui.flash(`⚔️ BATTLE AT ${e.zone.name.toUpperCase()}`, 'Help the blue soldiers push the Red Army back!', 2200, 'fight'); }
+        break;
+      case 'zoneSecured':
+        ui.flash(`🟦 ${e.zone.name.toUpperCase()} SECURED!`, `🪙 +${e.gold} · ${e.count} of ${e.total} war zones`, 2600, 'fight');
+        if (ok) { sound.bell(2); sound.cheer(1.5); }
+        break;
+      case 'allZonesSecured':
+        setTimeout(() => ui.flash('🟦 EVERY WAR ZONE SECURED! 🟦', 'The countryside is safe!', 3500, 'fight'), 2800);
+        break;
       case 'chest': {
         const g = GEAR[e.gear];
         ui.popup(e.gear === 'arrows' ? '+20 ARROWS!' : `${g.icon} ${g.name.toUpperCase()}!`, side);

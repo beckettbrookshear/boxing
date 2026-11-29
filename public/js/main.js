@@ -18,6 +18,7 @@ import { DungeonUI } from './dungeonui.js';
 import { World, CRAFT_IDS as WORLD_CRAFTS } from './game/world.js';
 import { WorldScene } from './render/world.js';
 import { WorldUI } from './worldui.js';
+import { WarZones } from './game/warzones.js';
 import { ArmyGame, GUNS, GUN_IDS } from './game/army.js';
 import { ArmyScene } from './render/army.js';
 import { ArmyUI } from './armyui.js';
@@ -563,6 +564,7 @@ function startWorld() {
   app.match = null;
   app.mode = settings.worldPlayers === 2 ? '1v1' : '1vCPU';   // who plays on what (input slots)
   const world = new World({ input, players: settings.worldPlayers, crafts: [settings.worldCraft, settings.worldCraft2] });
+  world.war = new WarZones(world);   // the battles all over the countryside
   world.on((e, w) => {
     worldUI.onEvent(e, w);
     if (e.type === 'mission') startMission(e.kind);
