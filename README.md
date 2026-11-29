@@ -228,10 +228,16 @@ A dogfight over the sea between two teams of blocky aircraft.
   flat land and you touch down; the plane brakes to a stop by itself. Sitting still repairs your
   plane and reloads your missile. To take off, have your engines on and pull back on the stick
   (or hold boost) to speed down the ground, then keep pulling up. Each team has a home island with
-  a runway, a hangar and a tower. Hitting the sea, a hill, or the ground too steeply is a crash.
+  a runway, a hangar and a tower. Hitting a hill, or the ground or sea too steeply, is a crash.
   The bottom-left of the screen shows your height and speed to help you land.
+- **Water landing:** the sea works like a seaplane runway. Come down low and gentle over the water
+  for a **SPLASHDOWN** and you float. With the engines on you taxi slowly (steer with the stick);
+  pull back or hold boost to speed up across the water and take off (it takes a little longer
+  than on land). Floating and stopped repairs your plane at half speed. You can taxi up onto a
+  beach, and an island's edge drops you into the water if you roll off slowly.
 - **The edges:** the arena is big (520 m from the middle). Fly past it and your plane turns back
-  by itself; with the engines on, flying too low over the sea or a hill pulls you up.
+  by itself; with the engines on, flying too low over a hill pulls you up (over the sea, a low,
+  gentle approach eases you down onto the water instead).
   A red arrow points to the nearest enemy when they're off screen.
 
 CPU pilots are extremely easy: they turn lazily, fire short, inaccurate bursts only when lined up,

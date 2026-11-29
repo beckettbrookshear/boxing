@@ -209,7 +209,11 @@ export class AirUI {
         sound.tone({ freq: e.on ? 80 : 220, endFreq: e.on ? 220 : 60, dur: e.on ? 1.2 : 0.6, gain: 0.12, type: 'sawtooth' });
         break;
       case 'landed':
-        if (mine(e.plane)) { ui.popup('LANDED!', humans.indexOf(e.plane) === 1 ? 1 : 0); sound.noiseBurst({ freq: 200, q: 0.5, dur: 0.3, gain: 0.3, type: 'lowpass' }); feel(e.plane, 0.4, 0.3, 150); }
+        if (mine(e.plane)) {
+          ui.popup(e.water ? 'SPLASHDOWN!' : 'LANDED!', humans.indexOf(e.plane) === 1 ? 1 : 0);
+          sound.noiseBurst(e.water ? { freq: 900, q: 0.4, dur: 0.6, gain: 0.3, type: 'bandpass' } : { freq: 200, q: 0.5, dur: 0.3, gain: 0.3, type: 'lowpass' });
+          feel(e.plane, 0.4, 0.3, e.water ? 300 : 150);
+        }
         break;
       case 'takeoff': if (mine(e.plane) && !e.plane.landed) ui.popup('TAKE OFF!', humans.indexOf(e.plane) === 1 ? 1 : 0); break;
       case 'repaired': if (mine(e.plane)) { ui.popup('REPAIRED!', humans.indexOf(e.plane) === 1 ? 1 : 0); sound.powerReady(); } break;

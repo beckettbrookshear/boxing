@@ -428,6 +428,10 @@ export class SkyScene {
       }
     } else if (e.type === 'boom') {
       this.explosion(e.at, e.big);
+    } else if ((e.type === 'landed' || e.type === 'takeoff') && e.water) {
+      // Touching down on (or lifting off) the sea: a spray of white water
+      const p = e.plane;
+      for (let i = 0; i < 16; i++) this.puff({ x: p.pos.x, y: 0.3, z: p.pos.z }, i % 3 ? 0xffffff : 0x9fd0f0, { size: 1.1, life: 0.9, grow: 1.5, spread: 4, grav: 12, vel: { x: 0, y: rand(4, 9), z: 0 }, opacity: 0.85 });
     } else if (e.type === 'landed' || (e.type === 'takeoff' && e.plane.landed === false && e.plane.pos.y < LAND_Y + 3)) {
       // Dust kicked up by the wheels
       const p = e.plane;
@@ -500,6 +504,10 @@ export class SkyScene {
         else if (p.hp < 40 && Math.random() < dt * 25) this.puff(tail, 0x3a3a3a, { size: 1, life: 1.2, grow: 2, spread: 0.5, opacity: 0.6 });
         if (p.alive && p.boosting && Math.random() < dt * 40) {
           for (const s of [-1, 1]) this.puff({ x: tail.x - Math.cos(p.yaw) * 3 * s, y: tail.y, z: tail.z + Math.sin(p.yaw) * 3 * s }, 0xffffff, { size: 0.35, life: 0.6, grow: 0.5, opacity: 0.5 });
+        }
+        // Moving on the water: a white wake spreading out behind
+        if (p.alive && p.landed && p.onWater && p.speed > 2 && Math.random() < dt * (10 + p.speed)) {
+          for (const s of [-1, 1]) this.puff({ x: tail.x - Math.cos(p.yaw) * 0.8 * s, y: 0.15, z: tail.z + Math.sin(p.yaw) * 0.8 * s }, 0xffffff, { size: 0.6, life: 1.4, grow: 2.5, spread: 0.3, opacity: 0.55 });
         }
       }
     });

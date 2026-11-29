@@ -11,6 +11,8 @@
 //  - Engines can be switched off (Y / I) to glide; slow down too much and you
 //    stall and sink. Islands are solid ground: touch down gently to land, sit
 //    still to repair, then switch the engines back on and pull up to take off.
+//    The sea works too, like a seaplane: touch down gently to float, taxi
+//    around, and speed up to take off again. Diving in steeply is still a splash.
 //
 // Axes: y is up, the sea is at y = 0. A plane's heading is yaw (0 = +z) and its
 // nose angle is pitch (+ = climbing).
@@ -23,6 +25,8 @@ const GRAVITY = 9.8;
 const SPOOL_UP = 0.6, SPOOL_DOWN = 1.6;   // engines start in ~1.7 s and stop in ~0.6 s
 const LAND_MAX_SINK = 11;        // touching ground faster than this (m/s down) is a crash
 const REPAIR_RATE = 14;          // health per second while stopped on the ground
+const WATER_REPAIR = 0.5;        // ...and this fraction of it while floating on the sea
+const FLOAT = 0.45;              // on the water, the plane sits this fraction of its gear height up (hull in the water)
 
 // Islands (shared with the renderer). Flat ground at LAND_Y with a hill on it;
 // `runway` islands are each team's home airfield. Hills are solid.
@@ -273,6 +277,7 @@ export class AirGame {
     p.spool = 1;             // 0 = engines stopped, 1 = full power
     p.sink = 0;              // extra sinking while gliding (m/s)
     p.landed = false;
+    p.onWater = false;
     p.status = null;         // a line for the HUD: ENGINE OFF, LANDED, REPAIRING...
     p.agl = p.pos.y;         // height above whatever is below
   }
@@ -382,12 +387,13 @@ export class AirGame {
     }
     const below = groundAt(p.pos.x, p.pos.z);
     p.agl = p.pos.y - below.h;
-    // Too low over the sea or a hill: pull up (only with the engines running;
-    // gliding, you're on your own). Over flat land you can come down and land.
-    // (People get a lower floor so they can come in low toward a runway.)
+    // Too low over a hill: pull up (only with the engines running; gliding,
+    // you're on your own). People can come down over flat land or the sea to
+    // land; CPUs always pull up. (People get a lower floor so they can come in
+    // low toward a runway.)
     const powered = p.spool > 0.5;
     const floor = p.cpu ? FLOOR + 10 : FLOOR;
-    if (p.agl < floor && (below.kind !== 'land' || p.cpu) && (powered || p.cpu)) {
+    if (p.agl < floor && (below.kind === 'hill' || p.cpu) && (powered || p.cpu)) {
       pitchIn = Math.max(pitchIn, (floor - p.agl) / 4);
       p.warn = 'PULL UP';
     }
@@ -441,11 +447,14 @@ export class AirGame {
       p.vel = { x: f.x * p.speed, y: f.y * p.speed, z: f.z * p.speed };
     }
     p.vel.y -= p.sink;
-    // Coming down over land with the engines on: ease the descent so a low,
-    // gentle approach turns into a landing (people, not CPUs).
-    if (!p.cpu && below.kind === 'land' && p.agl < 14 && p.vel.y < 0) {
+    // Coming down over land or the sea with the engines on: ease the descent so
+    // a low, gentle approach turns into a landing (people, not CPUs).
+    if (!p.cpu && below.kind !== 'hill' && p.agl < 14 && p.vel.y < 0) {
       const softest = -(2.5 + p.agl * 0.6);
       if (powered) p.vel.y = Math.max(p.vel.y, softest);
+      // Flare: in the last few meters the nose comes up toward level, so
+      // holding the stick down doesn't end in a nose-first crash.
+      if (powered && p.agl < 9 && !k.hover) p.pitch += (Math.max(p.pitch, -0.25) - p.pitch) * Math.min(1, 5 * dt);
     }
     if (p.rollT > 0) {
       // Slide to the side of the roll (right = (-cos yaw, 0, sin yaw))
@@ -457,13 +466,13 @@ export class AirGame {
     p.pos.y += p.vel.y * dt;
     p.pos.z += p.vel.z * dt;
 
-    // Touching the ground: a gentle touchdown on flat land is a landing;
-    // anything else (the sea, a hill, too steep or upside down) is a crash.
+    // Touching the ground: a gentle touchdown on flat land or the sea is a
+    // landing; anything else (a hill, too steep, too fast down, upside down) is a crash.
     const g = groundAt(p.pos.x, p.pos.z);
-    const bottom = p.pos.y - p.gear;
+    const bottom = p.pos.y - p.gear * (g.kind === 'sea' ? FLOAT : 1);
     if (bottom <= g.h) {
       const level = Math.abs(wrap(p.roll)) < 0.7 && p.pitch > -0.45;
-      if (g.kind === 'land' && p.vel.y > -LAND_MAX_SINK && level && p.rollT <= 0) this.touchDown(p, g);
+      if (g.kind !== 'hill' && p.vel.y > -LAND_MAX_SINK && level && p.rollT <= 0) this.touchDown(p, g);
       else this.shotDown(p, p.lastHitBy, g.kind === 'sea' ? 'splash' : 'crash');
     }
     p.status = p.spool < 0.05 ? 'ENGINE OFF' : p.spool < 1 && p.engineOn ? 'ENGINE STARTING' : null;
@@ -472,14 +481,15 @@ export class AirGame {
 
   touchDown(p, g) {
     p.landed = true;
-    p.pos.y = g.h + p.gear;
+    p.onWater = g.kind === 'sea';
+    p.pos.y = g.h + p.gear * (p.onWater ? FLOAT : 1);
     p.pitch = 0;
     p.roll = 0;
     p.rollT = 0;
     p.sink = 0;
     p.vel.y = 0;
     p.boosting = false;
-    this.emit('landed', { plane: p });
+    this.emit('landed', { plane: p, water: p.onWater });
   }
 
   // Rolling along the ground: it brakes to a stop by itself. With the engines
@@ -501,10 +511,14 @@ export class AirGame {
       p.speed = Math.max(0, p.speed - 20 * dt);
       if (p.spool > 0.9 && pitchIn > 0.2) return this.takeOff(p, 0.2);
     } else if (p.spool > 0.5 && (pitchIn > 0.2 || c.boost)) {
-      p.speed += (cruise - p.speed) * 0.9 * dt;
-      if (p.speed > cruise * 0.6 && pitchIn > 0.2) return this.takeOff(p, 0.25);
+      // The water drags, so a take-off run on the sea takes a little longer.
+      p.speed += (cruise - p.speed) * (p.onWater ? 0.75 : 0.9) * dt;
+      if (p.speed > cruise * (p.onWater ? 0.68 : 0.6) && pitchIn > 0.2) return this.takeOff(p, 0.25);
+    } else if (p.onWater && p.spool > 0.5) {
+      // Engines on, stick neutral: taxi slowly across the water.
+      p.speed += (Math.min(cruise * 0.25, 10) - p.speed) * 1.2 * dt;
     } else {
-      p.speed = Math.max(0, p.speed - (8 + p.speed * 0.4) * dt);   // brakes
+      p.speed = Math.max(0, p.speed - (8 + p.speed * 0.4) * dt);   // brakes (or the water slows you)
     }
     const f = { x: Math.sin(p.yaw), z: Math.cos(p.yaw) };
     p.vel = { x: f.x * p.speed, y: 0, z: f.z * p.speed };
@@ -513,31 +527,41 @@ export class AirGame {
     p.pitch += (0 - p.pitch) * Math.min(1, 6 * dt);
     p.roll += (0 - p.roll) * Math.min(1, 6 * dt);
     const g = groundAt(p.pos.x, p.pos.z);
-    p.agl = p.pos.y - p.gear - g.h;
     if (g.kind === 'hill') { this.shotDown(p, p.lastHitBy, 'crash'); return; }
-    if (g.kind === 'sea') {
-      // Rolled off the edge: fast enough and it flies, otherwise it's a splash.
-      p.landed = false;
-      if (p.speed < cruise * 0.45 && !k.hover) p.sink = 6;
-      this.emit('takeoff', { plane: p });
-      return;
+    if (g.kind === 'sea' && !p.onWater) {
+      // Rolled off the edge of an island: fast enough and it flies off,
+      // otherwise it drops into the water and floats.
+      if (p.speed >= cruise * 0.45 && !k.hover) { p.landed = false; this.emit('takeoff', { plane: p }); return; }
+      p.onWater = true;
+      this.emit('landed', { plane: p, water: true });
+    } else if (g.kind === 'land' && p.onWater) {
+      p.onWater = false;            // taxied up onto a beach
     }
-    // Stopped: repair and reload
+    // Floating bobs gently on the waves.
+    p.pos.y = g.h + p.gear * (p.onWater ? FLOAT : 1) + (p.onWater ? Math.sin(this.time * 2.2 + p.id) * 0.08 : 0);
+    p.agl = 0;
+    // Stopped: repair and reload (slower while floating)
     const stopped = p.speed < 6;
     if (stopped && p.hp < p.maxHp) {
-      p.hp = Math.min(p.maxHp, p.hp + REPAIR_RATE * dt);
+      p.hp = Math.min(p.maxHp, p.hp + REPAIR_RATE * (p.onWater ? WATER_REPAIR : 1) * dt);
       if (p.hp >= p.maxHp) this.emit('repaired', { plane: p });
     }
     if (stopped) p.missileCD = Math.max(0, p.missileCD - dt * 2);
     const rolling = p.spool > 0.5 && (pitchIn > 0.2 || c.boost) && !k.hover;
-    p.status = rolling ? 'TAKING OFF' : stopped && p.hp < p.maxHp ? 'REPAIRING' : stopped ? (p.spool < 0.5 ? 'LANDED · ENGINE OFF' : 'LANDED') : 'LANDED · BRAKING';
+    if (p.onWater) {
+      p.status = rolling ? 'TAKING OFF' : stopped && p.hp < p.maxHp ? 'FLOATING · REPAIRING' : p.spool < 0.5 ? 'ON THE WATER · ENGINE OFF' : stopped ? 'ON THE WATER' : 'ON THE WATER · TAXIING';
+    } else {
+      p.status = rolling ? 'TAKING OFF' : stopped && p.hp < p.maxHp ? 'REPAIRING' : stopped ? (p.spool < 0.5 ? 'LANDED · ENGINE OFF' : 'LANDED') : 'LANDED · BRAKING';
+    }
   }
 
   takeOff(p, pitch) {
+    const water = !!p.onWater;
     p.landed = false;
+    p.onWater = false;
     p.pitch = pitch;
     p.pos.y += 0.3;
-    this.emit('takeoff', { plane: p });
+    this.emit('takeoff', { plane: p, water });
   }
 
   updateDead(p, dt) {
