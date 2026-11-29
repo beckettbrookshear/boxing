@@ -5,12 +5,13 @@ import { Fighter } from './game/fighter.js';
 import { Match } from './game/match.js';
 import { HumanController, AIController, PreviewController, DummyController } from './game/controllers.js';
 import { STYLES, ELEMENTS, STAT_MIN, STAT_MAX, STAT_BUDGET, DEFAULT_POWER, pointsUsed, cleanPower, buildPowerMove } from './game/powers.js';
-import { AirGame, TEAM_COLORS, CRAFTS, CRAFT_IDS } from './game/air.js';
+import { AirGame, TEAM_COLORS, CRAFTS, CRAFT_IDS, buildCraft } from './game/air.js';
 import { BlockyRenderer } from './render/blocky.js';
 import { SmoothRenderer } from './render/smooth.js';
 import { HDRenderer } from './render/hd.js';
 import { SkyScene } from './render/sky.js';
 import { AirUI } from './airui.js';
+import { AirDesigner, loadDesign } from './airdesign.js';
 
 // Two games in one: Boxing (the fighting game) and Airplanes (a dogfight). Both
 // have the same three modes, and every CPU opponent is set to extremely easy.
@@ -56,7 +57,7 @@ const customDef = () => ({
 const SETTINGS_KEY = 'blockbrawl.settings';
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') || {}; } catch { saved = {}; }
-const settings = Object.assign({ mode: '1vCPU', rounds: 3, roundTime: 60, opponent: 0, fighter: -1, fighter2: 0, kills: 5, airTime: 180, craft: 'plane', craft2: 'plane' }, saved);
+const settings = Object.assign({ mode: '1vCPU', rounds: 3, roundTime: 60, opponent: 0, fighter: -1, fighter2: 0, kills: 5, craft: 'plane', craft2: 'plane' }, saved);
 // Older saves had players: 1 / 2 instead of a mode.
 if (!MODES.includes(settings.mode)) settings.mode = saved.players === 2 ? '1v1' : '1vCPU';
 const validFighter = (i) => i >= -1 && i < OPPONENTS.length;
@@ -67,8 +68,8 @@ if (!(settings.opponent >= 0 && settings.opponent < OPPONENTS.length)) settings.
 if (![1, 3, 5].includes(settings.rounds)) settings.rounds = 3;
 if (![30, 60, 99].includes(settings.roundTime)) settings.roundTime = 60;
 if (![3, 5, 10].includes(settings.kills)) settings.kills = 5;
-if (![120, 180, 300].includes(settings.airTime)) settings.airTime = 180;
-for (const k of ['craft', 'craft2']) if (!CRAFTS[settings[k]]) settings[k] = 'plane';
+// 'custom' = the aircraft from the Design Aircraft screen.
+for (const k of ['craft', 'craft2']) if (!CRAFTS[settings[k]] && settings[k] !== 'custom') settings[k] = 'plane';
 const saveSettings = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 const cycle = (arr, cur, d) => arr[(arr.indexOf(cur) + d + arr.length) % arr.length];
 // -1 is your custom fighter; 0..n are the roster.
@@ -311,23 +312,35 @@ function airPilots() {
   const p1 = fighterDef(settings.fighter).name;
   if (app.mode === '1vCPU') {
     return { names: ['YOU', 'CPU'], pilots: [
-      { team: 0, name: p1, kind: 'human', slot: null, craft: settings.craft },
+      { team: 0, name: p1, kind: 'human', slot: null, craft: craftFor('craft') },
       { team: 1, name: 'CPU', kind: 'cpu' },
     ] };
   }
   if (app.mode === '1v1') {
     return { names: ['P1', 'P2'], pilots: [
-      { team: 0, name: `P1 · ${p1}`, kind: 'human', slot: 0, craft: settings.craft },
-      { team: 1, name: `P2 · ${fighterDef(settings.fighter2).name}`, kind: 'human', slot: 1, craft: settings.craft2 },
+      { team: 0, name: `P1 · ${p1}`, kind: 'human', slot: 0, craft: craftFor('craft') },
+      { team: 1, name: `P2 · ${fighterDef(settings.fighter2).name}`, kind: 'human', slot: 1, craft: craftFor('craft2') },
     ] };
   }
   const reds = [0xe0402a, 0xe07a20, 0xc02a5a, 0xd8a400];
   return { names: ['PLAYERS', 'CPU'], pilots: [
-    { team: 0, name: `P1 · ${p1}`, kind: 'human', slot: 0, craft: settings.craft },
-    { team: 0, name: `P2 · ${fighterDef(settings.fighter2).name}`, kind: 'human', slot: 1, color: 0x10b0a0, craft: settings.craft2 },
+    { team: 0, name: `P1 · ${p1}`, kind: 'human', slot: 0, craft: craftFor('craft') },
+    { team: 0, name: `P2 · ${fighterDef(settings.fighter2).name}`, kind: 'human', slot: 1, color: 0x10b0a0, craft: craftFor('craft2') },
     ...reds.slice(0, TEAM_CPUS.air).map((color, i) => ({ team: 1, name: `CPU ${i + 1}`, kind: 'cpu', color, craft: CRAFT_IDS[i % CRAFT_IDS.length] })),
   ] };
 }
+
+// A stock craft id, or a craft built from your saved design.
+const craftFor = (key) => (settings[key] === 'custom' ? buildCraft(loadDesign()) : settings[key]);
+
+const airDesigner = new AirDesigner({
+  setPreview: (game) => setAir(game),
+  onDone: () => {
+    settings.craft = 'custom'; // you built it, so fly it
+    saveSettings();
+    toMenu('air');
+  },
+});
 
 function setAir(game) {
   if (app.sky) app.sky.dispose();
@@ -341,7 +354,8 @@ function startAir() {
   app.mode = settings.mode;
   const { names, pilots } = airPilots();
   app.airNames = names;
-  const game = new AirGame({ pilots, input, killsToWin: settings.kills, timeLimit: settings.airTime });
+  // No time limit: the fight goes on until a side reaches the shoot-down target.
+  const game = new AirGame({ pilots, input, killsToWin: settings.kills });
   game.on((e, g) => airUI.onEvent(e, g));
   setAir(game);
   airUI.start(game, app.sky, names);
@@ -362,7 +376,6 @@ function airDemo() {
 const ROUNDS = [1, 3, 5];       // best of
 const TIMES = [30, 60, 99];     // seconds
 const KILLS = [3, 5, 10];
-const AIR_TIMES = [120, 180, 300];
 
 const moveTag = (def) => `<small>★ ${esc(cleanPower(def.powerMove).name)}</small>`;
 const fighterItem = (label, key) => ({
@@ -375,10 +388,12 @@ const modeItem = {
   left: () => { settings.mode = cycle(MODES, settings.mode, -1); saveSettings(); syncTitleItems(); },
   right: () => { settings.mode = cycle(MODES, settings.mode, 1); saveSettings(); syncTitleItems(); },
 };
+const CRAFT_CHOICES = [...CRAFT_IDS, 'custom'];
+const craftLabel = (id) => (id === 'custom' ? `${esc(loadDesign().name)} <small>Your design</small>` : `${CRAFTS[id].label} <small>${CRAFTS[id].desc}</small>`);
 const craftItem = (label, key) => ({
-  label: () => `${label()}: ${CRAFTS[settings[key]].label} <small>${CRAFTS[settings[key]].desc}</small>`,
-  left: () => { settings[key] = cycle(CRAFT_IDS, settings[key], -1); saveSettings(); },
-  right: () => { settings[key] = cycle(CRAFT_IDS, settings[key], 1); saveSettings(); },
+  label: () => `${label()}: ${craftLabel(settings[key])}`,
+  left: () => { settings[key] = cycle(CRAFT_CHOICES, settings[key], -1); saveSettings(); },
+  right: () => { settings[key] = cycle(CRAFT_CHOICES, settings[key], 1); saveSettings(); },
 });
 const backItem = { label: '◀ Back to Games', action: () => openMenu('pick') };
 
@@ -422,13 +437,11 @@ const MENUS = {
       modeItem,
       craftItem(() => (twoHumans() ? 'P1 Aircraft' : 'Aircraft'), 'craft'),
       { show: twoHumans, ...craftItem(() => 'P2 Aircraft', 'craft2') },
+      { label: 'Design Aircraft', action: () => goto('airDesign') },
       { show: () => settings.mode === '2vCPU', label: () => `Opponents: ${TEAM_CPUS.air} CPU aircraft` },
       { label: () => `Shoot Downs to Win: ${settings.kills}`,
         left: () => { settings.kills = cycle(KILLS, settings.kills, -1); saveSettings(); },
         right: () => { settings.kills = cycle(KILLS, settings.kills, 1); saveSettings(); } },
-      { label: () => `Time Limit: ${settings.airTime / 60} min`,
-        left: () => { settings.airTime = cycle(AIR_TIMES, settings.airTime, -1); saveSettings(); },
-        right: () => { settings.airTime = cycle(AIR_TIMES, settings.airTime, 1); saveSettings(); } },
       { label: () => `Graphics: ${settings.graphics.toUpperCase()}`, left: () => setGraphics(-1), right: () => setGraphics(1) },
       backItem,
     ],
@@ -604,9 +617,10 @@ function goto(screen) {
   app.screen = screen;
   syncTier();
   ui.show({ title: 'title', controls: 'controls', create: 'create', paused: 'pause', result: 'result', fight: 'none',
-    air: 'none', airPause: 'air-pause', airResult: 'air-result' }[screen]);
+    air: 'none', airPause: 'air-pause', airResult: 'air-result', airDesign: 'air-design' }[screen]);
   ui.showHud(screen === 'fight' || screen === 'paused');
   airUI.show(screen);
+  if (screen === 'airDesign') { ui.clearBanner(); airDesigner.open(); }
   if (screen === 'create') {
     ui.clearBanner();
     setAir(null);
@@ -666,7 +680,7 @@ function frame(now) {
   const s = input.poll(dt);
   if (s.anyPress) sound.unlock();
   // With 2 players set up, show who plays on what (it changes as controllers connect).
-  const playing = app.screen === 'fight' || app.screen.startsWith('air');
+  const playing = app.screen === 'fight' || (app.screen.startsWith('air') && app.screen !== 'airDesign');
   const showSlots = (playing && app.mode !== '1vCPU') || (twoHumans() && (app.screen === 'title' || app.screen === 'controls'));
   const padKey = input.padName + (input.gamepadBlocked ? '#blocked' : '') + (showSlots ? input.slotSummary : '');
   if (padShown !== padKey) { padShown = padKey; ui.setPad(input.padName, input.gamepadBlocked, showSlots ? input.slots.map((x) => x.label) : null); }
@@ -734,6 +748,10 @@ function frame(now) {
     case 'airResult':
       airUI.resultMenu.handle(s);
       if (app.air) app.air.update(dt);
+      break;
+    case 'airDesign':
+      airDesigner.handle(s);
+      if (app.screen === 'airDesign' && app.air) app.air.update(dt);
       break;
   }
 

@@ -52,6 +52,69 @@ export const CRAFTS = {
 };
 export const CRAFT_IDS = Object.keys(CRAFTS);
 
+// ---------------------------------------------------------------- your own aircraft
+// The Design Aircraft screen builds a craft from parts. A design is plain data
+// (saved on the device), turned into a craft (same fields as CRAFTS) by buildCraft().
+//   frame: which body it starts from (plane / quad / rocket: how it flies)
+//   wings: wing shape (planes and rockets; quadcopters have rotors instead)
+//   engine / armor / handling: stat points, 1-5 each, sharing a budget
+//   color / trim: body and trim colors      name: shown over the aircraft
+export const WINGS = {
+  straight: { label: 'Straight', desc: 'Steady all-rounder.', speed: 1, turn: 1, pitch: 1, hitR: 1 },
+  swept: { label: 'Swept', desc: 'Faster, but turns a little wider.', speed: 1.1, turn: 0.88, pitch: 0.95, hitR: 0.95 },
+  delta: { label: 'Delta', desc: 'Snappy climbs and a smaller target.', speed: 0.97, turn: 0.95, pitch: 1.2, hitR: 0.88 },
+  biplane: { label: 'Biplane', desc: 'Turns on a dime, but slow and a big target.', speed: 0.85, turn: 1.25, pitch: 1.2, hitR: 1.15 },
+};
+export const WING_IDS = Object.keys(WINGS);
+export const DESIGN_STAT_MIN = 1;
+export const DESIGN_STAT_MAX = 5;
+export const DESIGN_BUDGET = 10;
+export const DEFAULT_DESIGN = { name: 'MY JET', frame: 'plane', wings: 'swept', engine: 4, armor: 3, handling: 3, color: 0xe0402a, trim: 0xf2f2f2 };
+
+export const designPoints = (d) => d.engine + d.armor + d.handling;
+
+// Fill in anything missing or invalid (an old or hand-edited save).
+export function cleanDesign(def = {}) {
+  const d = { ...DEFAULT_DESIGN, ...def };
+  if (!CRAFTS[d.frame]) d.frame = DEFAULT_DESIGN.frame;
+  if (!WINGS[d.wings]) d.wings = DEFAULT_DESIGN.wings;
+  d.name = String(d.name || '').trim().slice(0, 12) || 'MY JET';
+  for (const k of ['engine', 'armor', 'handling']) {
+    d[k] = clamp(Math.round(Number(d[k]) || 3), DESIGN_STAT_MIN, DESIGN_STAT_MAX);
+  }
+  while (designPoints(d) > DESIGN_BUDGET) {
+    const k = ['engine', 'armor', 'handling'].sort((a, b) => d[b] - d[a])[0];
+    d[k]--;
+  }
+  for (const k of ['color', 'trim']) d[k] = Number.isInteger(d[k]) && d[k] >= 0 && d[k] <= 0xffffff ? d[k] : DEFAULT_DESIGN[k];
+  return d;
+}
+
+// Turn a design into a craft. 3 points in a stat = the stock craft's value.
+export function buildCraft(def) {
+  const d = cleanDesign(def);
+  const base = CRAFTS[d.frame];
+  const w = d.frame === 'quad' ? WINGS.straight : WINGS[d.wings];
+  const engine = 0.82 + 0.06 * d.engine;      // speed, boost and how fast boost refills
+  const armor = 0.7 + 0.1 * d.armor;          // health (heavier armor is a slightly bigger target)
+  const handling = 0.76 + 0.08 * d.handling;  // turning and pitching
+  return {
+    ...base,
+    label: d.name,
+    desc: `Your design: ${base.label}${d.frame === 'quad' ? '' : `, ${WINGS[d.wings].label.toLowerCase()} wings`}.`,
+    speed: base.speed * engine * w.speed,
+    boost: base.boost * engine * w.speed,
+    boostFill: base.boostFill * engine,
+    turn: base.turn * handling * w.turn,
+    pitch: base.pitch * handling * w.pitch,
+    hp: Math.round(base.hp * armor),
+    hitR: base.hitR * w.hitR * (0.94 + 0.02 * d.armor),
+    ...(base.climb ? { climb: base.climb * engine } : {}),
+    frame: d.frame,
+    design: d,
+  };
+}
+
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const wrap = (a) => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; };
@@ -67,8 +130,14 @@ class Plane {
     this.team = team;
     this.name = name;
     this.color = color;
-    this.craftId = CRAFTS[craft] ? craft : 'plane';
-    this.craft = CRAFTS[this.craftId];
+    // craft: a stock craft's id, or a craft built from a design (buildCraft()).
+    if (craft && typeof craft === 'object') {
+      this.craft = craft;
+      this.craftId = craft.frame;
+    } else {
+      this.craftId = CRAFTS[craft] ? craft : 'plane';
+      this.craft = CRAFTS[this.craftId];
+    }
     this.maxHp = this.craft.hp;
     this.pilot = pilot;            // { kind: 'human', slot } or { kind: 'cpu' }
     this.cpu = pilot.kind === 'cpu';
@@ -85,22 +154,23 @@ class Plane {
 }
 
 export class AirGame {
-  // pilots: [{ team, name, kind: 'human' | 'cpu', slot, craft: 'plane' | 'quad' | 'rocket' }]
-  // input: the Input (for human pilots). killsToWin, timeLimit (seconds).
-  constructor({ pilots, input, killsToWin = 5, timeLimit = 180, demo = false }) {
+  // pilots: [{ team, name, kind: 'human' | 'cpu', slot, craft: 'plane' | 'quad' | 'rocket' | buildCraft(design) }]
+  // input: the Input (for human pilots). killsToWin; timeLimit in seconds, or 0
+  // for none (the fight goes on until a side reaches killsToWin).
+  constructor({ pilots, input, killsToWin = 5, timeLimit = 0, demo = false }) {
     this.input = input;
     this.killsToWin = killsToWin;
     this.timeLimit = timeLimit;
     this.demo = demo;
     this.listeners = [];
     this.planes = pilots.map((p, i) => new Plane({
-      id: i, team: p.team, name: p.name, color: p.color ?? TEAM_COLORS[p.team],
+      id: i, team: p.team, name: p.name, color: p.color ?? (p.craft && p.craft.design ? p.craft.design.color : TEAM_COLORS[p.team]),
       pilot: { kind: p.kind, slot: p.slot ?? null }, craft: p.craft,
     }));
     this.bullets = [];
     this.missiles = [];
     this.score = [0, 0];
-    this.clock = timeLimit;
+    this.clock = timeLimit; // counts down, or up from 0 with no time limit
     this.acc = 0;
     this.time = 0;
     this.result = null;
@@ -202,6 +272,7 @@ export class AirGame {
         break;
       }
       case 'fight':
+        if (!this.timeLimit) { this.clock += dt; break; }
         this.clock -= dt;
         if (this.clock <= 10 && this.clock + dt > 10) this.emit('tenSeconds');
         if (this.clock <= 0) { this.clock = 0; this.finish('time'); }
@@ -477,7 +548,7 @@ export class AirGame {
   finish(why) {
     const [a, b] = this.score;
     const team = a === b ? -1 : a > b ? 0 : 1;
-    this.result = { team, why, score: [...this.score], time: this.timeLimit - this.clock, planes: this.planes };
+    this.result = { team, why, score: [...this.score], time: this.timeLimit ? this.timeLimit - this.clock : this.clock, planes: this.planes };
     this.setPhase('over');
     this.emit('over', { result: this.result });
   }

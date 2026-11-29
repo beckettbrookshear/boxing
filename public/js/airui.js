@@ -109,7 +109,7 @@ export class AirUI {
     this.q('.nums').innerHTML = `<b style="color:${hex(TEAM_COLORS[0])}">${esc(this.teamNames[0])} ${a}</b> – <b style="color:${hex(TEAM_COLORS[1])}">${b} ${esc(this.teamNames[1])}</b>`;
     const clock = this.q('.clock');
     clock.textContent = fmt(g.clock);
-    clock.classList.toggle('urgent', g.clock <= 10 && g.phase === 'fight');
+    clock.classList.toggle('urgent', !!g.timeLimit && g.clock <= 10 && g.phase === 'fight');
 
     sc.views.forEach((view, i) => {
       const el = this.pilots[i], p = view.plane, r = view.rect;

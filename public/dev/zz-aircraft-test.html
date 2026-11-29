@@ -1,0 +1,98 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Aircraft designer test</title>
+<style>body { margin: 0; background: #000; color: #fff; font: 14px monospace; } canvas { display: block; } pre { position: absolute; left: 8px; top: 8px; margin: 0; text-shadow: 0 1px 0 #000; }</style>
+<canvas id="c" width="1280" height="720"></canvas>
+<pre id="out">running…</pre>
+<script type="module">
+// Checks buildCraft (game/air.js), then draws a lineup of designed aircraft
+// (every body and wing type) so the models can be eyeballed.
+const out = document.getElementById('out');
+try {
+const { AirGame, CRAFTS, WINGS, buildCraft, cleanDesign, designPoints, DESIGN_BUDGET } = await import('../js/game/air.js');
+const { BlockyRenderer } = await import('../js/render/blocky.js');
+const { SkyScene } = await import('../js/render/sky.js');
+const lines = [];
+let fails = 0;
+const check = (name, ok, extra = '') => { if (!ok) fails++; lines.push(`${ok ? 'ok  ' : 'FAIL'} ${name}${extra ? '  ' + extra : ''}`); };
+
+// 1. 3/3/3 straight wings = the stock craft
+for (const frame of Object.keys(CRAFTS)) {
+  const c = buildCraft({ frame, wings: 'straight', engine: 3, armor: 3, handling: 3 });
+  const b = CRAFTS[frame];
+  const same = ['speed', 'boost', 'turn', 'pitch', 'hp'].every((k) => Math.abs(c[k] - b[k]) < 1e-9);
+  check(`3/3/3 straight ${frame} = stock ${frame}`, same && Math.abs(c.hitR - b.hitR) < 1e-9);
+}
+// 2. Points move the right stats
+const fast = buildCraft({ engine: 5, armor: 1, handling: 4 }), tank = buildCraft({ engine: 1, armor: 5, handling: 4 });
+check('more engine = faster', fast.speed > tank.speed && fast.boost > tank.boost);
+check('more armor = more health', tank.hp > fast.hp);
+const nimble = buildCraft({ engine: 1, armor: 4, handling: 5 });
+check('more handling = turns faster', nimble.turn > tank.turn);
+// 3. Wings change the trade-offs
+const w = (wings) => buildCraft({ frame: 'plane', wings, engine: 3, armor: 3, handling: 3 });
+check('swept is faster than straight', w('swept').speed > w('straight').speed);
+check('biplane turns tighter than straight', w('biplane').turn > w('straight').turn);
+check('delta is a smaller target', w('delta').hitR < w('straight').hitR);
+check('quadcopter ignores wings', buildCraft({ frame: 'quad', wings: 'biplane' }).turn === buildCraft({ frame: 'quad', wings: 'straight' }).turn);
+// 4. Bad saves are repaired
+const bad = cleanDesign({ name: '   ', frame: 'ufo', wings: 'bat', engine: 9, armor: 9, handling: 9, color: 'red', trim: -4 });
+check('bad save is repaired', bad.frame === 'plane' && bad.wings in WINGS && designPoints(bad) <= DESIGN_BUDGET && Number.isInteger(bad.color) && bad.name === 'MY JET', JSON.stringify(bad));
+check('long names are cut to 12', cleanDesign({ name: 'ABCDEFGHIJKLMNOP' }).name.length === 12);
+
+// 5. A dogfight with designed aircraft runs (all frames, as human-free CPUs)
+const designs = [
+  { name: 'SWEPT', frame: 'plane', wings: 'swept', engine: 4, armor: 3, handling: 3, color: 0xe0402a, trim: 0xf2f2f2 },
+  { name: 'DELTA', frame: 'plane', wings: 'delta', engine: 3, armor: 2, handling: 5, color: 0x2a6ae0, trim: 0xf0c020 },
+  { name: 'BIPLANE', frame: 'plane', wings: 'biplane', engine: 2, armor: 4, handling: 4, color: 0xf0c020, trim: 0x222428 },
+  { name: 'STRAIGHT', frame: 'plane', wings: 'straight', engine: 3, armor: 5, handling: 2, color: 0x2aa04a, trim: 0xf2f2f2 },
+  { name: 'ROCKET D', frame: 'rocket', wings: 'delta', engine: 5, armor: 3, handling: 2, color: 0x8a3ad0, trim: 0xf2f2f2 },
+  { name: 'ROCKET B', frame: 'rocket', wings: 'biplane', engine: 3, armor: 4, handling: 3, color: 0xf07a20, trim: 0x222428 },
+  { name: 'ROCKET S', frame: 'rocket', wings: 'swept', engine: 4, armor: 2, handling: 4, color: 0x10a0a0, trim: 0xf2f2f2 },
+  { name: 'QUAD', frame: 'quad', wings: 'straight', engine: 3, armor: 5, handling: 2, color: 0xe04a9a, trim: 0xf2f2f2 },
+];
+{
+  const pilots = designs.map((d, i) => ({ team: i % 2, name: d.name, kind: 'cpu', craft: buildCraft(d) }));
+  const g = new AirGame({ pilots, killsToWin: 6, timeLimit: 120 });
+  let kills = 0; g.on((e) => { if (e.type === 'kill' || e.type === 'down' || e.type === 'shotDown') kills++; });
+  g.start();
+  let t = 0, nan = false;
+  while (g.phase !== 'over' && t < 140) { g.update(1 / 60); t += 1 / 60; if (g.planes.some((p) => p.alive && !isFinite(p.pos.x + p.pos.y + p.pos.z))) nan = true; }
+  check('dogfight with designed aircraft finishes', g.phase === 'over', `t=${t.toFixed(0)}s score ${g.score.join('-')}`);
+  check('no NaN positions', !nan);
+  check('designed paint is used', g.planes[1].color === designs[1].color);
+}
+
+// 5b. No time limit: the fight goes on until someone reaches the target
+{
+  const pilots = designs.map((d, i) => ({ team: i % 2, name: d.name, kind: 'cpu', craft: buildCraft(d) }));
+  const g = new AirGame({ pilots, killsToWin: 6 });
+  g.start();
+  let t = 0;
+  while (g.phase !== 'over' && t < 3000) { g.update(1 / 30); t += 1 / 30; }
+  check('no time limit: still fighting after 3 min, ends by shoot-downs', t > 185 && g.phase === 'over' && g.result.why === 'kills' && g.result.team >= 0 && Math.max(...g.score) === 6,
+    `ended ${t.toFixed(0)}s score ${g.score.join('-')} clock ${g.clock.toFixed(0)}`);
+}
+
+// 6. Lineup render
+const tier = new BlockyRenderer(document.getElementById('c'));
+const g = new AirGame({ pilots: designs.map((d, i) => ({ team: i % 2, name: d.name, kind: 'cpu', craft: buildCraft(d) })), demo: true, killsToWin: 99, timeLimit: 999 });
+g.start();
+const sky = new SkyScene(tier, g);
+g.planes.forEach((p, i) => {
+  const col = i % 4, row = Math.floor(i / 4);
+  p.pos = { x: (col - 1.5) * 9, y: 60 - row * 7, z: 0 };
+  p.yaw = 0.7; p.pitch = 0.05; p.roll = 0; p.safeT = 0;
+});
+sky.render(0.016);
+const cam = sky.views[0].camera;
+cam.aspect = 1280 / 720; cam.updateProjectionMatrix();
+cam.position.set(4, 64, 34); cam.lookAt(0, 56.5, 0);
+tier.renderer.setSize(1280, 720, false);
+tier.renderer.setViewport(0, 0, 1280, 720);
+tier.renderer.setScissorTest(false);
+tier.renderer.render(sky.scene, cam);
+
+out.textContent = (fails ? `FAILED ${fails}\n` : 'OK\n') + lines.join('\n');
+} catch (err) { out.textContent = 'ERROR ' + err.stack; }
+</script>

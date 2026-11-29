@@ -3,7 +3,7 @@
 // graphics tier's WebGLRenderer into its own scene. With two human pilots the
 // screen is split left/right, one chase camera each.
 import * as THREE from '../../vendor/three.module.js';
-import { ARENA_R, CEILING, forwardOf } from '../game/air.js';
+import { ARENA_R, CEILING, forwardOf, TEAM_COLORS } from '../game/air.js';
 
 const v = (x, y, z) => new THREE.Vector3(x, y, z);
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -116,19 +116,26 @@ export class SkyScene {
     const root = new THREE.Group();
     root.rotation.order = 'YXZ';
     const body = new THREE.MeshStandardMaterial({ color: p.color, roughness: 0.45, metalness: 0.2, flatShading: true });
-    const white = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.5, flatShading: true });
+    // A designed aircraft (game/air.js buildCraft) has its own trim color and parts.
+    const design = p.craft.design || null;
+    const white = new THREE.MeshStandardMaterial({ color: design ? design.trim : 0xf2f2f2, roughness: 0.5, flatShading: true });
     const dark = new THREE.MeshStandardMaterial({ color: 0x222428, roughness: 0.6 });
     const glass = new THREE.MeshStandardMaterial({ color: 0x9fd8ff, roughness: 0.1, metalness: 0.6 });
     const add = (geo, mat, x, y, z, parent = root) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); parent.add(m); return m; };
     const parts = { root, body };
+    const mats = { body, white, dark, glass };
+    const wings = design ? design.wings : 'straight';
     // Nose points +z
-    if (p.craftId === 'quad') this.buildQuad(add, parts, { body, white, dark, glass });
-    else if (p.craftId === 'rocket') this.buildRocket(add, parts, { body, white, dark, glass });
-    else this.buildPlaneBody(add, parts, { body, white, dark, glass });
+    if (p.craftId === 'quad') this.buildQuad(add, parts, mats);
+    else if (p.craftId === 'rocket') this.buildRocket(add, parts, mats, wings);
+    else this.buildPlaneBody(add, parts, mats, wings);
+    // Heavy armor shows as bolted-on plates.
+    if (design && design.armor >= 4) this.addArmor(add, p.craftId, dark, design.armor);
     this.scene.add(root);
 
-    // Name tag and team marker that stay the same size on screen
-    const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.tagTexture(p.name, p.color), depthTest: false, sizeAttenuation: false, transparent: true }));
+    // Name tag and team marker that stay the same size on screen. The stripe is
+    // the team color, since a designed aircraft can be any color.
+    const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.tagTexture(p.name, TEAM_COLORS[p.team]), depthTest: false, sizeAttenuation: false, transparent: true }));
     tag.scale.set(0.12, 0.03, 1);
     tag.renderOrder = 10;
     this.scene.add(tag);
@@ -164,30 +171,58 @@ export class SkyScene {
   }
 
   // Rocket: a round body with a pointed nose, four tail fins and a flame.
-  buildRocket(add, parts, { body, white, dark, glass }) {
+  // wings: fin shape (straight, swept, delta = big fins, biplane = extra canards at the nose).
+  buildRocket(add, parts, { body, white, dark, glass }, wings = 'straight') {
     const along = (geo) => geo.rotateX(Math.PI / 2);                          // cylinder axis along z
     add(along(new THREE.CylinderGeometry(0.75, 0.75, 4.6, 12)), body, 0, 0, 0);
     add(along(new THREE.ConeGeometry(0.75, 1.8, 12)), white, 0, 0, 3.2);      // nose cone
     add(along(new THREE.CylinderGeometry(0.77, 0.77, 0.35, 12)), white, 0, 0, 1.4);   // stripe
     add(new THREE.SphereGeometry(0.38, 10, 8), glass, 0, 0.55, 1.9);          // window
+    const fin = { straight: [1.5, 1.5, 0], swept: [1.3, 1.9, 0.5], delta: [2.1, 2.2, 0.25], biplane: [1.3, 1.3, 0] }[wings] || [1.5, 1.5, 0];
     for (let i = 0; i < 4; i++) {                                             // fins
       const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
-      const fin = add(new THREE.BoxGeometry(0.14, 1.5, 1.5), i % 2 ? white : body, Math.cos(a) * 0.95, Math.sin(a) * 0.95, -1.8);
-      fin.rotation.z = a - Math.PI / 2;
+      const f = add(new THREE.BoxGeometry(0.14, fin[0], fin[1]), i % 2 ? white : body, Math.cos(a) * (0.2 + fin[0] / 2), Math.sin(a) * (0.2 + fin[0] / 2), -1.8);
+      f.rotation.z = a - Math.PI / 2;
+      f.rotation.x = fin[2];  // swept fins lean back
+    }
+    if (wings === 'biplane') {                                                // canards near the nose
+      for (const x of [-1, 1]) add(new THREE.BoxGeometry(1.0, 0.1, 0.6), white, x * 1.1, 0, 1.6);
     }
     add(along(new THREE.CylinderGeometry(0.5, 0.65, 0.5, 12)), dark, 0, 0, -2.5);     // nozzle
     const flame = add(along(new THREE.ConeGeometry(0.5, 2.4, 10)).rotateX(Math.PI), new THREE.MeshBasicMaterial({ color: 0xffa030, transparent: true, opacity: 0.85, depthWrite: false }), 0, 0, -3.9);
     parts.flame = flame;
   }
 
-  buildPlaneBody(add, parts, { body, white, dark, glass }) {
+  // wings: 'straight' | 'swept' | 'delta' | 'biplane' (see WINGS in game/air.js)
+  buildPlaneBody(add, parts, { body, white, dark, glass }, wings = 'straight') {
     const root = parts.root;
     add(new THREE.BoxGeometry(1.1, 1.1, 4.6), body, 0, 0, 0);                 // fuselage
     add(new THREE.BoxGeometry(0.9, 0.9, 0.6), white, 0, 0, 2.5);              // nose
     add(new THREE.BoxGeometry(0.8, 0.55, 1.2), glass, 0, 0.75, 0.6);          // cockpit
-    add(new THREE.BoxGeometry(6.4, 0.18, 1.5), body, 0, -0.15, 0.4);          // wings
-    add(new THREE.BoxGeometry(1.2, 0.2, 1.4), white, -2.8, -0.12, 0.4);       // wing tips
-    add(new THREE.BoxGeometry(1.2, 0.2, 1.4), white, 2.8, -0.12, 0.4);
+    if (wings === 'swept') {
+      for (const s of [-1, 1]) {                                              // each wing angled back
+        const w = add(new THREE.BoxGeometry(3.3, 0.18, 1.3), body, s * 1.75, -0.15, 0.1);
+        w.rotation.y = s * 0.45;
+        const tip = add(new THREE.BoxGeometry(0.9, 0.2, 1.1), white, s * 3.1, -0.12, -0.6);
+        tip.rotation.y = s * 0.45;
+      }
+    } else if (wings === 'delta') {
+      const tri = new THREE.Shape();                                          // one big triangle
+      tri.moveTo(0, 1.6); tri.lineTo(3.2, -1.9); tri.lineTo(-3.2, -1.9); tri.closePath();
+      const geo = new THREE.ExtrudeGeometry(tri, { depth: 0.16, bevelEnabled: false }).rotateX(Math.PI / 2);
+      add(geo, body, 0, -0.07, -0.2);
+      for (const s of [-1, 1]) add(new THREE.BoxGeometry(0.5, 0.2, 0.7), white, s * 2.9, -0.12, -1.75);
+    } else {
+      const ys = wings === 'biplane' ? [-0.5, 1.05] : [-0.15];
+      for (const y of ys) {
+        add(new THREE.BoxGeometry(6.4, 0.18, 1.5), body, 0, y, 0.4);          // wings
+        add(new THREE.BoxGeometry(1.2, 0.2, 1.4), white, -2.8, y + 0.03, 0.4); // wing tips
+        add(new THREE.BoxGeometry(1.2, 0.2, 1.4), white, 2.8, y + 0.03, 0.4);
+      }
+      if (wings === 'biplane') {                                              // struts between the wings
+        for (const x of [-2.2, 2.2]) for (const z of [0.0, 0.8]) add(new THREE.BoxGeometry(0.1, 1.55, 0.1), dark, x, 0.27, z);
+      }
+    }
     add(new THREE.BoxGeometry(2.6, 0.14, 0.9), body, 0, 0.1, -2.1);           // tailplane
     add(new THREE.BoxGeometry(0.16, 1.3, 1.0), white, 0, 0.75, -2.1);         // fin
     const prop = new THREE.Group();
@@ -199,6 +234,18 @@ export class SkyScene {
     blade2.rotation.z = Math.PI / 2;
     prop.add(blade2);
     parts.prop = prop;
+  }
+
+  // Armor plates on the sides (more armor, more plates).
+  addArmor(add, craftId, mat, armor) {
+    const rows = armor - 3;
+    for (let r = 0; r < rows; r++) {
+      for (const s of [-1, 1]) {
+        if (craftId === 'quad') add(new THREE.BoxGeometry(0.12, 0.45, 1.5), mat, s * (0.92 + r * 0.12), 0, 0);
+        else if (craftId === 'rocket') add(new THREE.BoxGeometry(0.14, 0.9, 1.6), mat, s * (0.82 + r * 0.14), 0, -0.4 + r * 1.2);
+        else add(new THREE.BoxGeometry(0.14, 0.8, 1.4), mat, s * (0.62 + r * 0.14), 0, 0.9 - r * 1.6);
+      }
+    }
   }
 
   tagTexture(text, color) {
