@@ -1,11 +1,13 @@
 # Block Brawlers
 
-Two 3D arcade games in one, built to be played with an **Xbox controller**:
+Three 3D arcade games in one, built to be played with an **Xbox controller**:
 
 - **🥊 Boxing:** a fighting game with power moves and your own custom fighter.
 - **✈️ Airplanes:** a dogfight over the sea with machine guns, homing missiles and barrel rolls.
+- **⚔️ Dungeon:** a top-down dungeon crawl through one level of monster-filled rooms to a boss,
+  for 1 player or 2 players together.
 
-Both have the same three modes: **1 player vs a CPU**, **2 players versus each other**, or **2 players
+Boxing and Airplanes have the same three modes: **1 player vs a CPU**, **2 players versus each other**, or **2 players
 together vs a team of CPUs**. Every CPU opponent is set to extremely easy.
 
 It It runs in a web browser
@@ -63,7 +65,7 @@ docker run -p 8080:8080 block-brawl
 
 1. Start the server on a computer that's on the same network as the Xbox.
 2. On the Xbox, open **Microsoft Edge** and go to `http://<your-ip>:8080`.
-3. Press any button on the controller, then choose **Boxing** or **Airplanes**.
+3. Press any button on the controller, then choose **Boxing**, **Airplanes** or **Dungeon**.
 4. Choose **Toggle Fullscreen** from the menu for the best view. The game asks Edge to send
    controller input straight to the game. If the controller drives a mouse cursor instead, check
    Edge's settings on the console for a controller or gamepad input mode.
@@ -100,7 +102,14 @@ the game picker. Boxing always uses Blocky graphics; the **Graphics** setting is
 | Homing missile | B | K |
 | Boost (hold) | LT or RT | Space / Shift |
 | Barrel roll | LB / RB | Q / E |
-| **Both** | | |
+| **Dungeon** | | |
+| Move | Left stick / D-pad | WASD |
+| Attack (hold to keep swinging) | A | J |
+| Shoot your bow | X | L |
+| Dodge roll | B | K |
+| Health potion | Y | I |
+| Take the weapon next to you | LB / RB (or LT / RT) | E or Space (or Q) |
+| **All games** | | |
 | Pause | Menu | Esc |
 
 Rumble works on controllers that support it.
@@ -135,11 +144,17 @@ Either player can pause with Menu or Esc.
   taking any damage for a **Perfect**.
 - **Stamina:** every punch costs stamina. A tired fighter moves slower and hits softer.
 - **Counters:** hitting someone while they are winding up or recovering does 1.5× damage.
-- **Blocking:** absorbs most damage but drains stamina. Run out of stamina and your guard breaks.
-  Uppercuts get through a guard the most.
+- **Blocking and guards:** absorbs most damage but drains stamina. Run out of stamina and your
+  guard breaks. Every punch comes in on a line: jabs and crosses **high**, hooks from the **side**,
+  uppercuts **low**. Hold block for a high guard, or tilt the stick (left/right = side, down = low);
+  the wrong guard doesn't stop the punch. Raise the right guard just before it lands to **PARRY**:
+  no damage, and the attacker is left wide open.
 - **Slips:** a well-timed LB/RB slip dodges a punch entirely.
-- **The arena:** a glowing energy barrier surrounds the floor. Get pinned against it and you can't
-  back away.
+- **The arena** (Arena on the Boxing menu): **Platform** has no walls. Knock your opponent off the
+  edge for a **RING OUT**; the more hurt a fighter is, the farther punches send them. **Barrier**
+  surrounds the floor with a glowing energy wall instead.
+- **2 Players vs Boss:** in 2 Players vs CPU, set **Opponents** to **1 Big CPU Boss** to team up
+  against one huge, heavy CPU boxer with almost twice the health.
 
 There are 3 roster fighters with different strengths, and options for the number of rounds and
 the round time (30, 60 or 99 seconds). CPU boxers are extremely easy: slow to react, they throw one
@@ -190,7 +205,7 @@ A dogfight over the sea between two teams of blocky aircraft.
 
   | Aircraft | Speed | Turning | Health | Special |
   |---|---|---|---|---|
-  | Plane | Medium | Good | 100 | All-rounder |
+  | Fighter Jet | Medium | Good | 100 | All-rounder |
   | Quadcopter | Slow | Spins on the spot | 85 | Up/down on the stick climbs and sinks straight, so it can hover-fight; smaller target |
   | Rocket | Very fast | Wide | 120 | Boosting outruns missiles; boost refills fastest |
 
@@ -212,6 +227,40 @@ CPU pilots are extremely easy: they turn lazily, fire short, inaccurate bursts o
 and hardly ever use missiles. The rules are in `public/js/game/air.js`, the 3D scene in
 `render/sky.js`, and the HUD in `js/airui.js`.
 
+## ⚔️ Dungeon
+
+One level of six rooms, seen from above, ending at the Bone King's throne. Play alone or with a
+friend (**Players: 2** on the Dungeon menu; you share one screen and the camera keeps you both in
+view).
+
+- **Rooms:** walk into a room and iron gates shut behind you. Beat every wave of monsters and the
+  gates open again (and everyone gets a little health back).
+- **Weapons:** you start with a Sword and a Bow. Chests (they open when you walk up) and the floor
+  have more. Stand on one and press LB/RB / Q to swap; your old one stays on the floor.
+
+  | Melee | | Bows (use arrows) | |
+  |---|---|---|---|
+  | Sword | Fast and balanced | Bow | Quick shots |
+  | Axe | Wide, heavy chops | Crossbow | Slow, shoots through enemies |
+  | Spear | Long reach | Triple Bow | Three arrows at once |
+  | Daggers | Very fast stabs | | |
+  | Hammer | Slow, smashes all around you | | |
+
+  Every third swing in a row hits harder. Attacks turn you toward the nearest monster in front.
+- **Monsters:** Zombies (slow, grab you), Skeletons (shoot arrows from a distance), Spiders (fast,
+  leap at you), Slimes (split into small slimes), Blast Bugs (run up, glow and explode: get away
+  from the red circle) and the **Bone King**: he smashes the ground (purple circle), fires fans of
+  bone bolts and calls in more monsters, and gets faster at half health.
+- **Health:** a potion (Y / I) heals over half your health, then takes 18 seconds to refill.
+  Monsters sometimes drop food (heals) and arrows. Gems are just for your score.
+- **Lives:** you share 3. A knocked-out hero comes back after 3 seconds (next to their partner, or
+  at the room's door). Lose them all and it's game over.
+
+The rules are in `public/js/game/dungeon.js`, the 3D scene in `render/dungeon.js`, and the HUD
+in `js/dungeonui.js`. `dev/dungeon.html` plays it on its own for testing (`?demo=1` lets a CPU
+hero play, `?skip=5` starts at the boss, `?god=1` can't be hurt). `index.html?autostart=dungeon`
+(or `dungeon2`) jumps straight in, and `index.html?menu=dungeon` opens its menu.
+
 ## Project layout
 
 ```
@@ -225,9 +274,11 @@ public/
   js/input.js             Xbox controller + keyboard, rumble
   js/audio.js             Synthesized sound effects (no audio files yet)
   js/game/                PURE GAME LOGIC: fighter.js, match.js (teams too), controllers.js (AI),
-                          powers.js, air.js (Airplanes)
-  js/render/              Boxing graphics tiers (blocky.js, smooth.js, hd.js), sky.js (Airplanes)
+                          powers.js, air.js (Airplanes), dungeon.js (Dungeon)
+  js/render/              Boxing graphics tiers (blocky.js, smooth.js, hd.js), sky.js (Airplanes),
+                          dungeon.js (Dungeon)
   js/airui.js             Airplanes HUD, pause and results screens
+  js/dungeonui.js         Dungeon HUD, pause and results screens
   vendor/three.module.js  Three.js r170, stored locally so it works offline
   vendor/addons/          Official Three.js add-ons used by HD (bloom, reflections)
   dev/sim.html            Simulates 12 CPU-vs-CPU fights, for balance testing

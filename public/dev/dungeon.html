@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dungeon test</title>
+<link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+<!-- Plays the Dungeon game on its own, for testing.
+     ?players=2      two heroes (co-op)
+     ?demo=1         a CPU hero plays by itself
+     ?ff=40          fast-forward this many seconds of game time first (with demo=1)
+     ?god=1          heroes can't be hurt
+     ?close=0.5      camera closer (for checking models) -->
+<canvas id="game"></canvas>
+<div id="banner"></div>
+<div id="subbanner"></div>
+<div id="popups"></div>
+<div id="pad-status"></div>
+<script type="module">
+import * as THREE from '../vendor/three.module.js';
+import { Input } from '../js/input.js';
+import { Sound } from '../js/audio.js';
+import { UI } from '../js/ui.js';
+import { DungeonGame } from '../js/game/dungeon.js';
+import { DungeonScene } from '../js/render/dungeon.js';
+import { DungeonUI } from '../js/dungeonui.js';
+
+const q = new URLSearchParams(location.search);
+const canvas = document.getElementById('game');
+const gl = new THREE.WebGLRenderer({ canvas, antialias: true });
+gl.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+gl.toneMapping = THREE.ACESFilmicToneMapping;
+gl.shadowMap.enabled = true;            // same as the Blocky tier the game uses
+gl.shadowMap.type = THREE.PCFSoftShadowMap;
+const resize = () => gl.setSize(window.innerWidth, window.innerHeight);
+resize();
+window.addEventListener('resize', resize);
+
+const input = new Input(), sound = new Sound(), ui = new UI();
+let game, scene, screen = 'dungeon';
+const dui = new DungeonUI({ ui, sound, input, actions: { resume: () => go('dungeon'), retry: start, quit: start } });
+function go(s) { screen = s; ui.show({ dungeon: 'none', dungeonPause: 'dg-pause', dungeonResult: 'dg-result' }[s]); dui.show(s); }
+function start() {
+  if (scene) scene.dispose();
+  game = new DungeonGame({ players: +(q.get('players') || 1), input, demo: q.get('demo') === '1' });
+  if (q.get('god')) for (const h of game.heroes) Object.defineProperty(h, 'safeT', { get: () => 1, set() {} });
+  game.on((e, g) => dui.onEvent(e, g));
+  scene = new DungeonScene({ renderer: gl }, game);
+  if (q.get('close')) scene.camScale = +q.get('close');
+  dui.start(game, scene);
+  // ?skip=5: rooms before room 5 are already cleared; start in the corridor to it
+  const skip = +(q.get('skip') || 0);
+  if (skip) {
+    for (const r of game.rooms) if (r.index < skip) r.cleared = true;
+    const r = game.rooms[skip], prev = game.rooms[skip - 1];
+    game.heroes.forEach((h, i) => { h.x = prev.x + prev.w / 2 + i; h.z = prev.z + prev.h / 2; });
+    game.checkpoint = prev;
+    scene.camTarget.set(game.heroes[0].x, 0, game.heroes[0].z);
+    void r;
+  }
+  // ?keytest=1: press keys, step the game by hand, and log what happened
+  if (q.get('keytest')) {
+    const key = (code, down) => window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', { code }));
+    const step = (n) => { for (let k = 0; k < n; k++) { input.poll(1 / 60); game.update(1 / 60); } };
+    const h = game.heroes[0], x0 = h.x;
+    key('KeyD', true); step(40); key('KeyD', false); step(1);
+    console.log('KEYTEST moved right ' + (h.x - x0).toFixed(2) + ' face ' + h.face.toFixed(2));
+    key('KeyW', true); step(10); key('KeyW', false); step(1);
+    console.log('KEYTEST W faces ' + h.face.toFixed(2) + ' (up the screen is -1.57)');
+    key('KeyJ', true); step(1); key('KeyJ', false); step(1);
+    console.log('KEYTEST swing combo ' + h.combo + ' cd ' + h.attackCD.toFixed(2));
+    step(40); key('KeyL', true); step(1); key('KeyL', false); step(1);
+    console.log('KEYTEST arrows ' + h.arrows + ' shots ' + game.shots.length);
+    key('KeyK', true); step(1); key('KeyK', false); step(1);
+    console.log('KEYTEST rolling ' + (h.rollT > 0));
+    h.hp = 40; key('KeyI', true); step(1); key('KeyI', false); step(1);
+    console.log('KEYTEST potion hp ' + h.hp);
+    // Walk to the daggers on the floor and take them
+    const it = game.items.find((x) => x.gear === 'daggers'); h.x = it.x; h.z = it.z; step(1);
+    key('KeyQ', true); step(1); key('KeyQ', false); step(1);
+    console.log('KEYTEST took ' + h.melee + ', floor now has ' + it.gear);
+  }
+  const ff = +(q.get('ff') || 0);
+  for (let t = 0; t < ff; t += 1 / 60) game.update(1 / 60);
+  if (ff) console.log('DGSTATE ' + JSON.stringify({ t: game.time.toFixed(0), phase: game.phase, cleared: game.rooms.filter((r) => r.cleared).map((r) => r.index),
+    room: game.room && game.room.index, wave: game.room && game.room.wave, lives: game.lives, kills: game.kills, mobs: game.mobs.filter((m) => m.alive).map((m) => m.kind + ':' + m.state),
+    hero: game.heroes.map((h) => [h.x.toFixed(1), h.z.toFixed(1), h.hp, h.melee, h.ranged, h.arrows]) }));
+  go('dungeon');
+  window.dg = { game, scene };
+}
+start();
+let last = performance.now(), resultT = 0;
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  const s = input.poll(dt);
+  if (s.anyPress) sound.unlock();
+  if (screen === 'dungeon') {
+    if (s.pause) go('dungeonPause');
+    else game.update(dt);
+    if (game.phase !== 'play') { resultT += dt; if (resultT > 3) { resultT = 0; dui.showResult(game); go('dungeonResult'); } }
+  } else if (screen === 'dungeonPause') { if (s.pause) go('dungeon'); else dui.pauseMenu.handle(s); }
+  else if (screen === 'dungeonResult') dui.resultMenu.handle(s);
+  scene.render(screen === 'dungeonPause' ? 0 : dt);
+  dui.update(dt);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

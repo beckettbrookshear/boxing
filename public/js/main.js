@@ -12,8 +12,12 @@ import { HDRenderer } from './render/hd.js';
 import { SkyScene } from './render/sky.js';
 import { AirUI } from './airui.js';
 import { AirDesigner, loadDesign } from './airdesign.js';
+import { DungeonGame } from './game/dungeon.js';
+import { DungeonScene } from './render/dungeon.js';
+import { DungeonUI } from './dungeonui.js';
 
-// Two games in one: Boxing (the fighting game) and Airplanes (a dogfight). Both
+// Three games in one: Boxing (the fighting game), Airplanes (a dogfight) and
+// Dungeon (a dungeon crawl, 1 player or 2 players together). Boxing and Airplanes
 // have the same three modes, and every CPU opponent is set to extremely easy.
 const MODES = ['1vCPU', '1v1', '2vCPU'];
 const MODE_LABELS = { '1vCPU': '1 Player vs CPU', '1v1': '2 Players: Versus', '2vCPU': '2 Players vs CPUs' };
@@ -57,7 +61,7 @@ const customDef = () => ({
 const SETTINGS_KEY = 'blockbrawl.settings';
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') || {}; } catch { saved = {}; }
-const settings = Object.assign({ mode: '1vCPU', rounds: 3, roundTime: 60, opponent: 0, fighter: -1, fighter2: 0, kills: 5, craft: 'plane', craft2: 'plane' }, saved);
+const settings = Object.assign({ mode: '1vCPU', rounds: 3, roundTime: 60, opponent: 0, fighter: -1, fighter2: 0, kills: 5, craft: 'plane', craft2: 'plane', arena: 'platform', foes: 'crew' }, saved);
 // Older saves had players: 1 / 2 instead of a mode.
 if (!MODES.includes(settings.mode)) settings.mode = saved.players === 2 ? '1v1' : '1vCPU';
 const validFighter = (i) => i >= -1 && i < OPPONENTS.length;
@@ -70,6 +74,12 @@ if (![30, 60, 99].includes(settings.roundTime)) settings.roundTime = 60;
 if (![3, 5, 10].includes(settings.kills)) settings.kills = 5;
 // 'custom' = the aircraft from the Design Aircraft screen.
 for (const k of ['craft', 'craft2']) if (!CRAFTS[settings[k]] && settings[k] !== 'custom') settings[k] = 'plane';
+// arena: 'platform' (no walls: knock them off the edge for a RING OUT) or 'barrier'.
+if (!['platform', 'barrier'].includes(settings.arena)) settings.arena = 'platform';
+// foes (Boxing, 2 Players vs CPU): 'crew' = the whole CPU roster, 'boss' = one big CPU boss.
+if (!['crew', 'boss'].includes(settings.foes)) settings.foes = 'crew';
+// Dungeon: 1 hero, or 2 heroes playing together.
+if (![1, 2].includes(settings.dgPlayers)) settings.dgPlayers = 1;
 const saveSettings = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 const cycle = (arr, cur, d) => arr[(arr.indexOf(cur) + d + arr.length) % arr.length];
 // -1 is your custom fighter; 0..n are the roster.
@@ -94,7 +104,8 @@ if (!RENDERERS[settings.graphics] || (settings.graphicsRev || 0) < 2) {
 // screen: which screen is showing. menu: on the title screen, 'pick' (choose a
 // game) or that game's menu ('boxing' / 'air'). match: the boxing match (or the
 // title demo). air / sky: the airplane game and its scene (or the menu's demo).
-const app = { screen: 'title', menu: 'pick', match: null, mode: '1vCPU', cams: { 1: 'fight', 2: 'side' }, resultT: 0, air: null, sky: null };
+// dungeon / dscene: the same for the Dungeon game.
+const app = { screen: 'title', menu: 'pick', match: null, mode: '1vCPU', cams: { 1: 'fight', 2: 'side' }, resultT: 0, air: null, sky: null, dungeon: null, dscene: null };
 Object.defineProperty(app, 'camMode', {
   get() { return this.cams[app.mode === '1vCPU' ? 1 : 2]; },
   set(v) { this.cams[app.mode === '1vCPU' ? 1 : 2] = v; },
@@ -128,12 +139,17 @@ function createRenderer() {
     document.getElementById('fatal').classList.remove('hidden');
     throw err;
   }
-  if (app.match) renderer.setFighters(...app.match.f);
+  if (app.match) { renderer.setFighters(...app.match.f); renderer.setArena(app.match.arena); }
   // The sky draws through the tier's WebGL renderer, so rebuild it too.
   if (app.air) {
     if (app.sky) app.sky.dispose();
     app.sky = new SkyScene(renderer, app.air);
     if (!app.air.demo) airUI.start(app.air, app.sky, app.airNames);
+  }
+  if (app.dungeon) {
+    if (app.dscene) app.dscene.dispose();
+    app.dscene = new DungeonScene(renderer, app.dungeon);
+    if (!app.dungeon.demo) dungeonUI.start(app.dungeon, app.dscene);
   }
 }
 
@@ -147,6 +163,12 @@ function syncTier() { if (rendererTier !== wantedTier()) createRenderer(); }
 const human = new HumanController(input);               // 1 player: any device
 const versus = [new HumanController(input, 0), new HumanController(input, 1)]; // 2 players
 const cpu = () => new AIController(CPU_LEVEL);
+
+// The CPU boss in 2 Players vs Boss: bigger, heavier, and much more health.
+// Tuning: poise = stagger time when hit; weight = extra heft on top of size
+// (harder to knock off a platform).
+const BOSS_HP = 1.9, BOSS_POWER = 1.12, BOSS_SCALE = 1.22, BOSS_POISE = 0.6, BOSS_WEIGHT = 2;
+const bossFight = () => app.mode === '2vCPU' && settings.foes === 'boss';
 
 // ================================================================== BOXING
 // A CPU boxer: the roster fighter, hitting softer. `twin` renames a mirror match.
@@ -172,6 +194,19 @@ function makeMatch(demo) {
     const b = fighterDef(settings.fighter2);
     fighters = [new Fighter(fighterDef(settings.fighter)), new Fighter(same ? { ...b, name: `${b.name} II`, colors: { ...b.colors, trunks: 0x1a1a1a, gloves: 0xd8a400 } } : b)];
     controllers = versus;
+  } else if (settings.foes === 'boss') {
+    // 2 players vs one big CPU boss: [P1, boss, P2], teams [0, 1, 0].
+    const p1 = new Fighter(fighterDef(settings.fighter));
+    const p2def = fighterDef(settings.fighter2);
+    const p2 = new Fighter(settings.fighter2 === settings.fighter ? { ...p2def, name: `${p2def.name} II`, colors: { ...p2def.colors, trunks: 0x10a0a0, gloves: 0x10a0a0 } } : p2def);
+    const bDef = cpuDef(OPPONENTS[settings.opponent]);
+    const boss = new Fighter({
+      ...bDef, name: `BOSS ${bDef.name}`, maxHp: 140 * BOSS_HP, scale: BOSS_SCALE, poise: BOSS_POISE, weight: BOSS_WEIGHT,
+      power: (bDef.power || 1) * BOSS_POWER,
+    });
+    fighters = [p1, boss, p2];
+    teams = [0, 1, 0];
+    controllers = [versus[0], cpu(), versus[1]];
   } else {
     // 2 players vs the whole roster. Order [P1, CPU, P2, CPU, CPU] keeps f[0] and
     // f[1] opponents (the HUD's two sides and the camera use them).
@@ -184,12 +219,13 @@ function makeMatch(demo) {
     controllers = [versus[0], cpu(), versus[1], cpu(), cpu()];
   }
   const m = new Match({
-    fighters, controllers, teams,
+    fighters, controllers, teams, arena: settings.arena,
     rounds: demo ? 3 : settings.rounds,
     roundTime: demo ? 45 : settings.roundTime,
     demo,
   });
   renderer.setFighters(...fighters);
+  renderer.setArena(m.arena);
   m.on((e) => renderer.effect(e));
   if (!demo) {
     m.on(onMatchEvent);
@@ -201,11 +237,12 @@ function makeMatch(demo) {
 
 // What each HUD side is called: a fighter's name in 1-on-1, the team in team fights.
 function sideLabels(m) {
-  if (app.mode === '2vCPU') return ['PLAYERS', 'CPUs'];
+  if (app.mode === '2vCPU') return ['PLAYERS', m.handicap ? m.f[1].name : 'CPUs'];
   if (app.mode === '1v1') return [`P1 · ${m.f[0].name}`, `${m.f[1].name} · P2`];
   return [m.f[0].name, m.f[1].name];
 }
-const teamTitle = (m, team) => (app.mode === '2vCPU' ? ['PLAYERS', 'CPUs'][team] : m.members(team)[0].name.toUpperCase());
+const teamTitle = (m, team) => (app.mode === '2vCPU' && !(m.handicap && team === 1) ? ['PLAYERS', 'CPUs'][team] : m.members(team)[0].name.toUpperCase());
+const pluralTeam = (m, team) => app.mode === '2vCPU' && !(m.handicap && team === 1);
 
 function onMatchEvent(e, m) {
   const side = (f) => m.teamOf(f); // 0 = left HUD, 1 = right
@@ -250,6 +287,7 @@ function onMatchEvent(e, m) {
       }
       sound.punch(Math.min(1.5, strength));
       if (e.counter) { ui.popup('COUNTER!', side(e.attacker), 'counter'); sound.cheer(0.5); }
+      else if (e.wrongGuard) ui.popup('WRONG GUARD!', side(e.defender));
       feel(e.defender, 0.4 + strength * 0.4, 0.6, 140 + strength * 60);
       feel(e.attacker, 0.1, 0.3 + strength * 0.2, 60);
       break;
@@ -259,6 +297,22 @@ function onMatchEvent(e, m) {
       if (e.guardBreak) ui.popup('GUARD BREAK!', side(e.attacker), 'counter');
       feel(e.defender, 0.05, 0.25, 50);
       break;
+    case 'parry':
+      sound.block();
+      sound.cheer(0.7);
+      ui.popup('PARRY!', side(e.defender), 'counter');
+      feel(e.defender, 0.2, 0.7, 120);
+      feel(e.attacker, 0.5, 0.3, 200);
+      break;
+    case 'ringOut':
+      // Knocked off the platform. The last one off a side also gets a 'ko' (below).
+      sound.whoosh();
+      sound.cheer(e.final ? 2 : 1.2);
+      if (!e.final) {
+        ui.popup('RING OUT!', side(e.fighter), 'counter');
+        feel(e.fighter, 1, 0.6, 500);
+      }
+      break;
     case 'whiff': sound.whoosh(); break;
     case 'slipped':
       sound.whoosh();
@@ -267,6 +321,7 @@ function onMatchEvent(e, m) {
     case 'tenSeconds': ui.popup('10 SECONDS', 2); break;
     case 'down':
       // A team fight: one fighter is out, but their side fights on.
+      if (e.ringOut) break; // 'ringOut' already showed it
       ui.popup(`${e.fighter.name.toUpperCase()} IS DOWN!`, side(e.fighter), 'counter');
       sound.cheer(1.3);
       feel(e.fighter, 1, 1, 450);
@@ -274,7 +329,7 @@ function onMatchEvent(e, m) {
       feel(e.by, 0.2, 0.4, 200);
       break;
     case 'ko':
-      ui.flash('K.O.!', e.perfect ? 'PERFECT!' : '', 2300, 'ko');
+      ui.flash(e.ringOut ? 'RING OUT!' : 'K.O.!', e.perfect ? 'PERFECT!' : '', 2300, 'ko');
       sound.bell(3);
       sound.cheer(2);
       // Knocked to the ground: a heavy hit, then a second thud as the body
@@ -290,8 +345,10 @@ function onMatchEvent(e, m) {
     case 'roundEnd': {
       const score = `${e.wins[0]} – ${e.wins[1]}`;
       const who = e.team >= 0 ? teamTitle(m, e.team) : '';
-      const title = e.team < 0 ? 'DRAW ROUND' : e.matchOver ? `${who} WIN${app.mode === '2vCPU' ? '' : 'S'}!` : `${who} TAKE${app.mode === '2vCPU' ? '' : 'S'} ROUND ${e.round}`;
-      ui.flash(title, e.perfect ? `Perfect! · ${score}` : score, 2700);
+      const s = e.team >= 0 && pluralTeam(m, e.team) ? '' : 'S';
+      const title = e.team < 0 ? 'DRAW ROUND' : e.matchOver ? `${who} WIN${s}!` : `${who} TAKE${s} ROUND ${e.round}`;
+      const how = e.how === 'Ring Out' ? 'Ring out · ' : '';
+      ui.flash(title, e.perfect ? `Perfect! · ${how}${score}` : how + score, 2700);
       if (e.team >= 0) sound.cheer(1.2);
       break;
     }
@@ -372,6 +429,38 @@ function airDemo() {
   g.start();
 }
 
+// ================================================================== DUNGEON
+const dungeonUI = new DungeonUI({
+  ui, sound, input,
+  actions: { resume: () => goto('dungeon'), retry: () => startDungeon(), quit: () => toMenu('dungeon') },
+});
+
+function setDungeon(game) {
+  if (app.dscene) app.dscene.dispose();
+  app.dungeon = game;
+  app.dscene = game ? new DungeonScene(renderer, game) : null;
+}
+
+function startDungeon() {
+  sound.unlock();
+  ui.clearBanner();
+  setAir(null);
+  app.match = null;
+  app.mode = settings.dgPlayers === 2 ? '1v1' : '1vCPU'; // who plays on what (input slots)
+  const game = new DungeonGame({ players: settings.dgPlayers, input });
+  game.on((e, g) => dungeonUI.onEvent(e, g));
+  setDungeon(game);
+  dungeonUI.start(game, app.dscene);
+  app.resultT = 3;
+  goto('dungeon');
+  ui.flash('THE DUNGEON', 'Clear every room and beat the Bone King!', 2400, 'fight');
+}
+
+// Background for the Dungeon menu: a CPU hero fighting through the rooms.
+function dungeonDemo() {
+  setDungeon(new DungeonGame({ demo: true }));
+}
+
 // ================================================================== MENUS
 const ROUNDS = [1, 3, 5];       // best of
 const TIMES = [30, 60, 99];     // seconds
@@ -395,6 +484,12 @@ const craftItem = (label, key) => ({
   left: () => { settings[key] = cycle(CRAFT_CHOICES, settings[key], -1); saveSettings(); },
   right: () => { settings[key] = cycle(CRAFT_CHOICES, settings[key], 1); saveSettings(); },
 });
+function setArena() {
+  settings.arena = settings.arena === 'platform' ? 'barrier' : 'platform';
+  saveSettings();
+  // Show it right away in the menu's demo fight.
+  if (app.screen === 'title' && app.match && app.match.demo) app.match = makeMatch(true);
+}
 const backItem = { label: '◀ Back to Games', action: () => openMenu('pick') };
 
 const MENUS = {
@@ -403,6 +498,7 @@ const MENUS = {
     items: [
       { label: '🥊 Boxing', action: () => openMenu('boxing') },
       { label: '✈️ Airplanes', action: () => openMenu('air') },
+      { label: '⚔️ Dungeon', action: () => openMenu('dungeon') },
       { label: 'Controls', action: () => goto('controls') },
       // Embedded views (like VS Code's Simple Browser) don't allow fullscreen.
       ...(document.fullscreenEnabled ? [{ label: 'Toggle Fullscreen', action: toggleFullscreen }] : []),
@@ -419,7 +515,15 @@ const MENUS = {
         label: () => `Opponent: ${esc(OPPONENTS[settings.opponent].name)} ${moveTag(OPPONENTS[settings.opponent])}`,
         left: () => { settings.opponent = (settings.opponent + OPPONENTS.length - 1) % OPPONENTS.length; saveSettings(); },
         right: () => { settings.opponent = (settings.opponent + 1) % OPPONENTS.length; saveSettings(); } },
-      { show: () => settings.mode === '2vCPU', label: () => `Opponents: ${OPPONENTS.map((o) => esc(o.name.split(' ')[0])).join(', ')} (CPU)` },
+      { show: () => settings.mode === '2vCPU',
+        label: () => (settings.foes === 'boss' ? 'Opponents: 1 Big CPU Boss' : `Opponents: ${OPPONENTS.map((o) => esc(o.name.split(' ')[0])).join(', ')} (CPU)`),
+        left: () => { settings.foes = settings.foes === 'boss' ? 'crew' : 'boss'; saveSettings(); syncTitleItems(); },
+        right: () => { settings.foes = settings.foes === 'boss' ? 'crew' : 'boss'; saveSettings(); syncTitleItems(); } },
+      { show: () => settings.mode === '2vCPU' && settings.foes === 'boss',
+        label: () => `Boss: ${esc(OPPONENTS[settings.opponent].name)} ${moveTag(OPPONENTS[settings.opponent])}`,
+        left: () => { settings.opponent = (settings.opponent + OPPONENTS.length - 1) % OPPONENTS.length; saveSettings(); },
+        right: () => { settings.opponent = (settings.opponent + 1) % OPPONENTS.length; saveSettings(); } },
+      { label: () => `Arena: ${settings.arena === 'platform' ? 'Platform (ring-outs)' : 'Barrier (walled in)'}`, left: setArena, right: setArena },
       { label: 'Create Fighter', action: () => goto('create') },
       { label: () => (settings.rounds === 1 ? 'Rounds: 1' : `Rounds: Best of ${settings.rounds}`),
         left: () => { settings.rounds = cycle(ROUNDS, settings.rounds, -1); saveSettings(); },
@@ -446,6 +550,17 @@ const MENUS = {
       backItem,
     ],
   },
+  dungeon: {
+    heading: '⚔️ DUNGEON',
+    items: [
+      { label: 'Start Adventure', action: startDungeon },
+      { label: () => (settings.dgPlayers === 2 ? 'Players: 2 (together)' : 'Players: 1'),
+        left: () => { settings.dgPlayers = 3 - settings.dgPlayers; saveSettings(); },
+        right: () => { settings.dgPlayers = 3 - settings.dgPlayers; saveSettings(); } },
+      { label: '<small>6 rooms · 5 weapons · 3 bows · 6 kinds of monsters · 1 boss</small>' },
+      backItem,
+    ],
+  },
 };
 const titleMenu = new Menu(document.getElementById('title-menu'), [], { onBack: () => { if (app.menu !== 'pick') openMenu('pick'); } });
 const visibleItems = () => MENUS[app.menu].items.filter((it) => !it.show || it.show());
@@ -465,10 +580,12 @@ function openMenu(which) {
   titleMenu.items = visibleItems();
   titleMenu.index = 0;
   titleMenu.render();
-  // The Airplanes menu shows planes behind it; the others show a boxing demo.
+  // The Airplanes and Dungeon menus show their game behind them; the others show a boxing demo.
   if (which !== 'air' && was === 'air') setAir(null);
+  if (which !== 'dungeon' && was === 'dungeon') setDungeon(null);
   syncTier();
   if (which === 'air' && !app.air) airDemo();
+  if (which === 'dungeon' && !app.dungeon) dungeonDemo();
 }
 
 const pauseMenu = new Menu(document.getElementById('pause-menu'), [
@@ -593,6 +710,7 @@ function startPreview() {
   app.previewCtl = new PreviewController();
   const m = new Match({ fighters: [a, b], controllers: [app.previewCtl, new DummyController()], rounds: 1, roundTime: 99999, demo: true });
   renderer.setFighters(a, b);
+  renderer.setArena(m.arena); // walled in, so the power-move test never knocks the partner off
   m.on((e) => {
     renderer.effect(e);
     if (e.type === 'powerStart') sound.powerUp();
@@ -617,13 +735,16 @@ function goto(screen) {
   app.screen = screen;
   syncTier();
   ui.show({ title: 'title', controls: 'controls', create: 'create', paused: 'pause', result: 'result', fight: 'none',
-    air: 'none', airPause: 'air-pause', airResult: 'air-result', airDesign: 'air-design' }[screen]);
+    air: 'none', airPause: 'air-pause', airResult: 'air-result', airDesign: 'air-design',
+    dungeon: 'none', dungeonPause: 'dg-pause', dungeonResult: 'dg-result' }[screen]);
   ui.showHud(screen === 'fight' || screen === 'paused');
   airUI.show(screen);
+  dungeonUI.show(screen);
   if (screen === 'airDesign') { ui.clearBanner(); airDesigner.open(); }
   if (screen === 'create') {
     ui.clearBanner();
     setAir(null);
+    setDungeon(null);
     startPreview();
     createMenu.index = 0;
     createMenu.render();
@@ -641,6 +762,7 @@ function goto(screen) {
 function startFight() {
   sound.unlock();
   setAir(null);
+  setDungeon(null);
   app.mode = settings.mode;
   app.match = makeMatch(false);
   app.resultT = 0;
@@ -655,6 +777,7 @@ function toMenu(which = 'pick') {
   ui.clearBanner();
   app.mode = '1vCPU';
   setAir(null);
+  setDungeon(null);
   app.match = makeMatch(true);
   goto('title');
   openMenu(which);
@@ -680,7 +803,7 @@ function frame(now) {
   const s = input.poll(dt);
   if (s.anyPress) sound.unlock();
   // With 2 players set up, show who plays on what (it changes as controllers connect).
-  const playing = app.screen === 'fight' || (app.screen.startsWith('air') && app.screen !== 'airDesign');
+  const playing = app.screen === 'fight' || (app.screen.startsWith('air') && app.screen !== 'airDesign') || app.screen.startsWith('dungeon');
   const showSlots = (playing && app.mode !== '1vCPU') || (twoHumans() && (app.screen === 'title' || app.screen === 'controls'));
   const padKey = input.padName + (input.gamepadBlocked ? '#blocked' : '') + (showSlots ? input.slotSummary : '');
   if (padShown !== padKey) { padShown = padKey; ui.setPad(input.padName, input.gamepadBlocked, showSlots ? input.slots.map((x) => x.label) : null); }
@@ -692,6 +815,10 @@ function frame(now) {
       titleMenu.handle(s);
       if (app.air) {
         app.air.update(dt);
+      } else if (app.dungeon) {
+        app.dungeon.update(dt);
+        // Start the demo over when it finishes or gets stuck
+        if (app.dungeon.phase !== 'play' || app.dungeon.time > 240) dungeonDemo();
       } else if (m) {
         m.update(dt);
         if (m.phase === 'over' && m.phaseT > 4) app.match = makeMatch(true);
@@ -699,7 +826,7 @@ function frame(now) {
       break;
     case 'controls':
       if (s.back || s.confirm) goto('title');
-      if (app.air) app.air.update(dt); else m.update(dt);
+      if (app.air) app.air.update(dt); else if (app.dungeon) app.dungeon.update(dt); else m.update(dt);
       break;
     case 'create':
       if (app.editing) {
@@ -753,11 +880,32 @@ function frame(now) {
       airDesigner.handle(s);
       if (app.screen === 'airDesign' && app.air) app.air.update(dt);
       break;
+    case 'dungeon':
+      if (s.pause || s.disconnected) { goto('dungeonPause'); break; }
+      app.dungeon.update(dt);
+      if (app.dungeon.phase !== 'play') {
+        app.resultT -= dt;
+        if (app.resultT <= 0) { dungeonUI.showResult(app.dungeon); goto('dungeonResult'); }
+      }
+      break;
+    case 'dungeonPause':
+      if (s.pause) { goto('dungeon'); break; }
+      dungeonUI.pauseMenu.handle(s);
+      break;
+    case 'dungeonResult':
+      dungeonUI.resultMenu.handle(s);
+      if (app.dungeon) app.dungeon.update(dt);
+      break;
   }
 
   if (app.sky) {
     app.sky.render(app.screen === 'airPause' ? 0 : dt);
     if (app.screen === 'air' || app.screen === 'airPause') airUI.update();
+    return;
+  }
+  if (app.dscene) {
+    app.dscene.render(app.screen === 'dungeonPause' ? 0 : dt);
+    if (app.screen === 'dungeon' || app.screen === 'dungeonPause') dungeonUI.update(dt);
     return;
   }
   const mode = app.screen === 'title' || app.screen === 'controls' ? 'orbit' : app.screen === 'create' ? 'side' : app.camMode;
@@ -777,18 +925,25 @@ function updateFocusOverlay() {
     focusEl.classList.toggle('hidden', has);
     if (!has && app.screen === 'fight') goto('paused');
     if (!has && app.screen === 'air') goto('airPause');
+    if (!has && app.screen === 'dungeon') goto('dungeonPause');
   }
 }
 focusEl.addEventListener('pointerdown', () => { window.focus(); focusEl.classList.add('hidden'); });
 // Start audio directly inside a user gesture: embedded frames require it.
 for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => sound.unlock());
 
-toMenu('pick');
+// Dev shortcut: index.html?menu=dungeon (or boxing / air) opens that game's menu.
+const startMenu = new URLSearchParams(location.search).get('menu');
+toMenu(MENUS[startMenu] ? startMenu : 'pick');
 // Dev shortcut: index.html?autostart jumps straight in. Values: (none) boxing vs CPU,
-// 2 = boxing versus, team = boxing 2 vs CPUs, air / air2 / airteam = the same for planes.
+// 2 = boxing versus, team = boxing 2 vs CPUs, air / air2 / airteam = the same for planes,
+// dungeon / dungeon2 = the dungeon with 1 or 2 heroes.
 // The mode applies to this visit only (not saved).
 const auto = new URLSearchParams(location.search).get('autostart');
-if (auto !== null) {
+if (auto !== null && auto.startsWith('dungeon')) {
+  settings.dgPlayers = auto === 'dungeon2' ? 2 : 1;
+  startDungeon();
+} else if (auto !== null) {
   const air = auto.startsWith('air');
   const kind = air ? auto.slice(3) : auto;
   settings.mode = kind === '2' ? '1v1' : kind === 'team' ? '2vCPU' : '1vCPU';

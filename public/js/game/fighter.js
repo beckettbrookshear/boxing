@@ -3,26 +3,41 @@
 import { buildPowerMove, cleanPower, METER_MAX } from './powers.js';
 
 export const MOVES = {
-  //        windup  active  recovery  dmg  stamina reach  stun   push  blockMult
-  jab:   { windup: 0.07, active: 0.08, recovery: 0.16, damage: 4,  stamina: 5,  reach: 1.65, stun: 0.18, push: 0.15, blockMult: 0.12, hand: 'L' },
-  cross: { windup: 0.13, active: 0.08, recovery: 0.24, damage: 8,  stamina: 10, reach: 1.75, stun: 0.28, push: 0.30, blockMult: 0.18, hand: 'R' },
-  hook:  { windup: 0.17, active: 0.09, recovery: 0.30, damage: 11, stamina: 14, reach: 1.40, stun: 0.36, push: 0.35, blockMult: 0.28, hand: 'L' },
-  upper: { windup: 0.21, active: 0.09, recovery: 0.34, damage: 14, stamina: 17, reach: 1.25, stun: 0.45, push: 0.45, blockMult: 0.45, hand: 'R' },
+  //        windup  active  recovery  dmg  stamina reach  stun   push  blockMult            line
+  jab:   { windup: 0.07, active: 0.08, recovery: 0.16, damage: 4,  stamina: 5,  reach: 1.65, stun: 0.18, push: 0.15, blockMult: 0.12, hand: 'L', line: 'high' },
+  cross: { windup: 0.13, active: 0.08, recovery: 0.24, damage: 8,  stamina: 10, reach: 1.75, stun: 0.28, push: 0.30, blockMult: 0.18, hand: 'R', line: 'high' },
+  hook:  { windup: 0.17, active: 0.09, recovery: 0.30, damage: 11, stamina: 14, reach: 1.40, stun: 0.36, push: 0.35, blockMult: 0.28, hand: 'L', line: 'side' },
+  upper: { windup: 0.21, active: 0.09, recovery: 0.34, damage: 14, stamina: 17, reach: 1.25, stun: 0.45, push: 0.45, blockMult: 0.45, hand: 'R', line: 'low' },
 };
+
+// Directional guarding (like a sword duel): every attack comes in on a line,
+// and a block only stops it if the guard is raised on that same line.
+//   high: straight shots to the face (default guard)   side: hooks   low: uppercuts
+// Holding block, the stick picks the guard: down = low, left/right = side.
+export const LINES = ['high', 'side', 'low'];
+const POWER_LINE = { haymaker: 'high', rocket: 'low', rush: 'high', tornado: 'side', comet: 'high' };
+export const lineOf = (move) => move.line || POWER_LINE[move.style] || 'high';
+export const PARRY_WINDOW = 0.2; // guard raised this recently on the right line = parry
+
+const FALL_GRAVITY = 16;  // a ring-out fall (a bit heavier than real gravity, so it reads)
+const OUT_DEPTH = -4;      // fallen this far = out of the round
 
 export const SLIP_TIME = 0.32;
 export const SLIP_INVULN = 0.24;
 export const GETUP_TIME = 1.8; // after a K.O., long enough to roll to one knee and stand (render/knockdown.js)
 
 export class Fighter {
-  constructor({ name, nickname = '', colors, power = 1, speed = 1, chin = 1, powerMove }) {
+  constructor({ name, nickname = '', colors, power = 1, speed = 1, chin = 1, powerMove, maxHp = 140, scale = 1, poise = 1, weight = 1 }) {
     this.name = name;
     this.nickname = nickname;
     this.colors = colors;
     this.power = power;   // damage multiplier
     this.speedMult = speed;
     this.chin = chin;     // damage taken divisor
-    this.maxHp = 140;
+    this.maxHp = maxHp;
+    this.scale = scale;   // body size (the 2-on-1 boss is bigger)
+    this.mass = scale ** 3 * weight; // grows with volume (and a heavy build): harder to shove, shoves harder
+    this.poise = poise;   // stagger time multiplier when hit (the boss shrugs hits off faster)
     this.setPowerMove(powerMove);
     this.resetForFight();
   }
@@ -69,6 +84,12 @@ export class Fighter {
     this.hitsDone = 0;
     this.buffer = null;
     this.blocking = false;
+    this.guard = 'high';
+    this.guardT = 9;      // time the current guard has been up
+    this.pushT = 0;       // > 0 just after being knocked back: can be pushed off a platform
+    this.fallY = 0;       // height below the platform while falling off it
+    this.fallVy = 0;
+    this.lastAttacker = null;
     this.slipDir = 0;
     this.slipCD = 0;
     this.stunTime = 0;
@@ -81,6 +102,19 @@ export class Fighter {
 
   get canAct() { return this.state === 'idle'; }
   get isDown() { return this.state === 'down' || this.state === 'ko'; }
+  // Fell off the platform (still falling, or gone for the rest of the round).
+  get isOut() { return this.state === 'fall' || this.state === 'out'; }
+  // Still in the fight this round.
+  get standing() { return !this.isDown && !this.isOut; }
+
+  // Pushed over the edge of a platform arena.
+  startFall() {
+    this.setState('fall');
+    this.blocking = false;
+    this.buffer = null;
+    this.move = null;
+    this.fallVy = 1.2; // a little hop as they topple over
+  }
 
   get attackPhase() {
     if (this.state !== 'attack') return null;
@@ -120,7 +154,7 @@ export class Fighter {
   takeHit(damage, move, fromX, fromZ, counter, type) {
     const dealt = damage / this.chin;
     this.hp -= dealt;
-    this.stunTime = move.stun * (counter ? 1.35 : 1);
+    this.stunTime = move.stun * (counter ? 1.35 : 1) * this.poise;
     this.setState('hitstun');
     this.knock(fromX, fromZ, move.push * 6);
     this.hitFlash = 1;
@@ -132,18 +166,22 @@ export class Fighter {
   // `speed` (or stays, if already moving away faster), while sideways momentum
   // is kept, so a fighter hit mid-strafe carries on drifting sideways.
   knock(nx, nz, speed) {
+    this.pushT = 0.45;
     const along = this.vel.x * nx + this.vel.z * nz;
     const add = Math.max(0, speed - along);
     this.vel.x += nx * add;
     this.vel.z += nz * add;
   }
 
-  // intent: { moveX, moveY, block, attack, slip }
+  // intent: { moveX, moveY, block, guard?, attack, slip }
+  // opp: the fighter we're facing and punching at (null if nobody is left).
   update(dt, intent, opp, match) {
+    if (!opp) opp = { pos: { x: this.pos.x + Math.sin(this.yaw), z: this.pos.z + Math.cos(this.yaw) }, ghost: true };
     this.time += dt;
     this.stateT += dt;
     this.hitFlash = Math.max(0, this.hitFlash - dt * 5);
     this.slipCD = Math.max(0, this.slipCD - dt);
+    this.pushT = Math.max(0, this.pushT - dt);
     if (this.buffer) { this.buffer.t -= dt; if (this.buffer.t <= 0) this.buffer = null; }
     if (intent.attack) this.buffer = { type: intent.attack, t: 0.22 };
 
@@ -153,6 +191,7 @@ export class Fighter {
     const rx = -fz, rz = fx;               // right
 
     let tvx = 0, tvz = 0;
+    const wasBlocking = this.blocking, oldGuard = this.guard;
     this.blocking = false;
 
     switch (this.state) {
@@ -169,10 +208,17 @@ export class Fighter {
           break;
         }
         this.blocking = !!intent.block;
-        const spd = (this.blocking ? 1.2 : 2.3) * this.speedMult * (0.75 + 0.25 * this.stamina / 100);
+        if (this.blocking) {
+          // Plant your feet and pick a guard line with the stick.
+          this.guard = intent.guard || (intent.moveY < -0.5 ? 'low' : Math.abs(intent.moveX) > 0.5 ? 'side' : 'high');
+          this.guardT = wasBlocking && this.guard === oldGuard ? this.guardT + dt : 0;
+          this.stamina += 7 * dt;
+          break;
+        }
+        const spd = 2.3 * this.speedMult * (0.75 + 0.25 * this.stamina / 100);
         tvx = (fx * intent.moveY + rx * intent.moveX) * spd;
         tvz = (fz * intent.moveY + rz * intent.moveX) * spd;
-        this.stamina += (this.blocking ? 7 : 13) * dt;
+        this.stamina += 13 * dt;
         break;
       }
       case 'attack': {
@@ -207,9 +253,20 @@ export class Fighter {
       case 'getup':
         if (this.stateT >= GETUP_TIME) this.setState('idle');
         break;
+      case 'fall':
+        // Off the edge: keep the sideways momentum, gravity pulls down.
+        this.fallVy -= FALL_GRAVITY * dt;
+        this.fallY += this.fallVy * dt;
+        this.pos.x += this.vel.x * dt;
+        this.pos.z += this.vel.z * dt;
+        if (this.fallY <= OUT_DEPTH) { this.setState('out'); this.vel.x = this.vel.z = 0; }
+        return;
+      case 'out':
+        return;
       default: // down, ko, victory, rest
         break;
     }
+    if (!this.blocking) this.guardT = 9;
 
     if (this.state === 'hitstun' || this.isDown) {
       const d = Math.exp(-6 * dt);

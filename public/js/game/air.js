@@ -38,7 +38,7 @@ export const TEAM_COLORS = [0x2a6ae0, 0xe0402a];
 //   (the nose only tilts a little) instead of pitching like a plane
 export const CRAFTS = {
   plane: {
-    label: 'Plane', desc: 'All-rounder: good speed, good turning.',
+    label: 'Fighter Jet', desc:'All-rounder: good speed, good turning.',
     speed: 38, boost: 62, turn: 1.35, pitch: 1.15, hp: 100, hitR: 2.4, bank: 0.85, boostFill: 0.18,
   },
   quad: {

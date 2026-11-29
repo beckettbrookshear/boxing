@@ -506,6 +506,7 @@ export class HDRenderer extends SmoothRenderer {
 
     m.torso.getWorldPosition(_t);
     m.blob.position.set(_t.x, 0.004, _t.z);
+    m.blob.visible = !f.isOut; // no shadow on the mat once they've gone over the edge
     m.blob.scale.setScalar(1 + m.fallen * 0.9);
   }
 }

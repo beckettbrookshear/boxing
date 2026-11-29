@@ -193,47 +193,96 @@ export class SkyScene {
     parts.flame = flame;
   }
 
+  // Fighter jet: a pointed, smooth fuselage, bubble canopy, swept wings, twin canted
+  // tails and two engines with afterburners. About the same size as the old plane.
   // wings: 'straight' | 'swept' | 'delta' | 'biplane' (see WINGS in game/air.js)
-  buildPlaneBody(add, parts, { body, white, dark, glass }, wings = 'straight') {
-    const root = parts.root;
-    add(new THREE.BoxGeometry(1.1, 1.1, 4.6), body, 0, 0, 0);                 // fuselage
-    add(new THREE.BoxGeometry(0.9, 0.9, 0.6), white, 0, 0, 2.5);              // nose
-    add(new THREE.BoxGeometry(0.8, 0.55, 1.2), glass, 0, 0.75, 0.6);          // cockpit
-    if (wings === 'swept') {
-      for (const s of [-1, 1]) {                                              // each wing angled back
-        const w = add(new THREE.BoxGeometry(3.3, 0.18, 1.3), body, s * 1.75, -0.15, 0.1);
-        w.rotation.y = s * 0.45;
-        const tip = add(new THREE.BoxGeometry(0.9, 0.2, 1.1), white, s * 3.1, -0.12, -0.6);
-        tip.rotation.y = s * 0.45;
-      }
-    } else if (wings === 'delta') {
-      const tri = new THREE.Shape();                                          // one big triangle
-      tri.moveTo(0, 1.6); tri.lineTo(3.2, -1.9); tri.lineTo(-3.2, -1.9); tri.closePath();
-      const geo = new THREE.ExtrudeGeometry(tri, { depth: 0.16, bevelEnabled: false }).rotateX(Math.PI / 2);
-      add(geo, body, 0, -0.07, -0.2);
-      for (const s of [-1, 1]) add(new THREE.BoxGeometry(0.5, 0.2, 0.7), white, s * 2.9, -0.12, -1.75);
-    } else {
-      const ys = wings === 'biplane' ? [-0.5, 1.05] : [-0.15];
-      for (const y of ys) {
-        add(new THREE.BoxGeometry(6.4, 0.18, 1.5), body, 0, y, 0.4);          // wings
-        add(new THREE.BoxGeometry(1.2, 0.2, 1.4), white, -2.8, y + 0.03, 0.4); // wing tips
-        add(new THREE.BoxGeometry(1.2, 0.2, 1.4), white, 2.8, y + 0.03, 0.4);
-      }
-      if (wings === 'biplane') {                                              // struts between the wings
-        for (const x of [-2.2, 2.2]) for (const z of [0.0, 0.8]) add(new THREE.BoxGeometry(0.1, 1.55, 0.1), dark, x, 0.27, z);
-      }
+  buildPlaneBody(add, parts, { body, white, dark, glass }, wings = 'swept') {
+    body.flatShading = false;
+    body.metalness = 0.35;
+    body.roughness = 0.35;
+    const along = (geo) => geo.rotateX(Math.PI / 2);                          // cylinder axis along z
+    // A flat plate from an outline of [x, z] points (seen from above), `t` thick.
+    const plate = (pts, t) => {
+      const s = new THREE.Shape(pts.map(([x, z]) => new THREE.Vector2(x, z)));
+      const geo = new THREE.ExtrudeGeometry(s, { depth: t, bevelEnabled: false });
+      return geo.rotateX(Math.PI / 2).translate(0, t / 2, 0);                  // shape y -> z
+    };
+    // The same plate on both sides (mirroring the outline keeps the faces lit correctly)
+    const pair = (pts, t, mat, y) => {
+      add(plate(pts, t), mat, 0, y, 0);
+      add(plate(pts.map(([x, z]) => [-x, z]), t), mat, 0, y, 0);
+    };
+    const gunmetal = new THREE.MeshStandardMaterial({ color: 0x3a3e44, roughness: 0.4, metalness: 0.7 });
+
+    // Fuselage: wide at the engines, tapering forward into a long needle nose.
+    const fus = add(along(new THREE.CylinderGeometry(0.42, 0.56, 4.4, 16)), body, 0, 0, -0.4);
+    fus.scale.set(1.15, 0.78, 1);
+    const nose = add(along(new THREE.CylinderGeometry(0.06, 0.42, 2.1, 16)), body, 0, 0, 2.85);
+    nose.scale.set(1.15, 0.78, 1);
+    add(along(new THREE.ConeGeometry(0.06, 0.35, 8)), dark, 0, 0, 4.05);      // pitot tip
+    // Bubble canopy with a dark frame behind it
+    const canopy = add(new THREE.SphereGeometry(0.34, 16, 10), glass, 0, 0.33, 1.75);
+    canopy.scale.set(1, 0.85, 2.6);
+    const spine = add(new THREE.SphereGeometry(0.3, 12, 8), body, 0, 0.28, 0.3);
+    spine.scale.set(1.1, 0.7, 3.2);
+    // Air intakes on each side, under the wing roots
+    for (const s of [-1, 1]) {
+      const intake = add(new THREE.BoxGeometry(0.34, 0.5, 1.6), body, s * 0.58, -0.06, 0.35);
+      intake.rotation.y = s * 0.06;
+      add(new THREE.BoxGeometry(0.3, 0.42, 0.05), dark, s * 0.6, -0.06, 1.16);
     }
-    add(new THREE.BoxGeometry(2.6, 0.14, 0.9), body, 0, 0.1, -2.1);           // tailplane
-    add(new THREE.BoxGeometry(0.16, 1.3, 1.0), white, 0, 0.75, -2.1);         // fin
-    const prop = new THREE.Group();
-    prop.position.set(0, 0, 2.86);
-    root.add(prop);
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.4, 0.08), dark);
-    prop.add(blade);
-    const blade2 = blade.clone();
-    blade2.rotation.z = Math.PI / 2;
-    prop.add(blade2);
-    parts.prop = prop;
+
+    // Main wings (outline of the right wing, [x, z]), a white band near each tip,
+    // and where the wingtip missiles sit.
+    const WING = {
+      swept: { wing: [[0.45, 1.3], [3.05, -1.25], [3.05, -1.9], [0.45, -2.1]],
+        band: [[2.25, -0.5], [2.6, -0.85], [2.6, -1.85], [2.25, -1.9]], tipZ: -1.2 },
+      straight: { wing: [[0.45, 0.9], [3.05, 0.35], [3.05, -0.75], [0.45, -1.15]],
+        band: [[2.25, 0.52], [2.6, 0.45], [2.6, -0.7], [2.25, -0.82]], tipZ: -0.15 },
+      delta: { wing: [[0.45, 1.9], [3.05, -1.85], [3.05, -2.15], [0.45, -2.25]],
+        band: [[2.25, -0.68], [2.6, -1.2], [2.6, -2.12], [2.25, -2.15]], tipZ: -1.55 },
+      biplane: { wing: [[0.45, 1.0], [3.05, -0.4], [3.05, -1.3], [0.45, -1.7]],
+        band: [[2.25, -0.0], [2.6, -0.2], [2.6, -1.25], [2.25, -1.38]], tipZ: -0.65 },
+    }[wings] || null;
+    const w = WING || { wing: [[0.45, 1.3], [3.05, -1.25], [3.05, -1.9], [0.45, -2.1]], band: [[2.25, -0.5], [2.6, -0.85], [2.6, -1.85], [2.25, -1.9]], tipZ: -1.2 };
+    pair(w.wing, 0.12, body, -0.08);
+    pair(w.band, 0.13, white, -0.08);
+    if (wings === 'biplane') {
+      // A shorter upper wing above the canopy, held up by struts
+      pair([[0.0, 1.1], [2.5, 0.0], [2.5, -0.75], [0.0, -1.05]], 0.1, body, 0.95);
+      pair([[1.85, 0.25], [2.5, 0.0], [2.5, -0.75], [1.85, -0.9]], 0.11, white, 0.95);
+      for (const s of [-1, 1]) for (const z of [0.2, -0.6]) add(new THREE.BoxGeometry(0.07, 1.0, 0.07), dark, s * 2.05, 0.45, z);
+    }
+    // Wingtip missiles
+    for (const s of [-1, 1]) {
+      add(along(new THREE.CylinderGeometry(0.07, 0.07, 1.5, 8)), white, s * 3.12, -0.08, w.tipZ);
+      add(along(new THREE.ConeGeometry(0.07, 0.25, 8)), gunmetal, s * 3.12, -0.08, w.tipZ + 0.87);
+    }
+    // Tailplanes
+    pair([[0.5, -2.0], [1.75, -2.95], [1.75, -3.25], [0.5, -3.0]], 0.09, body, -0.1);
+    // Twin tails, leaning outward
+    const finGeo = plate([[0, -1.2], [1.35, -2.4], [1.35, -2.85], [0, -2.95]], 0.08)
+      .rotateZ(Math.PI / 2);                                                  // stand it up (x -> y)
+    for (const s of [-1, 1]) {
+      const fin = add(finGeo, white, s * 0.42, 0.25, 0);
+      fin.rotation.z = -s * 0.32;
+    }
+
+    // Two engine nozzles with afterburner flames
+    const flameMat = new THREE.MeshBasicMaterial({ color: 0xffb040, transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending });
+    const coreMat = new THREE.MeshBasicMaterial({ color: 0x9fd0ff, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending });
+    parts.jetFlames = [];
+    for (const s of [-1, 1]) {
+      add(along(new THREE.CylinderGeometry(0.24, 0.2, 0.55, 14, 1, true)), gunmetal, s * 0.27, -0.02, -2.75);
+      add(new THREE.CircleGeometry(0.2, 14).rotateY(Math.PI), dark, s * 0.27, -0.02, -2.95);
+      const flame = new THREE.Group();
+      flame.position.set(s * 0.27, -0.02, -3.0);
+      parts.root.add(flame);
+      // Cones pointing backward from the nozzle (their base sits at the nozzle)
+      add(along(new THREE.ConeGeometry(0.19, 1.4, 12)).rotateX(Math.PI).translate(0, 0, -0.7), flameMat, 0, 0, 0, flame);
+      add(along(new THREE.ConeGeometry(0.1, 0.7, 10)).rotateX(Math.PI).translate(0, 0, -0.35), coreMat, 0, 0, 0, flame);
+      parts.jetFlames.push(flame);
+    }
   }
 
   // Armor plates on the sides (more armor, more plates).
@@ -370,7 +419,11 @@ export class SkyScene {
       // Nose is +z, so pitching up is a negative x rotation; +z rotation lifts the
       // left wing (+x), which is a bank to the right.
       m.root.rotation.set(-p.pitch, p.yaw, p.roll);
-      if (m.prop) m.prop.rotation.z += dt * 40;
+      if (m.jetFlames) {
+        // Afterburners: short glow when cruising, long and flickering while boosting
+        const len = (p.boosting ? 1.5 : 0.45) * (0.9 + Math.random() * 0.2);
+        for (const fl of m.jetFlames) { fl.scale.set(1, 1, len); fl.visible = p.alive; }
+      }
       if (m.rotors) m.rotors.forEach((r, k) => { r.rotation.y += dt * (k % 3 ? -45 : 45); });
       if (m.flame) {
         // Flicker, and roar longer while boosting
