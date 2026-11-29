@@ -13,7 +13,9 @@
      ?fly=1          start in the jet, flying over the sea
      ?ff=10          run this many seconds of game time first
      ?demo=1         the menu background (camera circles Home Island)
-     ?trophies=3     start with that many trophies -->
+     ?trophies=3     start with that many trophies
+     ?x=180&z=30     start at that spot (Oakvale's square is at 180, 20)
+     ?duel=1         a challenger turns up right away -->
 <canvas id="game"></canvas>
 <div id="banner"></div>
 <div id="subbanner"></div>
@@ -52,6 +54,8 @@ for (let i = 0; i < +(q.get('trophies') || 0); i++) world.trophies[TROPHY_KINDS[
 const at = q.get('at');
 const l = LANDMARKS.find((x) => x.kind === at);
 if (l) { world.hero.x = l.door.x; world.hero.z = l.door.z + 2; world.hero.face = -Math.PI / 2; }
+if (q.get('x')) { world.hero.x = +q.get('x'); world.hero.z = +q.get('z'); }
+if (q.get('duel')) world.challengeT = 0;
 if (at === 'jet') { world.hero.x = world.jet.x + 2; world.hero.z = world.jet.z + 2; }
 if (q.get('fly')) { world.board(); Object.assign(world.jet, { landed: false, y: 40, speed: 38, spool: 1, x: 60, z: 60, yaw: 0.8 }); }
 const scene = new WorldScene({ renderer: gl }, world);

@@ -20,32 +20,64 @@
 import { MOBS as DUNGEON_MOBS, MELEE as DUNGEON_MELEE, RANGED as DUNGEON_RANGED } from './dungeon.js';
 
 export const LAND_Y = 2;
-const SPAWN = { x: -26, z: -3 };          // on Home Island, next to the parked jet
-export const WORLD_R = 820;           // fly past this and the jet turns back
+// The world is one big continent of solid ground (out to the coast at
+// CONTINENT_R) with lakes on it and a couple of real islands. The named areas
+// (towns, landmarks, camps) are far apart: the jet is the fast way around.
+export const CONTINENT_R = 1450;
+export const WORLD_R = 1650;          // fly past this and the jet turns back
 
 // ------------------------------------------------------------------ the map
-// Islands: flat ground at LAND_Y with solid hills on some. Runways are flat
-// strips that are kept clear of trees.
+// Areas: named places on the land. Hills are solid. `island: true` areas are
+// real islands (in a lake or the sea). Runways are kept clear of trees.
+// (Called ISLANDS for history: the other files use that name.)
+const area = (id, name, x, z, r, extra = {}) => ({
+  id, name, x, z, r, ...extra,
+  hills: (extra.hills || []).map(([dx, dz, hr, hh]) => ({ x: x + dx, z: z + dz, r: hr, h: hh })),
+  runway: extra.runway ? { x: x + extra.runway.dx, z: z + extra.runway.dz, yaw: extra.runway.yaw, len: extra.runway.len, w: 10 } : null,
+});
 export const ISLANDS = [
-  { id: 'home', name: 'Home Island', x: 0, z: 0, r: 62, hills: [{ x: -38, z: 34, r: 13, h: 16 }],
-    runway: { x: 0, z: -14, yaw: Math.PI / 2, len: 84, w: 10 } },
-  { id: 'arena', name: 'Champion Island', x: 270, z: -150, r: 44, hills: [{ x: 292, z: -178, r: 10, h: 12 }] },
-  { id: 'castle', name: 'Castle Island', x: -250, z: -230, r: 50, hills: [{ x: -282, z: -258, r: 13, h: 22 }] },
-  { id: 'fort', name: 'Fort Island', x: -20, z: -380, r: 54, hills: [] },
-  { id: 'airbase', name: 'Sky Base', x: 320, z: 210, r: 50, hills: [{ x: 345, z: 240, r: 10, h: 14 }],
-    runway: { x: 312, z: 196, yaw: 0.4, len: 76, w: 10 } },
-  { id: 'woods', name: 'Spider Woods', x: 110, z: 200, r: 36, hills: [{ x: 120, z: 210, r: 9, h: 10 }] },
-  { id: 'beach', name: 'Bone Beach', x: -290, z: 80, r: 40, hills: [] },
+  area('home', 'Home Field', 0, 0, 75, { hills: [[-45, 48, 13, 16]], runway: { dx: 10, dz: -26, yaw: Math.PI / 2, len: 90 } }),
+  area('arena', 'Champion Park', 820, -380, 48, { hills: [[28, -32, 10, 12]] }),
+  area('castle', 'Castle Hill', -650, -820, 52, { hills: [[-34, -30, 13, 22]] }),
+  area('fort', 'The Front Line', -150, -1150, 56),
+  area('airbase', 'Sky Base', 900, 600, 56, { hills: [[30, 34, 10, 14]], runway: { dx: -8, dz: -14, yaw: 0.4, len: 80 } }),
+  area('woods', 'Spider Woods', 250, 700, 50, { hills: [[10, 10, 9, 10]] }),
+  area('beach', 'Bone Beach', -900, 300, 46, { island: true }),            // an island in Big Lake
+  area('turtle', 'Turtle Isle', 700, 950, 30, { island: true }),           // an island in South Lake
   // Towns: houses, townspeople, and someone who needs your help
-  { id: 'oakvale', name: 'Oakvale', x: 180, z: 20, r: 46, hills: [], town: true },
-  { id: 'seaside', name: 'Seaside', x: -180, z: -70, r: 46, hills: [], town: true },
-  { id: 'highfield', name: 'Highfield', x: 150, z: -340, r: 48, hills: [{ x: 180, z: -372, r: 9, h: 12 }], town: true },
+  area('oakvale', 'Oakvale', 520, 160, 46, { town: true }),
+  area('seaside', 'Lakeside', -560, -460, 46, { town: true }),
+  area('highfield', 'Highfield', 300, -760, 48, { town: true, hills: [[30, -32, 9, 12]] }),
   // The Red Army's camps: free all three to win the war
-  { id: 'redpoint', name: 'Red Point Camp', x: -500, z: -60, r: 46, hills: [], camp: true },
-  { id: 'ironcliff', name: 'Iron Cliff Camp', x: 520, z: -40, r: 46, hills: [{ x: 548, z: -72, r: 10, h: 16 }], camp: true },
-  { id: 'redbase', name: 'Red Army Base', x: 20, z: 480, r: 56, hills: [], camp: true },
+  area('redpoint', 'Red Point Camp', -1150, -350, 50, { camp: true }),
+  area('ironcliff', 'Iron Cliff Camp', 1150, -50, 50, { camp: true, hills: [[28, -32, 10, 16]] }),
+  area('redbase', 'Red Army Base', 100, 1200, 60, { camp: true }),
+];
+// Lakes (water you can't walk on: fly over them, or land on their islands)
+export const LAKES = [
+  { name: 'Big Lake', x: -900, z: 300, r: 240 },
+  { name: 'Mirror Lake', x: 450, z: -150, r: 110 },
+  { name: 'Reed Lake', x: -250, z: 450, r: 150 },
+  { name: 'South Lake', x: 700, z: 950, r: 160 },
+  { name: 'Duck Pond', x: -350, z: -500, r: 90 },
 ];
 export const CAMP_IDS = ISLANDS.filter((i) => i.camp).map((i) => i.id);
+
+// Your home: a little house on Home Field. You start inside; walk out the door
+// (south side). Its walls are solid boxes.
+export const HOME = { x: -20, z: 12, w: 9, d: 7, h: 3.4, door: 2.2 };
+const SPAWN = { x: HOME.x, z: HOME.z - 0.5 };
+const HOME_WALLS = (() => {
+  const { x, z, w, d, door } = HOME, t = 0.4, side = (w - door) / 2;
+  return [
+    { x, z: z - d / 2, w, d: t },                                 // back
+    { x: x - w / 2, z, w: t, d },                                 // left
+    { x: x + w / 2, z, w: t, d },                                 // right
+    { x: x - door / 2 - side / 2, z: z + d / 2, w: side, d: t },  // front, left of the door
+    { x: x + door / 2 + side / 2, z: z + d / 2, w: side, d: t },  // front, right of the door
+  ];
+})();
+export const insideHome = (x, z) => Math.abs(x - HOME.x) < HOME.w / 2 && Math.abs(z - HOME.z) < HOME.d / 2;
 
 // Town houses: a ring around the square (open on the south side, toward the
 // camera, so you can see the quest giver by the well).
@@ -56,7 +88,7 @@ for (const is of ISLANDS.filter((i) => i.town)) {
     const a = -Math.PI / 2 + (k - (n - 1) / 2) * (Math.PI * 1.45 / (n - 1));
     const d = is.r * 0.56;
     HOUSES.push({ x: is.x + Math.cos(a) * d, z: is.z + Math.sin(a) * d, yaw: Math.atan2(is.x - (is.x + Math.cos(a) * d), is.z - (is.z + Math.sin(a) * d)),
-      w: 5, d: 4.4, h: 3.2, wall: [0xe8dcc0, 0xd8c8a8, 0xf0e8d8, 0xc8b898][k % 4], roof: [0xa83a2a, 0x6a4a3a, 0x3a5a8a, 0x8a6a2a][(k + is.x) % 4 | 0], town: is.id });
+      w: 5, d: 4.4, h: 3.2, wall: [0xe8dcc0, 0xd8c8a8, 0xf0e8d8, 0xc8b898][k % 4], roof: [0xa83a2a, 0x6a4a3a, 0x3a5a8a, 0x8a6a2a][(k + Math.abs(is.x)) % 4 | 0], town: is.id });
   }
 }
 // The well in each town square; the quest giver stands just south of it.
@@ -64,26 +96,27 @@ export const WELLS = ISLANDS.filter((i) => i.town).map((i) => ({ x: i.x, z: i.z,
 
 // Landmarks: step up to the door (the south side, toward the camera) and press
 // Y to play that game. `solid` is the radius you can't walk through.
+const at = (id) => ISLANDS.find((i) => i.id === id);
 export const LANDMARKS = [
-  { kind: 'boxing', island: 'arena', name: 'Boxing Arena', x: 270, z: -150, solid: 9, icon: '🥊', goal: 'Beat the champion in the ring' },
-  { kind: 'dungeon', island: 'castle', name: 'Dungeon Castle', x: -250, z: -232, solid: 10, icon: '⚔️', goal: 'Fight through the dungeon and beat the Bone King' },
-  { kind: 'army', island: 'fort', name: 'Army Fort', x: -20, z: -385, solid: 9, icon: '🎯', goal: 'Climb the sniper tower and stop the red army' },
-  { kind: 'air', island: 'airbase', name: 'Sky Base', x: 335, z: 172, solid: 7, icon: '✈️', goal: 'Win a dogfight: first to 3 shoot-downs' },
+  { kind: 'boxing', island: 'arena', name: 'Boxing Arena', x: at('arena').x, z: at('arena').z, solid: 9, icon: '🥊', goal: 'Beat the champion in the ring' },
+  { kind: 'dungeon', island: 'castle', name: 'Dungeon Castle', x: at('castle').x, z: at('castle').z - 2, solid: 10, icon: '⚔️', goal: 'Fight through the dungeon and beat the Bone King' },
+  { kind: 'army', island: 'fort', name: 'Army Fort', x: at('fort').x, z: at('fort').z - 5, solid: 9, icon: '🎯', goal: 'Climb the sniper tower and stop the red army' },
+  { kind: 'air', island: 'airbase', name: 'Sky Base', x: at('airbase').x + 15, z: at('airbase').z - 38, solid: 7, icon: '✈️', goal: 'Win a dogfight: first to 3 shoot-downs' },
 ];
 for (const l of LANDMARKS) l.door = { x: l.x, z: l.z + l.solid + 1.6 };
 export const TROPHY_KINDS = LANDMARKS.map((l) => l.kind);
 
-// Chests: what you find on each island
+// Chests: what you find out in the world
 const CHESTS = [
-  { x: 112, z: 186, gear: 'sword' },
-  { x: -282, z: 96, gear: 'bow' },
-  { x: -226, z: -205, gear: 'axe' },
-  { x: 8, z: -352, gear: 'crossbow' },
-  { x: 250, z: -128, gear: 'hammer' },
-  { x: 16, z: 22, gear: 'arrows' },
+  { x: 252, z: 686, gear: 'sword' },        // Spider Woods
+  { x: -892, z: 316, gear: 'bow' },         // Bone Beach
+  { x: -626, z: -795, gear: 'axe' },        // Castle Hill
+  { x: -122, z: -1122, gear: 'crossbow' },  // The Front Line
+  { x: 800, z: -358, gear: 'hammer' },      // Champion Park
+  { x: 2, z: 18, gear: 'arrows' },          // just outside your home
 ];
 
-// Monsters and soldiers that live on each island (they come back a while
+// Monsters and soldiers that live in each area (they come back a while
 // after you leave).
 const NESTS = [
   { island: 'woods', kinds: ['spider', 'spider', 'spider', 'zombie', 'zombie'] },
@@ -92,6 +125,7 @@ const NESTS = [
   { island: 'fort', kinds: ['soldier', 'soldier', 'soldier', 'soldier', 'soldier'] },
   { island: 'arena', kinds: ['zombie', 'zombie', 'soldier'] },
   { island: 'airbase', kinds: ['soldier', 'soldier', 'spider'] },
+  { island: 'turtle', kinds: ['skeleton', 'zombie'] },
   // Red Army camps (they stay free once you've beaten everyone there)
   { island: 'redpoint', kinds: ['soldier', 'soldier', 'soldier', 'soldier', 'soldier', 'duelist'], camp: true },
   { island: 'ironcliff', kinds: ['soldier', 'soldier', 'soldier', 'soldier', 'soldier', 'soldier', 'duelist'], camp: true },
@@ -114,21 +148,21 @@ export const RANGED = {
 };
 
 // Quests from the townspeople. Each town's giver hands them out in order.
-//   raid: beat the raiders attacking the town · fetch: find something on another
-//   island and bring it back · duel: beat a named swordsman · liberate: free a camp
+//   raid: beat the raiders attacking the town · fetch: find something somewhere
+//   else and bring it back · duel: beat a named swordsman · liberate: free a camp
 export const QUESTS = [
   { id: 'oak1', town: 'oakvale', giver: 'Mayor Bea', type: 'raid', count: 4,
     ask: 'Red soldiers are raiding our farms! Please drive them off.', done: 'You saved our farms! Take this sword. It was my father\'s.', reward: { gear: 'sword', gold: 20 } },
   { id: 'oak2', town: 'oakvale', type: 'fetch', where: 'beach', item: 'Lucky Lantern',
-    ask: 'I dropped my Lucky Lantern on Bone Beach when the soldiers chased me. Can you find it?', done: 'My lantern! Here, take this gold, and a little extra courage.', reward: { gold: 40, maxHp: 20 } },
+    ask: 'I dropped my Lucky Lantern on Bone Beach, the island in Big Lake far to the west. Can you fly there and find it?', done: 'My lantern! Here, take this gold, and a little extra courage.', reward: { gold: 40, maxHp: 20 } },
   { id: 'sea1', town: 'seaside', giver: 'Captain Finn', type: 'duel', foe: 'Blackblade',
-    ask: 'A bandit called Blackblade won\'t let anyone near the harbor. Beat him in a sword fight!', done: 'Blackblade is beaten! Take my bow. You\'ll need it.', reward: { gear: 'bow', gold: 30 } },
+    ask: 'A bandit called Blackblade won\'t let anyone near our docks. Beat him in a sword fight!', done: 'Blackblade is beaten! Take my bow. You\'ll need it.', reward: { gear: 'bow', gold: 30 } },
   { id: 'sea2', town: 'seaside', type: 'liberate', camp: 'redpoint',
-    ask: 'The Red Army camp at Red Point sinks our fishing boats. Fly there and free it!', done: 'Our boats are safe again! Thank you, hero.', reward: { gold: 60, maxHp: 30 } },
+    ask: 'The Red Army camp at Red Point, out west by the coast, sinks our fishing boats. Free it!', done: 'Our boats are safe again! Thank you, hero.', reward: { gold: 60, maxHp: 30 } },
   { id: 'high1', town: 'highfield', giver: 'General Ada', type: 'raid', count: 6,
     ask: 'The Red Army is attacking Highfield! Help us hold the town!', done: 'We held the town! Take this axe, soldier.', reward: { gear: 'axe', gold: 40 } },
   { id: 'high2', town: 'highfield', type: 'liberate', camp: 'ironcliff',
-    ask: 'Their big guns are on Iron Cliff, far to the east. Free that camp and this rifle is yours.', done: 'Iron Cliff is ours! Here\'s the rifle. You\'ve earned it.', reward: { gear: 'rifle', gold: 60 } },
+    ask: 'Their big guns are at Iron Cliff, far to the east. Free that camp and this rifle is yours.', done: 'Iron Cliff is ours! Here\'s the rifle. You\'ve earned it.', reward: { gear: 'rifle', gold: 60 } },
   { id: 'high3', town: 'highfield', type: 'liberate', camp: 'redbase',
     ask: 'Only the Red Army Base in the far south is left. Take it and the war is over!', done: 'The war is over! The whole world thanks you, hero!', reward: { gold: 150 } },
 ];
@@ -136,12 +170,13 @@ export const QUESTS = [
 const CHATTER = [
   'The Red Army came from the south. Their base is past Spider Woods.',
   'If you see a swordsman walking toward you, get ready. They love a duel!',
-  'Land your jet gently on flat ground. Hills are no good for landing!',
-  'They say the Bone King lives under Castle Island.',
+  'Land gently on flat ground. Hills and lakes are no good for landing!',
+  'They say the Bone King lives under Castle Hill.',
   'Free the camps and the Red Army will have to give up!',
-  'My cousin lives in Seaside, to the west. They need help too.',
+  'It\'s a long walk anywhere. Take your jet, that\'s what it\'s for!',
   'Hold A to keep swinging. Roll with B to dodge!',
-  'The champion on Champion Island has never lost a boxing match.',
+  'The champion at Champion Park has never lost a boxing match.',
+  'Bone Beach is an island in Big Lake. You can\'t walk there!',
 ];
 const CHALLENGERS = ['Sir Rusty', 'Iron Kate', 'Slick Vito', 'Mad Maxine', 'Old Tom', 'Duke Dagger', 'Red Rosa', 'Grim Gus'];
 const VILLAGER_NAMES = ['Ana', 'Bo', 'Cy', 'Dot', 'Eli', 'Fay', 'Gil', 'Hal', 'Ivy', 'Jo', 'Kit', 'Lu', 'Max', 'Nia', 'Oz'];
@@ -158,8 +193,14 @@ const REGEN_DELAY = 5, REGEN = 5;          // health back per second when out of
 const RESPAWN_TIME = 3, MOB_RESPAWN = 45;
 const USE_R = 3.2;                          // how close to a door or the jet to use it
 
-// The jet (same feel as the Airplanes game's Fighter Jet)
-const JET = { cruise: 38, boost: 62, turn: 1.3, pitch: 1.1, bank: 0.85, gear: 1.0 };
+// What you fly. jet: the Airplanes game's Fighter Jet. quad: the Quadcopter:
+// slow, spins on the spot, the stick climbs and sinks straight up and down,
+// and it lands straight down on any flat ground.
+export const CRAFT_IDS = ['jet', 'quad'];
+const CRAFT = {
+  jet: { label: 'Fighter Jet', cruise: 38, boost: 62, turn: 1.3, pitch: 1.1, bank: 0.85, gear: 1.0 },
+  quad: { label: 'Quadcopter', cruise: 24, boost: 40, turn: 2.6, pitch: 2.2, bank: 0.35, gear: 0.75, hover: true, climb: 18 },
+};
 const FLOOR = 8, CEILING = 160;
 const SPOOL_UP = 0.6, SPOOL_DOWN = 1.6, GRAVITY = 9.8, LAND_MAX_SINK = 11;
 const BULLET_SPEED = 160, GUN_CD = 0.09;
@@ -182,44 +223,75 @@ function onRunway(rw, x, z, pad = 0) {
   return Math.abs(along) < rw.len / 2 + pad && Math.abs(across) < rw.w / 2 + pad;
 }
 
-// Trees: scattered on every island, away from runways, landmarks, chests and doors.
+// The coast wobbles a little so the continent isn't a perfect circle.
+export const coastR = (x, z) => CONTINENT_R + Math.sin(Math.atan2(z, x) * 5) * 60 + Math.sin(Math.atan2(z, x) * 11 + 1) * 25;
+const inLake = (x, z) => LAKES.some((l) => Math.hypot(x - l.x, z - l.z) < l.r);
+const areaAt = (x, z) => ISLANDS.find((is) => Math.abs(x - is.x) < is.r && Math.abs(z - is.z) < is.r && Math.hypot(x - is.x, z - is.z) < is.r) || null;
+
+// What's under a point: { h, kind: 'sea' | 'land' | 'hill', island: the named
+// area you're in (or null out in the countryside) }. Lakes count as 'sea'.
+export function groundAt(x, z) {
+  const is = areaAt(x, z);
+  if (is) {
+    for (const h of is.hills) {
+      const d = Math.hypot(x - h.x, z - h.z);
+      if (d < h.r) return { h: LAND_Y + h.h * (1 - d / h.r), kind: 'hill', island: is };
+    }
+    if (is.island) return { h: LAND_Y, kind: 'land', island: is };
+  }
+  if (Math.hypot(x, z) > coastR(x, z) || inLake(x, z)) return { h: 0, kind: 'sea', island: null };
+  return { h: LAND_Y, kind: 'land', island: is };
+}
+
+// Trees: forests and lone trees all over the countryside, away from runways,
+// landmarks, towns, camps, chests, lakes and your home.
 export const TREES = (() => {
   const rnd = seeded(99), list = [];
+  const ok = (x, z) => {
+    if (groundAt(x, z).kind !== 'land') return false;
+    if (Math.hypot(x, z) > coastR(x, z) - 20) return false;
+    if (LAKES.some((l) => Math.hypot(x - l.x, z - l.z) < l.r + 6)) return false;
+    for (const is of ISLANDS) {
+      const d = Math.hypot(x - is.x, z - is.z);
+      if (is.runway && onRunway(is.runway, x, z, 10)) return false;
+      if ((is.town || is.camp) && d < is.r * 0.85) return false;
+      if (is.hills.some((h) => Math.hypot(h.x - x, h.z - z) < h.r + 1)) return false;
+    }
+    if (LANDMARKS.some((l) => Math.hypot(l.x - x, l.z - z) < l.solid + 8)) return false;
+    if (CHESTS.some((c) => Math.hypot(c.x - x, c.z - z) < 4)) return false;
+    if (Math.abs(x - HOME.x) < HOME.w / 2 + 6 && Math.abs(z - HOME.z) < HOME.d / 2 + 12) return false;
+    return true;
+  };
+  // Forests: clusters of trees
+  for (let f = 0; f < 70; f++) {
+    const a = rnd() * Math.PI * 2, d = Math.sqrt(rnd()) * (CONTINENT_R - 80);
+    const fx = Math.cos(a) * d, fz = Math.sin(a) * d, fr = 25 + rnd() * 45;
+    if (Math.hypot(fx, fz) < 60) continue;   // keep Home Field open
+    const n = Math.round(fr * 0.5);
+    for (let i = 0; i < n; i++) {
+      const b = rnd() * Math.PI * 2, e = Math.sqrt(rnd()) * fr, x = fx + Math.cos(b) * e, z = fz + Math.sin(b) * e;
+      if (ok(x, z)) list.push({ x, z, r: 0.6, h: 3 + rnd() * 3, kind: rnd() < 0.45 ? 'pine' : 'oak' });
+    }
+  }
+  // Lone trees everywhere, and a few in each area (islands too)
+  for (let i = 0; i < 500; i++) {
+    const a = rnd() * Math.PI * 2, d = Math.sqrt(rnd()) * CONTINENT_R, x = Math.cos(a) * d, z = Math.sin(a) * d;
+    if (ok(x, z)) list.push({ x, z, r: 0.6, h: 3 + rnd() * 2.5, kind: rnd() < 0.3 ? 'pine' : 'oak' });
+  }
   for (const is of ISLANDS) {
-    const n = Math.round(is.r * 0.45);
-    for (let i = 0, tries = 0; i < n && tries < 400; tries++) {
-      const a = rnd() * Math.PI * 2, d = Math.sqrt(rnd()) * (is.r - 4);
-      const x = is.x + Math.cos(a) * d, z = is.z + Math.sin(a) * d;
-      if (is.runway && onRunway(is.runway, x, z, 8)) continue;
-      if (LANDMARKS.some((l) => Math.hypot(l.x - x, l.z - z) < l.solid + 7)) continue;
-      if (CHESTS.some((c) => Math.hypot(c.x - x, c.z - z) < 4)) continue;
-      if (is.hills.some((h) => Math.hypot(h.x - x, h.z - z) < h.r + 1)) continue;
-      if (is.id === 'home' && Math.hypot(x - SPAWN.x, z - SPAWN.z) < 10) continue;   // the spawn
-      if (is.town && Math.hypot(x - is.x, z - is.z) < is.r * 0.82) continue;        // the town
-      if (is.camp && Math.hypot(x - is.x, z - is.z) < is.r * 0.55) continue;        // the camp
-      list.push({ x, z, r: 0.6, h: 3 + rnd() * 2.5, kind: rnd() < 0.3 ? 'pine' : 'oak' });
-      i++;
+    for (let i = 0; i < is.r * 0.25; i++) {
+      const a = rnd() * Math.PI * 2, d = is.r * (0.55 + rnd() * 0.4), x = is.x + Math.cos(a) * d, z = is.z + Math.sin(a) * d;
+      if (ok(x, z) && groundAt(x, z).island === is) list.push({ x, z, r: 0.6, h: 3 + rnd() * 2.5, kind: rnd() < 0.3 ? 'pine' : 'oak' });
     }
   }
   return list;
 })();
 
-// What's under a point: { h, kind: 'sea' | 'land' | 'hill', island }
-export function groundAt(x, z) {
-  for (const is of ISLANDS) {
-    if (Math.abs(x - is.x) > is.r || Math.abs(z - is.z) > is.r) continue;
-    if (Math.hypot(x - is.x, z - is.z) > is.r) continue;
-    for (const h of is.hills) {
-      const d = Math.hypot(x - h.x, z - h.z);
-      if (d < h.r) return { h: LAND_Y + h.h * (1 - d / h.r), kind: 'hill', island: is };
-    }
-    return { h: LAND_Y, kind: 'land', island: is };
-  }
-  return { h: 0, kind: 'sea', island: null };
-}
-
 export class World {
-  constructor({ input = null, demo = false } = {}) {
+  // players: 1, or 2 (split screen: each hero has their own controls and jet).
+  // crafts: what each player starts with, 'jet' or 'quad'.
+  constructor({ input = null, demo = false, players = 1, crafts = ['jet', 'jet'] } = {}) {
+    this.crafts = crafts.map((c) => (CRAFT[c] ? c : 'jet'));
     this.input = input;
     this.demo = demo;
     this.listeners = [];
@@ -240,6 +312,7 @@ export class World {
       ...ISLANDS.flatMap((is) => is.hills.map((h) => ({ x: h.x, z: h.z, r: h.r * 0.92 }))),
       ...HOUSES.map((h) => ({ x: h.x, z: h.z, r: 2.7 })),
       ...WELLS.map((w) => ({ x: w.x, z: w.z, r: 1.3 })),
+      ...HOME_WALLS.map((b) => ({ ...b, box: true, r: Math.hypot(b.w, b.d) / 2 })),
     ];
     // The war: which camps are free, the quests, and the people in the towns
     this.liberated = {};
@@ -252,27 +325,50 @@ export class World {
     this.nests = NESTS.map((n) => ({ ...n, mobs: [], deadT: 0 }));
     for (const n of this.nests) this.fillNest(n);
 
-    this.hero = {
-      id: this.nextId++, kind: 'hero', slot: 0, name: 'YOU', color: 0x2f7de0,
-      x: SPAWN.x, z: SPAWN.z, y: LAND_Y, r: HERO_R, face: -Math.PI / 2,
-      hp: HERO_HP, maxHp: HERO_HP, alive: true, deadT: 0,
-      melee: 'fists', ranged: null, arrows: 0,
-      attackCD: 0, swingT: 0, combo: 0, shootCD: 0, shootT: 0,
-      rollT: 0, rollCD: 0, rollDir: 0, hurtT: 0, safeT: 0, calmT: 99,
-      moving: false, walk: 0, kills: 0, dmgDealt: 0, inJet: false, use: null,
-      gold: 0, carrying: null,
-    };
-    this.jet = this.newJet();
+    // Shared by everyone: gold, and a quest item you're carrying
+    this.gold = 0;
+    this.carrying = null;
+    const n = demo ? 1 : players;
+    this.heroes = [];
+    this.jets = [];
+    for (let i = 0; i < n; i++) {
+      this.heroes.push({
+        id: this.nextId++, kind: 'hero', slot: n > 1 ? i : null, index: i, name: n > 1 ? `P${i + 1}` : 'YOU', color: [0x2f7de0, 0x30b050][i],
+        x: SPAWN.x + i * 2, z: SPAWN.z + i, y: LAND_Y, r: HERO_R, face: -Math.PI / 2,
+        hp: HERO_HP, maxHp: HERO_HP, alive: true, deadT: 0,
+        melee: 'fists', ranged: null, arrows: 0,
+        attackCD: 0, swingT: 0, combo: 0, shootCD: 0, shootT: 0,
+        rollT: 0, rollCD: 0, rollDir: 0, hurtT: 0, safeT: 0, calmT: 99,
+        moving: false, walk: 0, kills: 0, dmgDealt: 0, inJet: false, use: null,
+      });
+      this.jets.push(this.newJet(i));
+    }
+    // "The current player": per-player code runs with these pointing at that
+    // player's hero and jet (see update).
+    this.hero = this.heroes[0];
+    this.jet = this.jets[0];
+  }
+
+  // The hero a monster goes for: the nearest one on foot.
+  nearestHero(x, z) {
+    let best = this.heroes[0], bd = Infinity;
+    for (const h of this.heroes) {
+      if (!h.alive || h.inJet) continue;
+      const d = Math.hypot(h.x - x, h.z - z);
+      if (d < bd) { bd = d; best = h; }
+    }
+    return best;
   }
 
   on(fn) { this.listeners.push(fn); }
   emit(type, data = {}) { const e = { type, ...data }; for (const fn of this.listeners) fn(e, this); }
 
   // ---------------------------------------------------------------- setup
-  newJet() {
+  // Each player's jet parks on Home Island's runway (P2's a little further along).
+  newJet(i = 0) {
     const rw = ISLANDS[0].runway;
     return {
-      x: rw.x - rw.len / 2 + 10, z: rw.z, y: LAND_Y + JET.gear, yaw: rw.yaw, pitch: 0, roll: 0,
+      index: i, craft: (this.crafts || [])[i] || 'jet', x: rw.x - rw.len / 2 + 10 + i * 16, z: rw.z, y: LAND_Y + 1, yaw: rw.yaw, pitch: 0, roll: 0,
       speed: 0, spool: 0, engineOn: false, landed: true, sink: 0, agl: 0, boost: 1, boosting: false,
       gunCD: 0, alive: true, deadT: 0, vel: { x: 0, y: 0, z: 0 }, warn: null, status: null,
     };
@@ -302,7 +398,9 @@ export class World {
     return m;
   }
 
-  blocked(x, z, r) { return this.solids.some((s) => Math.hypot(s.x - x, s.z - z) < s.r + r); }
+  blocked(x, z, r) {
+    return this.solids.some((s) => (s.box ? Math.abs(x - s.x) < s.w / 2 + r && Math.abs(z - s.z) < s.d / 2 + r : Math.hypot(s.x - x, s.z - z) < s.r + r));
+  }
 
   // ---------------------------------------------------------------- towns and quests
   buildTownsfolk() {
@@ -328,8 +426,8 @@ export class World {
   }
 
   updateNpcs(dt) {
-    const h = this.hero;
     for (const n of this.npcs) {
+      const h = this.nearestHero(n.x, n.z);
       n.wanderT -= dt;
       let move = 0, dir = n.wanderA;
       const near = !h.inJet && h.alive && Math.hypot(h.x - n.x, h.z - n.z) < 4;
@@ -345,7 +443,7 @@ export class World {
       // A marker for the HUD/scene: ! = a quest to give, ? = come back to finish
       if (n.giver) {
         const q = this.townQuest(n.town);
-        n.mark = !q ? null : q.status === 'available' ? '!' : q.type === 'fetch' && h.carrying === q.id ? '?' : null;
+        n.mark = !q ? null : q.status === 'available' ? '!' : q.type === 'fetch' && this.carrying === q.id ? '?' : null;
       }
     }
   }
@@ -364,7 +462,7 @@ export class World {
     const q = this.townQuest(n.town);
     if (!q) { say(this.warWon ? 'You won the war! Everyone is talking about you.' : 'Thank you, hero! Our town is safe. Other towns still need you.'); return; }
     if (q.status === 'available') { say(q.ask); this.startQuest(q, n); return; }
-    if (q.type === 'fetch' && this.hero.carrying === q.id) { this.hero.carrying = null; this.completeQuest(q); return; }
+    if (q.type === 'fetch' && this.carrying === q.id) { this.carrying = null; this.completeQuest(q); return; }
     say(q.type === 'fetch' ? `Have you found my ${q.item}? Look on ${ISLANDS.find((i) => i.id === q.where).name}.` : `Hurry! ${q.ask}`);
   }
 
@@ -401,10 +499,13 @@ export class World {
   completeQuest(q) {
     if (q.status === 'done') return;
     q.status = 'done';
-    const h = this.hero, r = q.reward || {};
-    if (r.gold) h.gold += r.gold;
-    if (r.maxHp) { h.maxHp += r.maxHp; h.hp = h.maxHp; }
-    if (r.gear) this.giveGear(h, r.gear);
+    const r = q.reward || {};
+    if (r.gold) this.gold += r.gold;
+    // Everyone on the team gets the reward
+    for (const h of this.heroes) {
+      if (r.maxHp) { h.maxHp += r.maxHp; h.hp = h.maxHp; }
+      if (r.gear) this.giveGear(h, r.gear);
+    }
     const giver = this.npcs.find((n) => n.giver && n.town === q.town);
     this.emit('questDone', { quest: q, name: giver ? giver.name : '', text: q.done, reward: r });
     if (q.id === 'high3' || CAMP_IDS.every((c) => this.liberated[c])) this.winWar();
@@ -426,17 +527,18 @@ export class World {
 
   // Now and then a wandering swordsman walks up and challenges you.
   updateChallengers(dt) {
-    const h = this.hero;
-    if (this.demo || h.inJet || !h.alive) return;
+    const h = this.heroes.find((x) => x.alive && !x.inJet);
+    if (this.demo || !h) return;
     const g = groundAt(h.x, h.z);
-    if (!g.island || g.island.id === 'home' || this.mobs.some((m) => m.alive && m.challenger)) return;
+    // Not at home or in a town; anywhere else on land is fair game
+    if (g.kind !== 'land' || Math.hypot(h.x, h.z) < 150 || (g.island && g.island.town) || this.mobs.some((m) => m.alive && m.challenger)) return;
     this.challengeT -= dt;
     if (this.challengeT > 0) return;
     this.challengeT = rand(80, 130);
     for (let tries = 0; tries < 20; tries++) {
       const a = Math.random() * Math.PI * 2;
       const x = h.x + Math.cos(a) * 13, z = h.z + Math.sin(a) * 13;
-      if (groundAt(x, z).island !== g.island || groundAt(x, z).kind !== 'land' || this.blocked(x, z, 1)) continue;
+      if (groundAt(x, z).kind !== 'land' || this.blocked(x, z, 1)) continue;
       const n = this.challengesWon;
       const m = this.spawnMob('duelist', x, z, null);
       Object.assign(m, { name: CHALLENGERS[n % CHALLENGERS.length], hp: 80 + n * 20, maxHp: 80 + n * 20, challenger: true, state: 'chase', leash: 50 });
@@ -448,17 +550,20 @@ export class World {
   // Keep a walker on land and out of trees, hills and buildings.
   walkTo(e, nx, nz) {
     const ok = (x, z) => groundAt(x, z).kind === 'land';
+    const ox = e.x, oz = e.z;
     if (ok(nx, nz)) { e.x = nx; e.z = nz; } else if (ok(nx, e.z)) e.x = nx; else if (ok(e.x, nz)) e.z = nz;
     for (const s of this.solids) {
+      if (s.box) {
+        // A wall: push out along the shorter way
+        const px = s.w / 2 + e.r - Math.abs(e.x - s.x), pz = s.d / 2 + e.r - Math.abs(e.z - s.z);
+        if (px > 0 && pz > 0) { if (px < pz) e.x += Math.sign(e.x - s.x || 1) * px; else e.z += Math.sign(e.z - s.z || 1) * pz; }
+        continue;
+      }
       if (Math.abs(s.x - e.x) > s.r + e.r || Math.abs(s.z - e.z) > s.r + e.r) continue;
       const dx = e.x - s.x, dz = e.z - s.z, d = Math.hypot(dx, dz), min = s.r + e.r;
       if (d < min && d > 1e-6) { e.x = s.x + (dx / d) * min; e.z = s.z + (dz / d) * min; }
     }
-    if (!ok(e.x, e.z)) { // pushed into the sea by a tree: step back toward the island
-      const g = groundAt(e.x, e.z), is = g.island || ISLANDS.reduce((a, b) => (Math.hypot(b.x - e.x, b.z - e.z) - b.r < Math.hypot(a.x - e.x, a.z - e.z) - a.r ? b : a));
-      const a = Math.atan2(e.z - is.z, e.x - is.x);
-      e.x = is.x + Math.cos(a) * (is.r - 0.5); e.z = is.z + Math.sin(a) * (is.r - 0.5);
-    }
+    if (!ok(e.x, e.z)) { e.x = ox; e.z = oz; }   // pushed toward the water: stay put
   }
 
   // ---------------------------------------------------------------- update
@@ -466,14 +571,21 @@ export class World {
     if (dt <= 0) return;
     dt = Math.min(dt, 0.05);
     this.time += dt;
-    const s = this.demo ? {} : this.controls();
-    if (this.hero.inJet) this.flyJet(s, dt);
-    else this.updateHero(s, dt);
-    if (!this.hero.inJet && this.jet.alive) this.parkedJet(dt);
-    if (!this.jet.alive) {
-      this.jet.deadT += dt;
-      if (this.jet.deadT > RESPAWN_TIME) { this.jet = this.newJet(); this.emit('jetBack'); }
-    }
+    // Each player in turn, with this.hero / this.jet pointing at theirs
+    this.heroes.forEach((hero, i) => {
+      this.hero = hero;
+      this.jet = this.jets[i];
+      const s = this.demo ? {} : this.controls(hero);
+      if (hero.inJet) this.flyJet(s, dt);
+      else this.updateHero(s, dt);
+      if (!hero.inJet && this.jet.alive) this.parkedJet(dt);
+      if (!this.jet.alive) {
+        this.jet.deadT += dt;
+        if (this.jet.deadT > RESPAWN_TIME) { this.jets[i] = this.jet = this.newJet(i); this.emit('jetBack', { hero }); }
+      }
+    });
+    this.hero = this.heroes[0];
+    this.jet = this.jets[0];
     for (const m of this.mobs) this.updateMob(m, dt);
     this.mobs = this.mobs.filter((m) => m.alive || m.deadT < 1.2);
     this.updateNests(dt);
@@ -485,7 +597,10 @@ export class World {
     this.updateItems(dt);
   }
 
-  controls() { return this.input ? this.input.state : {}; }
+  controls(h) {
+    if (!this.input) return {};
+    return h.slot == null ? this.input.state : this.input.players[h.slot] || {};
+  }
 
   // ---------------------------------------------------------------- on foot
   updateHero(s, dt) {
@@ -529,7 +644,7 @@ export class World {
     // What Y would do here: get in the jet, or enter a landmark
     h.use = null;
     const j = this.jet;
-    if (j.alive && j.landed && j.speed < 3 && Math.hypot(j.x - h.x, j.z - h.z) < USE_R + 1.5) h.use = { kind: 'jet', x: j.x, z: j.z, label: 'Fly the jet' };
+    if (j.alive && j.landed && j.speed < 3 && Math.hypot(j.x - h.x, j.z - h.z) < USE_R + 1.5) h.use = { kind: 'jet', x: j.x, z: j.z, label: this.heroes.length > 1 ? `Fly your jet (${h.name})` : 'Fly the jet' };
     for (const l of LANDMARKS) {
       if (Math.hypot(l.door.x - h.x, l.door.z - h.z) < USE_R) h.use = { kind: 'mission', landmark: l, x: l.door.x, z: l.door.z, label: `${l.icon} ${l.name}: ${l.goal}` };
     }
@@ -558,7 +673,7 @@ export class World {
 
   respawnHero() {
     const h = this.hero;
-    Object.assign(h, { x: SPAWN.x, z: SPAWN.z, alive: true, hp: h.maxHp, deadT: 0, safeT: 2, rollT: 0, inJet: false });
+    Object.assign(h, { x: SPAWN.x + h.index * 2, z: SPAWN.z + h.index, alive: true, hp: h.maxHp, deadT: 0, safeT: 2, rollT: 0, inJet: false });
     this.emit('respawn', { hero: h });
   }
 
@@ -632,18 +747,17 @@ export class World {
     this.emit('hit', { target: m, dmg, by, at: { x: m.x, z: m.z } });
     if (m.hp <= 0) {
       m.alive = false; m.deadT = 0;
-      this.hero.kills++;
+      if (by && by.kind === 'hero') by.kills++;
       const gold = m.challenger ? 15 + this.challengesWon * 5 : m.kind === 'duelist' ? 10 : m.kind === 'soldier' ? 2 : 1;
-      this.hero.gold += gold;
+      this.gold += gold;
       if (m.challenger) { this.challengesWon++; this.emit('challengeWon', { name: m.name, gold }); }
       if (Math.random() < 0.3) this.items.push({ id: this.nextId++, type: 'food', x: m.x, z: m.z, t: 0 });
-      else if (this.hero.ranged && Math.random() < (m.kind === 'soldier' ? 0.6 : 0.35)) this.items.push({ id: this.nextId++, type: 'arrows', n: 6, x: m.x, z: m.z, t: 0 });
+      else if (this.heroes.some((h) => h.ranged) && Math.random() < (m.kind === 'soldier' ? 0.6 : 0.35)) this.items.push({ id: this.nextId++, type: 'arrows', n: 6, x: m.x, z: m.z, t: 0 });
       this.emit('kill', { mob: m, by });
     }
   }
 
-  hurtHero(dmg, from) {
-    const h = this.hero;
+  hurtHero(dmg, from, h = this.hero) {
     if (!h.alive || h.inJet || h.rollT > 0 || h.safeT > 0) return false;
     h.hp -= dmg; h.hurtT = 0.3; h.safeT = 0.45; h.calmT = 0;
     if (from) { const a = Math.atan2(h.z - from.z, h.x - from.x); this.walkTo(h, h.x + Math.cos(a) * 0.35, h.z + Math.sin(a) * 0.35); }
@@ -655,12 +769,13 @@ export class World {
   // ---------------------------------------------------------------- monsters
   updateMob(m, dt) {
     if (!m.alive) { m.deadT += dt; return; }
-    const def = m.def, h = this.hero;
+    const def = m.def, h = this.nearestHero(m.x, m.z);
     m.hurtT = Math.max(0, m.hurtT - dt);
     m.stateT += dt; m.cd -= dt;
     // Knockback
     if (m.vx || m.vz) { this.walkTo(m, m.x + m.vx * dt, m.z + m.vz * dt); const fr = Math.exp(-8 * dt); m.vx *= fr; m.vz *= fr; if (Math.abs(m.vx) + Math.abs(m.vz) < 0.05) m.vx = m.vz = 0; }
-    const sameIsland = !h.inJet && h.alive && groundAt(h.x, h.z).island === groundAt(m.x, m.z).island;
+    // (The land is all joined up now: anyone on foot nearby counts.)
+    const sameIsland = !h.inJet && h.alive && groundAt(h.x, h.z).kind === 'land';
     const d = Math.hypot(h.x - m.x, h.z - m.z);
     const toward = Math.atan2(h.z - m.z, h.x - m.x);
     let move = 0, dir = toward;
@@ -674,7 +789,7 @@ export class World {
     } else if (!sameIsland || d > (m.leash || 26)) {
       m.state = 'idle';
     } else if (m.def.duelist) {
-      ({ move, dir } = this.duelAI(m, d, toward, dt));
+      ({ move, dir } = this.duelAI(m, d, toward, dt, h));
     } else {
       switch (m.state) {
         case 'chase':
@@ -727,8 +842,8 @@ export class World {
 
   // Sword fighters close in, strike after a short wind-up, and raise their guard
   // when you swing at them.
-  duelAI(m, d, toward, dt) {
-    const h = this.hero, def = m.def;
+  duelAI(m, d, toward, dt, h) {
+    const def = m.def;
     let move = 0, dir = toward;
     m.face = toward;
     m.guardCD = (m.guardCD || 0) - dt;
@@ -743,7 +858,7 @@ export class World {
         break;
       case 'windup':
         if (m.stateT >= def.windup) {
-          if (h.alive && d < def.reach + h.r + 0.3) this.hurtHero(def.dmg + (m.boss ? 3 : 0), m);
+          if (h.alive && d < def.reach + h.r + 0.3) this.hurtHero(def.dmg + (m.boss ? 3 : 0), m, h);
           this.emit('mobSwing', { mob: m });
           m.cd = def.cd * (0.8 + Math.random() * 0.5); m.state = 'recover'; m.stateT = 0;
         }
@@ -759,7 +874,6 @@ export class World {
   // A nest's monsters come back once they're all gone and you're elsewhere.
   // A camp's soldiers don't: beat them all and the camp is free.
   updateNests(dt) {
-    const h = this.hero;
     for (const n of this.nests) {
       if (n.mobs.some((m) => m.alive)) { n.deadT = 0; continue; }
       if (n.camp) {
@@ -771,13 +885,12 @@ export class World {
         continue;
       }
       n.deadT += dt;
-      const here = groundAt(h.x, h.z).island;
-      if (n.deadT > MOB_RESPAWN && (!here || here.id !== n.island || h.inJet)) { n.deadT = 0; this.fillNest(n); }
+      const watched = this.heroes.some((h) => !h.inJet && (groundAt(h.x, h.z).island || {}).id === n.island);
+      if (n.deadT > MOB_RESPAWN && !watched) { n.deadT = 0; this.fillNest(n); }
     }
   }
 
   updateShots(dt) {
-    const h = this.hero;
     for (const s of this.shots) {
       s.life -= dt;
       for (let k = 0; k < 3 && s.life > 0; k++) {
@@ -787,12 +900,15 @@ export class World {
           for (const m of this.mobs) {
             if (!m.alive || s.hitIds.has(m.id) || Math.hypot(m.x - s.x, m.z - s.z) > m.r + 0.25) continue;
             s.hitIds.add(m.id);
-            this.hurtMob(m, s.dmg, h, 2);
+            this.hurtMob(m, s.dmg, s.owner, 2);
             if (!s.pierce) { s.life = 0; break; }
           }
-        } else if (h.alive && !h.inJet && Math.hypot(h.x - s.x, h.z - s.z) < h.r + 0.2 && !s.hitIds.has(h.id)) {
-          s.hitIds.add(h.id);
-          if (this.hurtHero(s.dmg, s)) s.life = 0;
+        } else {
+          for (const h of this.heroes) {
+            if (!h.alive || h.inJet || s.hitIds.has(h.id) || Math.hypot(h.x - s.x, h.z - s.z) > h.r + 0.2) continue;
+            s.hitIds.add(h.id);
+            if (this.hurtHero(s.dmg, s, h)) { s.life = 0; break; }
+          }
         }
       }
     }
@@ -800,16 +916,16 @@ export class World {
   }
 
   updateItems(dt) {
-    const h = this.hero;
     for (const it of this.items) {
       it.t += dt;
       if (it.t > 30 && !it.keep) it.taken = true;
+      const h = this.nearestHero(it.x, it.z);
       if (!h.alive || h.inJet || it.t < 0.4 || Math.hypot(it.x - h.x, it.z - h.z) > 0.9) continue;
       if (it.type === 'food') { if (h.hp >= h.maxHp) continue; h.hp = Math.min(h.maxHp, h.hp + 25); }
       if (it.type === 'arrows') h.arrows += it.n;
-      if (it.type === 'parcel') h.carrying = it.quest;
+      if (it.type === 'parcel') this.carrying = it.quest;
       it.taken = true;
-      this.emit('collect', { item: it });
+      this.emit('collect', { item: it, hero: h });
     }
     this.items = this.items.filter((it) => !it.taken);
   }
@@ -861,7 +977,7 @@ export class World {
   }
 
   jetAir(s, dt) {
-    const j = this.jet;
+    const j = this.jet, C = CRAFT[j.craft];
     let turn = clamp(s.moveX || 0, -1, 1), pitchIn = clamp(s.moveY || 0, -1, 1);
     j.warn = null;
     if (Math.hypot(j.x, j.z) > WORLD_R) { turn = clamp(-wrap(Math.atan2(-j.x, -j.z) - j.yaw) * 2, -1, 1); j.warn = 'TURN BACK'; }
@@ -870,44 +986,61 @@ export class World {
     const powered = j.spool > 0.5;
     if (j.agl < FLOOR && below.kind !== 'land' && powered) { pitchIn = Math.max(pitchIn, (FLOOR - j.agl) / 4); j.warn = 'PULL UP'; }
     if (j.y > CEILING) pitchIn = Math.min(pitchIn, -(j.y - CEILING) / 10);
-    j.yaw = wrap(j.yaw - turn * JET.turn * dt);
-    const stall = clamp(1 - j.speed / (JET.cruise * 0.55), 0, 1);
-    j.pitch = clamp(j.pitch + pitchIn * JET.pitch * dt, -1, 1);
-    if (Math.abs(pitchIn) < 0.1) j.pitch *= 1 - 0.6 * dt;
-    if (stall > 0) j.pitch = Math.max(-0.9, j.pitch - stall * 0.9 * dt);
+    j.yaw = wrap(j.yaw - turn * C.turn * dt);
+    const stall = C.hover ? 0 : clamp(1 - j.speed / (C.cruise * 0.55), 0, 1);
+    if (C.hover) {
+      // Quadcopter: the stick climbs and sinks; the nose just tips toward it.
+      j.pitch += (pitchIn * 0.3 - j.pitch) * (1 - Math.exp(-C.pitch * 2 * dt));
+    } else {
+      j.pitch = clamp(j.pitch + pitchIn * C.pitch * dt, -1, 1);
+      if (Math.abs(pitchIn) < 0.1) j.pitch *= 1 - 0.6 * dt;
+      if (stall > 0) j.pitch = Math.max(-0.9, j.pitch - stall * 0.9 * dt);
+    }
     j.boosting = !!s.block && j.boost > 0.02 && j.spool > 0.9;
     j.boost = clamp(j.boost + (j.boosting ? -0.4 : 0.18) * dt, 0, 1);
     const f = forwardOf(j.yaw, j.pitch);
-    const target = j.boosting ? JET.boost : JET.cruise;
-    j.speed = clamp(j.speed + ((target - j.speed) * 2 * j.spool + (-GRAVITY * f.y * 1.2 - 0.04 * j.speed) * (1 - j.spool)) * dt, 0, JET.boost * 1.1);
-    j.sink += ((1 - j.spool) * (2.5 + 9 * stall) - j.sink) * (1 - Math.exp(-2 * dt));
-    j.roll += (turn * JET.bank - j.roll) * (1 - Math.exp(-5 * dt));
-    j.vel = { x: f.x * j.speed, y: f.y * j.speed - j.sink, z: f.z * j.speed };
+    const target = j.boosting ? C.boost : C.cruise;
+    const glide = C.hover ? -j.speed * 0.5 : -GRAVITY * f.y * 1.2 - 0.04 * j.speed;
+    j.speed = clamp(j.speed + ((target - j.speed) * 2 * j.spool + glide * (1 - j.spool)) * dt, 0, C.boost * 1.1);
+    j.sink += ((1 - j.spool) * (C.hover ? 18 : 2.5 + 9 * stall) - j.sink) * (1 - Math.exp(-(C.hover ? 1.2 : 2) * dt));
+    j.roll += (turn * C.bank - j.roll) * (1 - Math.exp(-5 * dt));
+    j.vel = C.hover
+      ? { x: Math.sin(j.yaw) * j.speed, y: pitchIn * C.climb * j.spool - j.sink, z: Math.cos(j.yaw) * j.speed }
+      : { x: f.x * j.speed, y: f.y * j.speed - j.sink, z: f.z * j.speed };
     // Over flat land with power: ease the descent so a low, gentle approach lands
     if (below.kind === 'land' && j.agl < 14 && powered) j.vel.y = Math.max(j.vel.y, -(2.5 + j.agl * 0.6));
     j.x += j.vel.x * dt; j.y += j.vel.y * dt; j.z += j.vel.z * dt;
     const g = groundAt(j.x, j.z);
-    if (j.y - JET.gear <= g.h) {
+    if (j.y - C.gear <= g.h) {
       // (forgiving: a bank or a nose a little down still counts as a landing)
       if (g.kind === 'land' && j.vel.y > -LAND_MAX_SINK && Math.abs(j.roll) < 1.0 && j.pitch > -0.6) {
-        Object.assign(j, { landed: true, y: g.h + JET.gear, pitch: 0, roll: 0, sink: 0, boosting: false });
+        Object.assign(j, { landed: true, y: g.h + C.gear, pitch: 0, roll: 0, sink: 0, boosting: false });
+        if (C.hover) j.speed = 0;
         this.emit('landed');
       } else this.crashJet(g.kind === 'sea' ? 'splash' : 'crash');
     }
-    j.status = j.spool < 0.05 ? 'ENGINE OFF · gliding (Y / I to restart)' : j.spool < 1 && j.engineOn ? 'ENGINE STARTING' : null;
+    j.status = j.spool < 0.05 ? (C.hover ? 'ROTORS OFF · falling! (Y / I to restart)' : 'ENGINE OFF · gliding (Y / I to restart)') : j.spool < 1 && j.engineOn ? 'ENGINE STARTING' : null;
     if (j.spool < 0.05 && stall > 0.3) j.warn = 'STALL';
   }
 
   jetGround(s, dt) {
-    const j = this.jet;
+    const j = this.jet, C = CRAFT[j.craft];
     j.warn = null;
     j.boosting = false;
     const pitchIn = clamp(s.moveY || 0, -1, 1);
-    j.yaw = wrap(j.yaw - clamp(s.moveX || 0, -1, 1) * JET.turn * 0.7 * dt);
+    j.yaw = wrap(j.yaw - clamp(s.moveX || 0, -1, 1) * C.turn * 0.7 * dt);
+    if (C.hover) {
+      // A quadcopter sits still and lifts straight off
+      j.speed = 0;
+      j.status = 'LANDED · Y / I to get out, stick up to lift off';
+      if (j.spool > 0.9 && pitchIn > 0.2) { j.landed = false; j.y += 0.3; this.emit('takeoff'); }
+      else if (j.spool <= 0.9 && pitchIn > 0.2 && !j.engineOn) { j.engineOn = true; }
+      return;
+    }
     const rolling = j.spool > 0.5 && (pitchIn > 0.2 || s.block);
     if (rolling) {
-      j.speed += (JET.cruise - j.speed) * 0.9 * dt;
-      if (j.speed > JET.cruise * 0.6 && pitchIn > 0.2) {
+      j.speed += (C.cruise - j.speed) * 0.9 * dt;
+      if (j.speed > C.cruise * 0.6 && pitchIn > 0.2) {
         j.landed = false; j.pitch = 0.25; j.y += 0.3;
         this.emit('takeoff');
         return;
@@ -920,8 +1053,8 @@ export class World {
     j.vel = { x: Math.sin(j.yaw) * j.speed, y: 0, z: Math.cos(j.yaw) * j.speed };
     const g = groundAt(j.x, j.z);
     j.agl = 0;
-    if (g.kind === 'hill' || (j.speed > 6 && this.solids.some((o) => o.r > 1 && Math.hypot(o.x - j.x, o.z - j.z) < o.r))) { this.crashJet('crash'); return; }
-    if (g.kind === 'sea') { j.landed = false; if (j.speed < JET.cruise * 0.45) j.sink = 6; this.emit('takeoff'); return; }
+    if (g.kind === 'hill' || (j.speed > 6 && this.blocked(j.x, j.z, 0.5) && this.solids.some((o) => (o.box || o.r > 1) && (o.box ? Math.abs(j.x - o.x) < o.w / 2 && Math.abs(j.z - o.z) < o.d / 2 : Math.hypot(o.x - j.x, o.z - j.z) < o.r)))) { this.crashJet('crash'); return; }
+    if (g.kind === 'sea') { j.landed = false; if (j.speed < C.cruise * 0.45) j.sink = 6; this.emit('takeoff'); return; }
     j.status = rolling ? 'TAKING OFF · keep pulling back' : j.speed < 4 ? 'LANDED · Y / I to get out, pull back to take off' : 'LANDED · braking';
   }
 
@@ -959,9 +1092,10 @@ export class World {
   // at the landmark's door.
   missionDone(kind, won) {
     const l = LANDMARKS.find((x) => x.kind === kind);
-    const h = this.hero;
-    if (l) { h.x = l.door.x; h.z = l.door.z + 1; h.face = Math.PI / 2; }
-    h.alive = true; h.hp = h.maxHp; h.safeT = 2; h.inJet = false;
+    this.heroes.forEach((h, i) => {
+      if (l) { h.x = l.door.x + i * 1.5; h.z = l.door.z + 1; h.face = Math.PI / 2; }
+      h.alive = true; h.hp = h.maxHp; h.safeT = 2; h.inJet = false;
+    });
     if (!won) { this.emit('missionLost', { kind }); return; }
     const first = !this.trophies[kind];
     this.trophies[kind] = true;

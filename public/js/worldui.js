@@ -3,8 +3,7 @@
 // "press Y" prompt for the jet and landmarks, the jet's flight readouts,
 // floating damage numbers, banners and sounds, and the pause menu.
 import { Menu, esc } from './ui.js';
-import { GEAR, LANDMARKS, ISLANDS, TROPHY_KINDS, MELEE, WORLD_R, groundAt } from './game/world.js';
-import { RANGED } from './game/dungeon.js';
+import { GEAR, LANDMARKS, ISLANDS, LAKES, TROPHY_KINDS, MELEE, RANGED, CAMP_IDS, WORLD_R, coastR, groundAt } from './game/world.js';
 
 const CSS = `
 #wd-hud { position: fixed; inset: 0; pointer-events: none; font-weight: 800; text-shadow: 0 2px 0 #000; }
@@ -29,6 +28,19 @@ const CSS = `
 #wd-hud .num { position: absolute; transform: translate(-50%, -50%); font-size: clamp(14px, 1.6vw, 24px); font-weight: 900; white-space: nowrap; }
 #wd-hud .num.hurt { color: #ff4040; }
 #wd-hud .num.big { color: #ffd23f; font-size: clamp(18px, 2.2vw, 32px); }
+#wd-hud .stats { margin-top: 0.5vh; font-size: clamp(13px, 1.5vw, 22px); }
+#wd-hud .quests { margin-top: 0.8vh; font-size: clamp(12px, 1.3vw, 19px); max-width: 36vw; }
+#wd-hud .quests div { background: #0007; border-left: 4px solid #ffd23f; padding: 0.15em 0.5em; margin-top: 0.3em; }
+#wd-hud .talk { position: absolute; left: 50%; bottom: 13vh; transform: translateX(-50%); width: min(60vw, 760px); background: #000c; border: 3px solid #fff8;
+  border-radius: 14px; padding: 0.6em 1em; font-size: clamp(14px, 1.7vw, 24px); font-weight: 700; text-shadow: none; }
+#wd-hud .talk b { color: #ffd23f; display: block; font-size: 0.85em; }
+#wd-hud .boss { position: absolute; left: 50%; top: var(--safe-y, 4vh); transform: translateX(-50%); width: min(40vw, 520px); text-align: center; }
+#wd-hud .boss .name { font-size: clamp(15px, 1.9vw, 28px); font-style: italic; font-weight: 900; color: #ff8060; }
+#wd-hud .player { position: absolute; top: 0; bottom: 0; }
+#wd-hud .player + .player { border-left: 3px solid #0008; }
+#wd-hud .player .card { left: 6%; width: min(80%, 400px); }
+#wd-hud .card .who { font-size: clamp(14px, 1.8vw, 26px); font-style: italic; font-weight: 900; }
+#wd-hud .map.mid { right: auto; left: 50%; transform: translateX(-50%); width: min(16vw, 200px); height: min(16vw, 200px); }
 #wd-hud .help { position: absolute; left: 50%; bottom: 1.6vh; transform: translateX(-50%); font-size: clamp(11px, 1.2vw, 17px); opacity: 0.85; white-space: nowrap; }
 `;
 
@@ -77,15 +89,20 @@ export class WorldUI {
     for (const n of this.nums) n.el.remove();
     this.nums = [];
     this.hud.innerHTML = `
-      <div class="top"><div class="place"></div><div class="trophies">${LANDMARKS.map((l) => `<span data-k="${l.kind}">${l.icon}</span>`).join('')}</div></div>
-      <div class="warn hidden"></div>
-      <div class="card"><div class="bar hp"><div class="fill"></div></div>
-        <div class="gear"><span class="melee"></span><span class="ranged"></span></div>
-        <div class="fly hidden"></div><div class="state hidden"></div><div class="down hidden"></div></div>
-      <canvas class="map" width="240" height="240"></canvas>
-      <div class="prompt hidden"></div>
+      <div class="top"><div class="place"></div><div class="trophies">${LANDMARKS.map((l) => `<span data-k="${l.kind}">${l.icon}</span>`).join('')}</div>
+        <div class="stats"></div><div class="quests"></div></div>
+      <div class="boss hidden"><div class="name"></div><div class="bar"><div class="fill"></div></div></div>
+      <div class="talk hidden"></div>
+      ${world.heroes.map((h, i) => `<div class="player" data-i="${i}">
+        <div class="warn hidden"></div>
+        <div class="card">${world.heroes.length > 1 ? `<div class="who" style="color:${hex(h.color)}">${h.name}</div>` : ''}<div class="bar hp"><div class="fill"></div></div>
+          <div class="gear"><span class="melee"></span><span class="ranged"></span></div>
+          <div class="fly hidden"></div><div class="state hidden"></div><div class="down hidden"></div></div>
+        <div class="prompt hidden"></div></div>`).join('')}
+      <canvas class="map${world.heroes.length > 1 ? ' mid' : ''}" width="240" height="240"></canvas>
       <div class="help"></div>`;
     this.q = (sel) => this.hud.querySelector(sel);
+    this.players = [...this.hud.querySelectorAll('.player')];
     this.map = this.q('.map').getContext('2d');
     this.last = {};
   }
@@ -99,52 +116,83 @@ export class WorldUI {
   update(dt = 1 / 60) {
     const w = this.world, sc = this.scene;
     if (!w) return;
-    const h = w.hero, j = w.jet;
-    const g = groundAt(h.inJet ? j.x : h.x, h.inJet ? j.z : h.z);
-    this.set(this.q('.place'), 'place', g.island ? esc(g.island.name) : 'Over the sea');
+    const h0 = w.heroes[0], j0 = w.jets[0];
+    const g = groundAt(h0.inJet ? j0.x : h0.x, h0.inJet ? j0.z : h0.z);
+    const px = h0.inJet ? j0.x : h0.x, pz = h0.inJet ? j0.z : h0.z;
+    const lake = LAKES.find((l) => Math.hypot(px - l.x, pz - l.z) < l.r);
+    this.set(this.q('.place'), 'place', g.island ? esc(g.island.name) : g.kind === 'sea' ? (lake ? lake.name : 'Over the sea') : 'Countryside');
     for (const el of this.hud.querySelectorAll('.trophies span')) el.classList.toggle('won', !!w.trophies[el.dataset.k]);
+    const freed = CAMP_IDS.filter((c) => w.liberated[c]).length;
+    this.set(this.q('.stats'), 'stats', `🪙 ${w.gold} &nbsp; 🚩 Camps freed ${freed} / ${CAMP_IDS.length}${w.carrying ? ' &nbsp; 📦' : ''}${w.warWon ? ' &nbsp; 🎉 War won!' : ''}`);
+    // Quest list: what you're doing right now
+    const lines = w.activeQuests.map((q) => {
+      const town = ISLANDS.find((i) => i.id === q.town).name;
+      if (q.type === 'raid') return `${town}: beat the raiders (${q.mobs.filter((m) => !m.alive).length} / ${q.mobs.length})`;
+      if (q.type === 'duel') return `${town}: beat ${esc(q.foe)} in a sword fight`;
+      if (q.type === 'fetch') return w.carrying === q.id ? `${town}: bring the ${esc(q.item)} back` : `${town}: find the ${esc(q.item)} on ${ISLANDS.find((i) => i.id === q.where).name}`;
+      return `${town}: free ${ISLANDS.find((i) => i.id === q.camp).name}`;
+    });
+    if (!lines.length && w.quests.some((q) => q.status === 'available')) lines.push('Talk to the people with a ❗ in the towns 🏠');
+    this.set(this.q('.quests'), 'quests', lines.map((l) => `<div>📜 ${l}</div>`).join(''));
+    // Health bar for the swordsman you're fighting
+    const foe = w.mobs.find((m) => m.alive && m.def.duelist && (m.challenger || m.boss) && m.state !== 'idle');
+    const bossEl = this.q('.boss');
+    bossEl.classList.toggle('hidden', !foe);
+    if (foe) { this.set(bossEl.querySelector('.name'), 'boss', `⚔️ ${esc(foe.name)}`); bossEl.querySelector('.fill').style.width = Math.max(0, foe.hp) / foe.maxHp * 100 + '%'; }
+    // What someone just said
+    const talk = this.q('.talk');
+    if (this.talkT > 0) this.talkT -= dt;
+    talk.classList.toggle('hidden', !(this.talkT > 0));
 
-    // Health and gear (on foot), or the jet's readouts
-    const fill = this.q('.hp .fill');
-    const pct = Math.max(0, h.hp) / h.maxHp * 100;
-    fill.style.width = pct + '%';
-    fill.classList.toggle('low', pct < 30);
-    const m = MELEE[h.melee], r = h.ranged ? RANGED[h.ranged] : null;
-    this.set(this.q('.melee'), 'm', `${m.icon} ${m.name}`);
-    this.set(this.q('.ranged'), 'r', r ? `${r.icon} ${r.name} ×${h.arrows}` : '🏹 No bow yet');
-    const fly = this.q('.fly'), st = this.q('.state');
-    fly.classList.toggle('hidden', !h.inJet);
-    if (h.inJet) this.set(fly, 'fly', `✈️ Height ${Math.max(0, Math.round(j.agl))} m · Speed ${Math.round(j.speed * 3.6)} km/h · ${j.spool > 0.05 ? '🔥' : '💤'} Engines: Y / I`);
-    st.classList.toggle('hidden', !h.inJet || !j.status);
-    if (h.inJet && j.status) this.set(st, 'st', j.status);
-    const down = this.q('.down');
-    down.classList.toggle('hidden', h.alive);
-    if (!h.alive) this.set(down, 'down', `Knocked out · back home in ${Math.max(0, 3 - h.deadT).toFixed(1)}s`);
-    const warn = this.q('.warn');
-    warn.classList.toggle('hidden', !h.inJet || !j.warn);
-    if (h.inJet && j.warn) this.set(warn, 'warn', j.warn);
-
-    // "Press Y" prompt
-    const pr = this.q('.prompt');
-    const use = h.alive && !h.inJet ? h.use : null;
-    pr.classList.toggle('hidden', !use);
-    if (use) {
-      const p = sc.project({ x: use.x, y: 4.5, z: use.z });
-      pr.style.left = p.x + 'px';
-      pr.style.top = p.y + 'px';
-      const won = use.kind === 'mission' && w.trophies[use.landmark.kind] ? ' <small>(🏆 won, play again?)</small>' : '';
-      this.set(pr, 'pr', `<b>Y / I</b>: ${esc(use.label)}${won}`);
-    }
-    this.set(this.q('.help'), 'help', h.inJet
-      ? '🎮 Stick steer (up = climb) · A guns · LT/RT boost · Y engines (landed: get out) · ⌨ WASD · J · Space · I'
-      : '🎮 A punch / swing · X bow · B roll · Y use · ⌨ WASD · J · L · K · I');
+    // Each player's card (health and gear on foot, or the jet's readouts) and prompt
+    w.heroes.forEach((h, i) => {
+      const el = this.players[i], view = sc.views[i], j = w.jets[i], k = `${i}:`;
+      el.style.left = view.rect.x + 'px';
+      el.style.width = view.rect.w + 'px';
+      const $ = (sel) => el.querySelector(sel);
+      const fill = $('.hp .fill');
+      const pct = Math.max(0, h.hp) / h.maxHp * 100;
+      fill.style.width = pct + '%';
+      fill.classList.toggle('low', pct < 30);
+      const m = MELEE[h.melee], r = h.ranged ? RANGED[h.ranged] : null;
+      this.set($('.melee'), k + 'm', `${m.icon} ${m.name}`);
+      this.set($('.ranged'), k + 'r', r ? `${r.icon} ${r.name} ×${h.arrows}` : '🏹 No bow yet');
+      const fly = $('.fly'), st = $('.state');
+      fly.classList.toggle('hidden', !h.inJet);
+      if (h.inJet) this.set(fly, k + 'fly', `✈️ Height ${Math.max(0, Math.round(j.agl))} m · Speed ${Math.round(j.speed * 3.6)} km/h · ${j.spool > 0.05 ? '🔥' : '💤'} Engines: Y`);
+      st.classList.toggle('hidden', !h.inJet || !j.status);
+      if (h.inJet && j.status) this.set(st, k + 'st', j.status);
+      const down = $('.down');
+      down.classList.toggle('hidden', h.alive);
+      if (!h.alive) this.set(down, k + 'down', `Knocked out · back home in ${Math.max(0, 3 - h.deadT).toFixed(1)}s`);
+      const warn = $('.warn');
+      warn.classList.toggle('hidden', !h.inJet || !j.warn);
+      if (h.inJet && j.warn) this.set(warn, k + 'warn', j.warn);
+      // "Press Y" prompt
+      const pr = $('.prompt');
+      const use = h.alive && !h.inJet ? h.use : null;
+      const p = use && sc.project({ x: use.x, y: 4.5, z: use.z }, view);
+      pr.classList.toggle('hidden', !use || p.behind);
+      if (use && !p.behind) {
+        pr.style.left = p.x - view.rect.x + 'px';
+        pr.style.top = p.y + 'px';
+        const won = use.kind === 'mission' && w.trophies[use.landmark.kind] ? ' <small>(🏆 won, play again?)</small>' : use.kind === 'talk' && use.npc.mark ? ` ${use.npc.mark === '!' ? '❗' : '❓'}` : '';
+        this.set(pr, k + 'pr', `<b>${this.useKey(h)}</b>: ${esc(use.label)}${won}`);
+      }
+    });
+    const h = h0;
+    this.set(this.q('.help'), 'help', w.heroes.length > 1
+      ? '🎮 Each player: A attack · X shoot · B roll · Y talk / use / fly · ⌨ P1 WASD F G R T · P2 arrows J K L I'
+      : h.inJet
+        ? '🎮 Stick steer (up = climb) · A guns · LT/RT boost · Y engines (landed: get out) · ⌨ WASD · J · Space · I'
+        : `🎮 A punch / swing · X ${h.ranged === 'rifle' ? 'rifle' : 'bow'} · B roll · Y talk / use · ⌨ WASD · J · L · K · I`);
 
     this.drawMap();
 
     // Floating numbers
     for (const n of this.nums) {
       n.t += dt;
-      const p = sc.project({ x: n.x, y: n.y + n.t * 1.2, z: n.z });
+      const p = sc.project({ x: n.x, y: n.y + n.t * 1.2, z: n.z }, sc.views[n.view || 0]);
       n.el.style.left = p.x + 'px';
       n.el.style.top = p.y + 'px';
       n.el.style.opacity = String(Math.max(0, 1 - n.t / 0.9));
@@ -156,44 +204,79 @@ export class WorldUI {
   // North-up map of the whole world: islands, landmarks (gold once won), the
   // jet and you.
   drawMap() {
-    const c = this.map, w = this.world, S = 240, k = (S / 2 - 8) / (WORLD_R * 0.75);
+    const c = this.map, w = this.world, S = 240, k = (S / 2 - 8) / (WORLD_R * 0.72);
     const X = (x) => S / 2 + x * k, Z = (z) => S / 2 + z * k;
     c.clearRect(0, 0, S, S);
+    // The continent, its lakes, and the islands in them
+    c.fillStyle = '#5a9a42';
+    c.beginPath();
+    for (let i = 0; i <= 72; i++) { const a = (i / 72) * Math.PI * 2, r = coastR(Math.cos(a), Math.sin(a)); c.lineTo(X(Math.cos(a) * r), Z(Math.sin(a) * r)); }
+    c.fill();
+    c.fillStyle = '#2a78b0';
+    for (const l of LAKES) { c.beginPath(); c.arc(X(l.x), Z(l.z), l.r * k, 0, 7); c.fill(); }
     for (const is of ISLANDS) {
+      if (!is.island) continue;
       c.fillStyle = '#e8d49a'; c.beginPath(); c.arc(X(is.x), Z(is.z), Math.max(3, is.r * k), 0, 7); c.fill();
-      c.fillStyle = '#5a9a42'; c.beginPath(); c.arc(X(is.x), Z(is.z), Math.max(2, (is.r - 4) * k), 0, 7); c.fill();
     }
     c.font = '18px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    for (const is of ISLANDS) {
+      if (is.town) c.fillText('🏠', X(is.x), Z(is.z));
+      if (is.camp) { c.fillStyle = w.liberated[is.id] ? '#3a6ae0' : '#d03020'; c.fillRect(X(is.x) - 2, Z(is.z) - 10, 3, 16); c.fillRect(X(is.x) + 1, Z(is.z) - 10, 9, 6); }
+    }
+    // Where your quests point
+    for (const q of w.activeQuests) {
+      const tgt = q.type === 'fetch' ? (w.carrying === q.id ? ISLANDS.find((i) => i.id === q.town) : ISLANDS.find((i) => i.id === q.where))
+        : q.type === 'liberate' ? ISLANDS.find((i) => i.id === q.camp) : ISLANDS.find((i) => i.id === q.town);
+      if (tgt) { c.strokeStyle = '#ffd23f'; c.lineWidth = 3; c.beginPath(); c.arc(X(tgt.x), Z(tgt.z), 11 + Math.sin(performance.now() / 200) * 2, 0, 7); c.stroke(); }
+    }
     for (const l of LANDMARKS) {
       if (w.trophies[l.kind]) { c.fillStyle = '#ffd23f'; c.beginPath(); c.arc(X(l.x), Z(l.z), 12, 0, 7); c.fill(); }
       c.fillText(l.icon, X(l.x), Z(l.z));
     }
-    const j = w.jet, h = w.hero;
-    if (j.alive && !h.inJet) { c.fillStyle = '#ffffff'; c.fillText('✈', X(j.x), Z(j.z)); }
-    // You: an arrow pointing where you're heading
-    const px = h.inJet ? j.x : h.x, pz = h.inJet ? j.z : h.z;
-    const ang = h.inJet ? Math.atan2(Math.cos(j.yaw), Math.sin(j.yaw)) : h.face;
-    c.save();
-    c.translate(X(px), Z(pz));
-    c.rotate(ang);
-    c.fillStyle = '#ff3b2f'; c.strokeStyle = '#fff'; c.lineWidth = 2;
-    c.beginPath(); c.moveTo(9, 0); c.lineTo(-6, -6); c.lineTo(-3, 0); c.lineTo(-6, 6); c.closePath(); c.fill(); c.stroke();
-    c.restore();
+    w.heroes.forEach((h, i) => {
+      const j = w.jets[i];
+      if (j.alive && !h.inJet) { c.fillStyle = '#ffffff'; c.fillText('✈', X(j.x), Z(j.z)); }
+      // Each player: an arrow pointing where they're heading
+      const px = h.inJet ? j.x : h.x, pz = h.inJet ? j.z : h.z;
+      const ang = h.inJet ? Math.atan2(Math.cos(j.yaw), Math.sin(j.yaw)) : h.face;
+      c.save();
+      c.translate(X(px), Z(pz));
+      c.rotate(ang);
+      c.fillStyle = w.heroes.length > 1 ? hex(h.color) : '#ff3b2f'; c.strokeStyle = '#fff'; c.lineWidth = 2;
+      c.beginPath(); c.moveTo(9, 0); c.lineTo(-6, -6); c.lineTo(-3, 0); c.lineTo(-6, 6); c.closePath(); c.fill(); c.stroke();
+      c.restore();
+    });
   }
 
-  number(at, text, cls, y = 3.4) {
+  // The "use" button for a player: Y on a controller, or their keyboard key
+  useKey(h) {
+    const slot = h.slot == null ? null : this.input.slots[h.slot];
+    if (!slot) return 'Y / I';
+    return slot.pad ? 'Y' : slot.label.includes('left') ? 'T' : 'I';
+  }
+
+  // Show what someone said in the talk box for a few seconds
+  say(name, text) {
+    const el = this.q('.talk');
+    el.innerHTML = `<b>${esc(name)}</b>${esc(text)}`;
+    this.talkT = Math.min(9, 3 + text.length / 18);
+  }
+
+  number(at, text, cls, y = 3.4, view = 0) {
     if (this.nums.length > 40) return;
     const el = document.createElement('div');
     el.className = 'num ' + cls;
     el.textContent = text;
     this.hud.appendChild(el);
-    this.nums.push({ el, x: at.x + (Math.random() - 0.5) * 0.4, y, z: at.z, t: 0 });
+    this.nums.push({ el, x: at.x + (Math.random() - 0.5) * 0.4, y, z: at.z, t: 0, view });
   }
 
   // Banners, sounds and rumble for world events.
   onEvent(e, w) {
     const { ui, sound, input } = this;
     const ok = sound.ok;
+    // Popups go to the half of the screen of the player it happened to
+    const side = (e.hero || w.hero || {}).index || 0;
     switch (e.type) {
       case 'swing': if (ok) sound.noiseBurst({ freq: e.weapon === 'fists' ? 900 : 1400, q: 0.7, dur: 0.07, gain: 0.1 }); if (e.hit && ok && e.weapon === 'fists') sound.punch(e.big ? 0.9 : 0.5); break;
       case 'shoot': if (ok) sound.tone({ freq: 700, endFreq: 300, dur: 0.08, gain: 0.08, type: 'triangle' }); break;
@@ -203,33 +286,58 @@ export class WorldUI {
         if (ok && e.by) sound.punch(0.3);
         input.rumble(0.1, 0.25, 40);
         break;
-      case 'heroHit': this.number(e.at, '-' + e.dmg, 'hurt', 3.8); if (ok) sound.punch(0.7); input.rumble(0.6, 0.6, 140); break;
+      case 'heroHit': this.number(e.at, '-' + e.dmg, 'hurt', 3.8, e.hero.index); if (ok) sound.punch(0.7); input.rumble(0.6, 0.6, 140, e.hero.slot); break;
       case 'kill': if (ok) sound.tone({ freq: 220, endFreq: 90, dur: 0.18, gain: 0.08, type: 'square' }); break;
       case 'roll': if (ok) sound.whoosh(); break;
-      case 'nope': ui.popup(e.why === 'bow' ? 'NO BOW YET: FIND A CHEST!' : 'NO ARROWS!', 0, 'counter'); break;
+      case 'nope': ui.popup(e.why === 'bow' ? 'NO BOW YET: FIND A CHEST!' : 'NO ARROWS!', side, 'counter'); break;
       case 'chest': {
         const g = GEAR[e.gear];
-        ui.popup(e.gear === 'arrows' ? '+20 ARROWS!' : `${g.icon} ${g.name.toUpperCase()}!`, 0);
+        ui.popup(e.gear === 'arrows' ? '+20 ARROWS!' : `${g.icon} ${g.name.toUpperCase()}!`, side);
         if (ok) sound.powerReady();
         break;
       }
-      case 'collect': if (ok) sound.tone({ freq: 600, endFreq: 900, dur: 0.1, gain: 0.08 }); ui.popup(e.item.type === 'food' ? '+ HEALTH' : `+${e.item.n} ARROWS`, 0); break;
-      case 'heroDown': ui.popup('KNOCKED OUT!', 0, 'counter'); input.rumble(1, 1, 400); break;
-      case 'board': ui.popup('ENGINES ON: PULL BACK TO TAKE OFF', 0); if (ok) sound.tone({ freq: 80, endFreq: 220, dur: 1.2, gain: 0.12, type: 'sawtooth' }); break;
-      case 'getOut': ui.popup('ON FOOT', 0); break;
+      case 'collect':
+        if (ok) sound.tone({ freq: 600, endFreq: 900, dur: 0.1, gain: 0.08 });
+        ui.popup(e.item.type === 'food' ? '+ HEALTH' : e.item.type === 'parcel' ? `📦 FOUND THE ${e.item.name.toUpperCase()}!` : `+${e.item.n} AMMO`, side);
+        break;
+      case 'talk': this.say(e.name, e.text); if (ok) sound.tone({ freq: 500, endFreq: 650, dur: 0.08, gain: 0.05 }); break;
+      case 'questStart': ui.popup('📜 NEW QUEST', side); break;
+      case 'questDone': {
+        const r = e.reward || {};
+        this.say(e.name, e.text);
+        const gear = r.gear ? ` · ${GEAR[r.gear].icon} ${GEAR[r.gear].name}` : '';
+        ui.flash('QUEST COMPLETE!', `🪙 +${r.gold || 0}${r.maxHp ? ` · ❤️ +${r.maxHp} health` : ''}${gear}`, 2600, 'fight');
+        if (ok) { sound.bell(1); sound.cheer(1); }
+        break;
+      }
+      case 'challenge': ui.flash(`⚔️ ${e.name.toUpperCase()}`, 'challenges you to a duel!', 2000, 'fight'); if (ok) sound.bell(1); break;
+      case 'challengeWon': ui.popup(`BEAT ${e.name.toUpperCase()}! +${e.gold} 🪙`, side); if (ok) sound.cheer(0.8); break;
+      case 'blocked': if (ok) sound.block(); break;
+      case 'duelWindup': if (ok) sound.whoosh(); break;
+      case 'liberated':
+        ui.flash(`🚩 ${e.island.name.toUpperCase()} IS FREE!`, `${e.count} of ${CAMP_IDS.length} Red Army camps freed`, 2800, 'fight');
+        if (ok) { sound.bell(2); sound.cheer(2); }
+        break;
+      case 'warWon':
+        setTimeout(() => ui.flash('🎉 THE WAR IS WON! 🎉', 'Every camp is free. The towns are safe!', 4000, 'fight'), 3000);
+        if (ok) setTimeout(() => { sound.bell(3); sound.cheer(3); }, 3000);
+        break;
+      case 'heroDown': ui.popup('KNOCKED OUT!', side, 'counter'); input.rumble(1, 1, 400); break;
+      case 'board': ui.popup('ENGINES ON: PULL BACK TO TAKE OFF', side); if (ok) sound.tone({ freq: 80, endFreq: 220, dur: 1.2, gain: 0.12, type: 'sawtooth' }); break;
+      case 'getOut': ui.popup('ON FOOT', side); break;
       case 'engine':
-        ui.popup(e.on ? 'ENGINES ON' : 'ENGINES OFF', 0);
+        ui.popup(e.on ? 'ENGINES ON' : 'ENGINES OFF', side);
         if (ok) sound.tone({ freq: e.on ? 80 : 220, endFreq: e.on ? 220 : 60, dur: e.on ? 1.2 : 0.6, gain: 0.12, type: 'sawtooth' });
         break;
       case 'gun': if (ok && Math.random() < 0.5) sound.noiseBurst({ freq: 900, q: 0.8, dur: 0.04, gain: 0.1 }); break;
-      case 'landed': ui.popup('LANDED!', 0); if (ok) sound.noiseBurst({ freq: 200, q: 0.5, dur: 0.3, gain: 0.3, type: 'lowpass' }); input.rumble(0.4, 0.3, 150); break;
-      case 'takeoff': if (!w.jet.landed) ui.popup('TAKE OFF!', 0); break;
+      case 'landed': ui.popup('LANDED!', side); if (ok) sound.noiseBurst({ freq: 200, q: 0.5, dur: 0.3, gain: 0.3, type: 'lowpass' }); input.rumble(0.4, 0.3, 150); break;
+      case 'takeoff': if (!w.jet.landed) ui.popup('TAKE OFF!', side); break;
       case 'jetCrash':
-        ui.popup(e.how === 'splash' ? 'SPLASH! BACK HOME…' : 'CRASHED! BACK HOME…', 0, 'counter');
+        ui.popup(e.how === 'splash' ? 'SPLASH! BACK HOME…' : 'CRASHED! BACK HOME…', side, 'counter');
         if (ok) sound.noiseBurst({ freq: 120, q: 0.4, dur: 1.1, gain: 0.9, type: 'lowpass' });
         input.rumble(1, 1, 500);
         break;
-      case 'jetBack': ui.popup('YOUR JET IS BACK ON THE RUNWAY', 0); break;
+      case 'jetBack': ui.popup('YOUR JET IS BACK ON THE RUNWAY', side); break;
       case 'trophy': {
         const l = LANDMARKS.find((x) => x.kind === e.kind);
         ui.flash(e.first ? `${l.icon} TROPHY WON!` : `${l.icon} WON AGAIN!`, `${e.count} of ${TROPHY_KINDS.length} trophies`, 2600, 'fight');

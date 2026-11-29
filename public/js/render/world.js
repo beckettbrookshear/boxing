@@ -10,7 +10,7 @@ import * as THREE from '../../vendor/three.module.js';
 import { DungeonScene } from './dungeon.js';
 import { SkyScene } from './sky.js';
 import { CRAFTS } from '../game/air.js';
-import { ISLANDS, LANDMARKS, TREES, LAND_Y, forwardOf, groundAt } from '../game/world.js';
+import { ISLANDS, LANDMARKS, TREES, HOUSES, WELLS, LAKES, HOME, LAND_Y, coastR, insideHome, forwardOf, groundAt } from '../game/world.js';
 
 const v = (x, y, z) => new THREE.Vector3(x, y, z);
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -33,17 +33,22 @@ export class WorldScene {
     this.time = 0;
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(SKY);
-    this.scene.fog = new THREE.Fog(SKY, 160, 520);
-    this.camera = new THREE.PerspectiveCamera(50, 1, 0.3, 1500);
-    this.camPos = v(6, 14, 22);
-    this.camLook = v(6, 2, 8);
-    this.shake = 0;
+    this.scene.fog = new THREE.Fog(SKY, 220, 760);
+    // One camera per player: with 2 players the screen splits left / right.
+    this.views = world.heroes.map((hero) => ({
+      hero, camera: new THREE.PerspectiveCamera(50, 1, 0.3, 1500),
+      camPos: v(hero.x, 14, hero.z + 16), camLook: v(hero.x, 2, hero.z), shake: 0, rect: { x: 0, y: 0, w: 1, h: 1 },
+    }));
+    this.camera = this.views[0].camera;
 
     // Borrow the Dungeon scene's figure builders and effects, and the
     // Airplanes scene's jet, pointed at this scene.
     this.dg = Object.create(DungeonScene.prototype);
     Object.assign(this.dg, { scene: this.scene, time: 0, g: world, flames: [], banners: [] });
     this.dg.buildFx();
+    // The rifle isn't a Dungeon weapon: draw it here, everything else as usual
+    const baseWeapon = DungeonScene.prototype.weaponMesh;
+    this.dg.weaponMesh = (id) => (id === 'rifle' ? this.rifleMesh() : baseWeapon.call(this.dg, id));
     this.sky = Object.create(SkyScene.prototype);
     this.sky.scene = this.scene;
 
@@ -51,12 +56,15 @@ export class WorldScene {
     this.buildSea();
     this.buildIslands();
     this.buildTrees();
+    this.buildHome();
     this.buildLandmarks();
+    this.buildTowns();
+    this.buildCamps();
     this.buildChests();
     this.figures = new Map();
     this.shotMeshes = new Map();
     this.itemMeshes = new Map();
-    this.buildJet();
+    this.jetParts = world.jets.map((j, i) => this.buildJet(i));
     this.bulletMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.15, 0.15, 3), new THREE.MeshBasicMaterial({ color: 0xffe080 }), 120);
     this.bulletMesh.frustumCulled = false;
     this.scene.add(this.bulletMesh);
@@ -96,40 +104,94 @@ export class WorldScene {
       }
     });
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(90, 90);
+    tex.repeat.set(200, 200);
     this.seaTex = tex;
-    const sea = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000).rotateX(-Math.PI / 2),
+    const sea = new THREE.Mesh(new THREE.PlaneGeometry(9000, 9000).rotateX(-Math.PI / 2),
       new THREE.MeshStandardMaterial({ map: tex, roughness: 0.35, metalness: 0.1 }));
     sea.receiveShadow = true;
     this.scene.add(sea);
   }
 
+  // The land: one big continent (grass, with a sandy coast), lakes with sandy
+  // shores, the islands in the lakes, hills, dirt town squares and camp ground.
   buildIslands() {
     const s = this.scene;
-    const sand = new THREE.MeshStandardMaterial({ color: 0xe8d49a, roughness: 1 });
-    // Grass with blades and patches (pixel texture, repeated)
-    const grassTex = canvasTexture(64, 64, (g) => {
-      g.fillStyle = '#5a9a42'; g.fillRect(0, 0, 64, 64);
-      for (let i = 0; i < 260; i++) {
-        const c = ['#4e8c3a', '#68a84c', '#5fa046', '#76b456', '#4a8236'][i % 5];
-        g.fillStyle = c; g.fillRect(Math.floor(Math.random() * 64), Math.floor(Math.random() * 64), 2, 2 + (i % 3));
+    const tile = (base, dots, n = 64) => {
+      const t = canvasTexture(n, n, (g) => {
+        g.fillStyle = base; g.fillRect(0, 0, n, n);
+        for (let i = 0; i < n * 4; i++) { g.fillStyle = dots[i % dots.length]; g.fillRect(Math.floor(Math.random() * n), Math.floor(Math.random() * n), 2, 2 + (i % 3)); }
+      });
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.magFilter = THREE.NearestFilter;
+      return t;
+    };
+    // UVs of the flat shapes below are in meters, so repeat = 1 / tile size
+    const grassTex = tile('#5a9a42', ['#4e8c3a', '#68a84c', '#5fa046', '#76b456', '#4a8236', '#f0e060']);
+    grassTex.repeat.set(1 / 6, 1 / 6);
+    const sandTex = tile('#e8d49a', ['#dcc88c', '#f0dca8', '#d8c080']);
+    sandTex.repeat.set(1 / 6, 1 / 6);
+    const dirtTex = tile('#9a7a52', ['#8a6a44', '#a88a60', '#7a5a3a']);
+    dirtTex.repeat.set(1 / 5, 1 / 5);
+    const grass = new THREE.MeshStandardMaterial({ map: grassTex, roughness: 1 });
+    const sand = new THREE.MeshStandardMaterial({ map: sandTex, roughness: 1 });
+    const dirt = new THREE.MeshStandardMaterial({ map: dirtTex, roughness: 1 });
+    const water = new THREE.MeshStandardMaterial({ map: this.seaTex, color: 0x9ad0ff, roughness: 0.25, metalness: 0.1 });
+    const flat = (shape, mat, y) => {
+      const m = new THREE.Mesh(new THREE.ShapeGeometry(shape, 1).rotateX(-Math.PI / 2), mat);
+      m.position.y = y;
+      m.receiveShadow = true;
+      s.add(m);
+      return m;
+    };
+    // The coastline: sand a little wider than the grass, with a sloping skirt to the sea
+    const outline = (extra) => {
+      const sh = new THREE.Shape();
+      for (let k = 0; k <= 240; k++) {
+        const a = (k / 240) * Math.PI * 2, r = coastR(Math.cos(a), Math.sin(a)) + extra;
+        if (k === 0) sh.moveTo(Math.cos(a) * r, -Math.sin(a) * r); else sh.lineTo(Math.cos(a) * r, -Math.sin(a) * r);
       }
-      for (let i = 0; i < 6; i++) { g.fillStyle = i % 2 ? '#f0e060' : '#ffffff'; g.fillRect(Math.floor(Math.random() * 62), Math.floor(Math.random() * 62), 2, 2); }
-    });
-    grassTex.wrapS = grassTex.wrapT = THREE.RepeatWrapping;
-    grassTex.magFilter = THREE.NearestFilter;
-    grassTex.repeat.set(30, 30);
-    const grass = new THREE.MeshStandardMaterial({ color: 0xffffff, map: grassTex, roughness: 1 });
+      return sh;
+    };
+    flat(outline(14), sand, LAND_Y - 0.05);
+    flat(outline(0), grass, LAND_Y);
+    const skirt = new THREE.Mesh(new THREE.CylinderGeometry(1, 1.012, LAND_Y + 0.2, 240, 1, true), sand);
+    // shape the skirt to the coast
+    const pos = skirt.geometry.attributes.position;
+    for (let k = 0; k < pos.count; k++) {
+      const x = pos.getX(k), z = pos.getZ(k), a = Math.atan2(z, x), r = coastR(Math.cos(a), Math.sin(a)) + 14 + (pos.getY(k) < 0 ? 18 : 0);
+      pos.setXYZ(k, Math.cos(a) * r, pos.getY(k), Math.sin(a) * r);
+    }
+    skirt.geometry.computeVertexNormals();
+    skirt.position.y = (LAND_Y - 0.2) / 2;
+    s.add(skirt);
+    // Lakes: water with a sandy shore
+    for (const l of LAKES) {
+      const shore = new THREE.Mesh(new THREE.CircleGeometry(l.r + 6, 64).rotateX(-Math.PI / 2), sand);
+      shore.position.set(l.x, LAND_Y + 0.02, l.z);
+      shore.receiveShadow = true;
+      const lake = new THREE.Mesh(new THREE.CircleGeometry(l.r, 64).rotateX(-Math.PI / 2), water);
+      lake.position.set(l.x, LAND_Y + 0.05, l.z);
+      s.add(shore, lake);
+    }
     const hillMat = new THREE.MeshStandardMaterial({ color: 0x4a8a3a, roughness: 1, flatShading: true });
     const rock = new THREE.MeshStandardMaterial({ color: 0x8a8478, roughness: 1, flatShading: true });
     for (const [i, is] of ISLANDS.entries()) {
-      const base = new THREE.Mesh(new THREE.CylinderGeometry(is.r, is.r * 1.08, 3, 48), sand);
-      base.position.set(is.x, LAND_Y - 1.5, is.z);
-      base.receiveShadow = true;
-      const lawn = new THREE.Mesh(new THREE.CylinderGeometry(is.r - 3.5, is.r - 3.5, 0.1, 48), is.id === 'beach' ? sand : grass);
-      lawn.position.set(is.x, LAND_Y + 0.02, is.z);
-      lawn.receiveShadow = true;
-      s.add(base, lawn);
+      if (is.island) {
+        // Islands sit in a lake: a sandy beach with grass on top
+        const beach = new THREE.Mesh(new THREE.CylinderGeometry(is.r, is.r + 2, 0.3, 48), sand);
+        beach.position.set(is.x, LAND_Y + 0.08, is.z);
+        const lawn = new THREE.Mesh(new THREE.CylinderGeometry(is.r - 4, is.r - 4, 0.1, 48), is.id === 'beach' ? sand : grass);
+        lawn.position.set(is.x, LAND_Y + 0.26, is.z);
+        beach.receiveShadow = lawn.receiveShadow = true;
+        s.add(beach, lawn);
+      }
+      if (is.town || is.camp) {
+        // Dirt underfoot in town squares and army camps
+        const ground = new THREE.Mesh(new THREE.CircleGeometry(is.r * (is.town ? 0.45 : 0.75), 40).rotateX(-Math.PI / 2), dirt);
+        ground.position.set(is.x, LAND_Y + 0.03, is.z);
+        ground.receiveShadow = true;
+        s.add(ground);
+      }
       for (const h of is.hills) {
         const hill = new THREE.Mesh(new THREE.ConeGeometry(h.r, h.h, 9), i % 2 ? rock : hillMat);
         hill.position.set(h.x, LAND_Y + h.h / 2, h.z);
@@ -138,6 +200,49 @@ export class WorldScene {
       }
       if (is.runway) this.buildRunway(is.runway);
     }
+  }
+
+  // Your home: walls with a doorway on the south side, a roof that hides while
+  // you're inside (so you can see in), a bed, a table and a rug.
+  buildHome() {
+    const M = WorldScene.mat, B = WorldScene.box, { x, z, w, d, h, door } = HOME;
+    const g = new THREE.Group();
+    g.position.set(x, LAND_Y, z);
+    const wall = M(0xe8dcc0), wood = M(0x7a4e26), t = 0.4, side = (w - door) / 2;
+    B(g, w, h, t, wall, 0, h / 2, -d / 2);
+    B(g, t, h, d, wall, -w / 2, h / 2, 0);
+    B(g, t, h, d, wall, w / 2, h / 2, 0);
+    // The front wall (with the doorway) hides along with the roof while you're inside
+    const front = new THREE.Group();
+    B(front, side, h, t, wall, -door / 2 - side / 2, h / 2, d / 2);
+    B(front, side, h, t, wall, door / 2 + side / 2, h / 2, d / 2);
+    B(front, door, h - 2.3, t, wall, 0, 2.3 + (h - 2.3) / 2, d / 2);     // over the door
+    g.add(front);
+    B(g, w - 0.4, 0.05, d - 0.4, M(0xb08a5a), 0, 0.04, 0);               // wooden floor
+    B(g, 3, 0.03, 2, M(0xa83a4a), 0, 0.08, 0.5);                          // rug
+    B(g, 1.4, 0.45, 2.4, wood, -w / 2 + 1.2, 0.25, -d / 2 + 1.6);         // bed
+    B(g, 1.3, 0.2, 2.2, M(0xf0f0f0), -w / 2 + 1.2, 0.55, -d / 2 + 1.6);
+    B(g, 1.3, 0.22, 0.5, M(0x3a6ae0), -w / 2 + 1.2, 0.6, -d / 2 + 0.7);  // pillow / blanket edge
+    B(g, 1.4, 0.8, 1, wood, w / 2 - 1.4, 0.4, -d / 2 + 1.2);              // table
+    B(g, 0.5, 0.5, 0.5, wood, w / 2 - 2.4, 0.25, -d / 2 + 1.2);           // stool
+    B(g, 1.6, 1.8, 0.6, M(0x8a8a8a), 0, 0.9, -d / 2 + 0.5);               // fireplace
+    B(g, 0.9, 0.5, 0.3, M(0xff8030, { emissive: 0xc04010 }), 0, 0.4, -d / 2 + 0.75);
+    g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    const roof = new THREE.Mesh(WorldScene.roofGeometry(w, d, 2.6), M(0xa83a2a, { flatShading: true }));
+    roof.position.y = h;
+    roof.castShadow = true;
+    g.add(roof);
+    this.scene.add(g);
+    this.homeRoof = roof;
+    this.homeFront = front;
+  }
+
+  // A neat four-sided roof over a w x d house: the square pyramid is turned and
+  // stretched in its own geometry, so it lines up with the walls (not skewed),
+  // with a little overhang. Its base sits at y = 0.
+  static roofGeometry(w, d, h, over = 0.35) {
+    const half = w / 2 + over;
+    return new THREE.ConeGeometry(half * Math.SQRT2, h, 4).rotateY(Math.PI / 4).scale(1, 1, (d / 2 + over) / half).translate(0, h / 2, 0);
   }
 
   buildRunway(rw) {
@@ -307,6 +412,90 @@ export class WorldScene {
     this.radar = dish;
   }
 
+  rifleMesh() {
+    const g = new THREE.Group(), M = WorldScene.mat;
+    WorldScene.box(g, 0.07, 0.95, 0.09, M(0x2a2a2a), 0, -0.45, 0.04);       // barrel and body
+    WorldScene.box(g, 0.1, 0.4, 0.14, M(0x7a4a22), 0, 0.05, 0.02);          // wooden stock
+    WorldScene.box(g, 0.05, 0.12, 0.2, M(0x3a3a3a), 0, -0.4, 0.12);         // scope
+    return g;
+  }
+
+  // Houses with roofs, a well in each square, a signpost
+  buildTowns() {
+    const M = WorldScene.mat, B = WorldScene.box;
+    for (const h of HOUSES) {
+      const g = new THREE.Group();
+      g.position.set(h.x, LAND_Y, h.z);
+      g.rotation.y = h.yaw;
+      B(g, h.w, h.h, h.d, M(h.wall), 0, h.h / 2, 0);
+      const roof = new THREE.Mesh(WorldScene.roofGeometry(h.w, h.d, 2.2), M(h.roof, { flatShading: true }));
+      roof.position.y = h.h;
+      g.add(roof);
+      B(g, 1.1, 2, 0.1, M(0x6a4424), 0, 1, h.d / 2 + 0.02);                    // door (faces the square)
+      for (const x of [-1.5, 1.5]) B(g, 0.8, 0.8, 0.1, M(0x9fd8ff, { emissive: 0x202830 }), x, 2, h.d / 2 + 0.02);
+      B(g, 0.6, 1.2, 0.6, M(0x8a5a4a), h.w * 0.3, h.h + 1.2, -h.d * 0.15);     // chimney
+      g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+      this.scene.add(g);
+    }
+    for (const w of WELLS) {
+      const g = new THREE.Group();
+      g.position.set(w.x, LAND_Y, w.z);
+      const stone = M(0x9a9490);
+      const ring = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.3, 1, 12, 1, true), stone); ring.position.y = 0.5; g.add(ring);
+      const water = new THREE.Mesh(new THREE.CircleGeometry(1.1, 12).rotateX(-Math.PI / 2), M(0x2a6aa0)); water.position.y = 0.6; g.add(water);
+      for (const x of [-1.1, 1.1]) B(g, 0.15, 2.2, 0.15, M(0x6a4424), x, 1.1, 0);
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(1.7, 0.9, 4), M(0xa83a2a)); roof.position.y = 2.6; roof.rotation.y = Math.PI / 4; g.add(roof);
+      g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+      this.scene.add(g);
+      // Town name sign floating over the square
+      const is = ISLANDS.find((i) => i.id === w.town);
+      const sign = new THREE.Sprite(new THREE.SpriteMaterial({ map: canvasTexture(512, 128, (c) => {
+        c.fillStyle = 'rgba(0,0,0,0.55)'; c.beginPath(); c.roundRect(8, 8, 496, 112, 24); c.fill();
+        c.fillStyle = '#fff'; c.font = 'bold 56px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(`🏠 ${is.name}`, 256, 66);
+      }), transparent: true, depthWrite: false }));
+      sign.position.set(w.x, LAND_Y + 12, w.z - is.r * 0.56);
+      sign.scale.set(14, 3.5, 1);
+      this.scene.add(sign);
+    }
+    // "!" and "?" markers over quest givers (one sprite each, swapped as needed)
+    const mark = (ch, color) => new THREE.SpriteMaterial({ map: canvasTexture(128, 128, (c) => {
+      c.fillStyle = color; c.beginPath(); c.arc(64, 64, 56, 0, 7); c.fill();
+      c.lineWidth = 8; c.strokeStyle = '#000'; c.stroke();
+      c.fillStyle = '#000'; c.font = 'bold 96px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(ch, 64, 70);
+    }), transparent: true, depthWrite: false });
+    this.markMats = { '!': mark('!', '#ffd23f'), '?': mark('?', '#80ff80') };
+    this.marks = new Map();
+  }
+
+  // Red Army camps: tents, sandbags, watchtowers, and a flag that turns blue
+  // when you free the camp.
+  buildCamps() {
+    const M = WorldScene.mat, B = WorldScene.box;
+    this.campFlags = {};
+    for (const is of ISLANDS.filter((i) => i.camp)) {
+      const g = new THREE.Group();
+      g.position.set(is.x, LAND_Y, is.z);
+      const canvas = M(0x6a5a3a), sand = M(0xc8b080), wood = M(0x5a4030);
+      for (let k = 0; k < 5; k++) {
+        const a = k * 1.26 + 0.3, d = is.r * 0.38;
+        const tent = new THREE.Mesh(new THREE.ConeGeometry(2.6, 2.6, 4), canvas);
+        tent.position.set(Math.cos(a) * d, 1.3, Math.sin(a) * d); tent.rotation.y = a; g.add(tent);
+      }
+      for (let k = 0; k < 10; k++) { const a = k * 0.63; B(g, 1.4, 0.7, 0.8, sand, Math.cos(a) * is.r * 0.2, 0.35, Math.sin(a) * is.r * 0.2).rotation.y = -a; }
+      for (const [x, z] of [[-1, -1], [1, 1]]) {
+        const tx = x * is.r * 0.55, tz = z * is.r * 0.45;
+        for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) B(g, 0.3, 7, 0.3, wood, tx + dx, 3.5, tz + dz);
+        B(g, 3, 0.3, 3, wood, tx, 7, tz);
+        B(g, 3.2, 0.3, 3.2, M(0x8a2a2a), tx, 9, tz);
+      }
+      B(g, 0.2, 10, 0.2, M(0xcccccc), 0, 5, 0);
+      const flag = B(g, 3.2, 2, 0.06, M(0xd03020), 1.7, 9, 0);
+      g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+      this.scene.add(g);
+      this.campFlags[is.id] = flag;
+    }
+  }
+
   buildChests() {
     const wood = WorldScene.mat(0x8a5a2a), band = WorldScene.mat(0x3a3a3a), gold = WorldScene.mat(0xe0b030, { emissive: 0x302000 });
     this.chestMeshes = this.w.chests.map((c) => {
@@ -331,9 +520,10 @@ export class WorldScene {
   }
 
   // ---------------------------------------------------------------- the jet
-  buildJet() {
-    if (this.jetParts) this.scene.remove(this.jetParts.root, this.jetParts.tag);
-    const p = { color: 0x2a6ae0, team: 0, name: 'YOU', craftId: 'plane', craft: { ...CRAFTS.plane, design: { wings: 'swept', trim: 0xf2f2f2, armor: 0 } } };
+  buildJet(i) {
+    const quad = this.w.jets[i].craft === 'quad';
+    const p = { color: [0x2a6ae0, 0x2a9a4a][i], team: 0, name: 'YOU', craftId: quad ? 'quad' : 'plane',
+      craft: { ...(quad ? CRAFTS.quad : CRAFTS.plane), design: { wings: 'swept', trim: 0xf2f2f2, armor: 0 } } };
     const parts = this.sky.buildPlane(p);
     parts.tag.visible = false;
     parts.root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
@@ -346,13 +536,55 @@ export class WorldScene {
       w.position.set(x, -0.78, z);
       gear.add(w);
     }
-    parts.root.add(gear);
-    parts.gear = gear;
-    this.jetParts = parts;
+    if (!quad) { parts.root.add(gear); parts.gear = gear; }
+    return parts;
+  }
+
+  // Shake the view of whoever felt it (everyone, if no one in particular).
+  shakeFor(hero, amount) {
+    for (const view of this.views) if (!hero || view.hero === hero) view.shake = Math.max(view.shake, amount);
   }
 
   // ---------------------------------------------------------------- people and monsters
+  // Shared tail for figures built here: shadows, contact shadow, add to the scene
+  finishFigure(fig, e) {
+    fig.root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+    const sh = new THREE.Mesh(new THREE.CircleGeometry(e.r * 1.1, 16).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false }));
+    fig.shadow = sh;
+    this.scene.add(sh);
+    fig.root.rotation.order = 'YXZ';
+    this.scene.add(fig.root);
+    fig.kind = e.kind;
+    return fig;
+  }
+
   buildFigure(e) {
+    if (e.kind === 'villager') {
+      const fig = this.dg.buildHumanoid({ ...e.look });
+      this.dg.addEyes(fig, 0x222244);
+      if (e.giver) fig.head.add(DungeonScene.box(0.5, 0.08, 0.5, WorldScene.mat(0x5a3a1a), 0.43)).position.y = 0.43;   // a hat
+      return this.finishFigure(fig, e);
+    }
+    if (e.kind === 'duelist') {
+      // Swordsmen: dark armor, a cape, a helmet with a plume, and a sword
+      const boss = e.boss || e.challenger;
+      const fig = this.dg.buildHumanoid({ skin: 0xe0ac69, shirt: boss ? 0x2a2a3a : 0x8a2a2a, pants: 0x2a2a2a, hair: 0x2a1a0a });
+      this.dg.addEyes(fig, 0x101010);
+      const steel = WorldScene.mat(0x9aa0aa, { metalness: 0.5, roughness: 0.4 });
+      fig.mats.push(steel);
+      fig.head.add(DungeonScene.box(0.46, 0.2, 0.46, steel, 0.42));
+      fig.head.add(DungeonScene.box(0.08, 0.25, 0.3, WorldScene.mat(boss ? 0xffd23f : 0xd03020), 0.62));
+      fig.body.add(DungeonScene.box(0.5, 0.36, 0.3, steel, 1.08));
+      const cape = new THREE.Group(); cape.position.set(0, 1.16, -0.15);
+      cape.add(DungeonScene.box(0.46, 0.85, 0.04, WorldScene.mat(boss ? 0x5a1a8a : 0x8a1a1a)));
+      fig.body.add(cape);
+      fig.cape = cape;
+      const sword = this.dg.weaponMesh('sword');
+      sword.rotation.x = -0.7;
+      fig.hand.add(sword);
+      return this.finishFigure(fig, e);
+    }
     if (e.kind !== 'soldier') return this.dg.buildFigure(e);
     // Red soldiers: helmet and rifle on a Dungeon humanoid
     const fig = this.dg.buildHumanoid({ skin: 0xe0ac69, shirt: 0xb02a2a, pants: 0x5a3a2a });
@@ -397,6 +629,15 @@ export class WorldScene {
         fig.arms[0].position.z = fig.arms[1].position.z = 0;
       }
     }
+    if (e.kind === 'duelist') {
+      // Sword raised during the wind-up, swung down on the strike, held across on guard
+      const a = fig.arms[1];
+      if (e.state === 'windup') { a.rotation.set(-Math.PI * 0.95, 0, 0); fig.body.rotation.x = -0.1; }
+      else if (e.state === 'recover' && e.stateT < 0.25) { a.rotation.set(-0.5, 0, 0); fig.body.rotation.x = 0.25; }
+      else if (e.state === 'guard') { a.rotation.set(-1.4, 0.9, 0); fig.arms[0].rotation.set(-1.2, -0.5, 0); }
+      else a.rotation.x = -0.9 + Math.sin(t * 3) * 0.05;
+      if (fig.cape) fig.cape.rotation.x = e.moving ? -0.4 : -0.06;
+    }
     if (e.kind === 'soldier') {
       const aim = e.state === 'windup' || e.state === 'chase';
       fig.arms[1].rotation.x = aim ? -Math.PI / 2 : fig.arms[1].rotation.x;
@@ -415,7 +656,7 @@ export class WorldScene {
         dg.burst(at(m), m.kind === 'skeleton' ? 0xeeeedd : m.kind === 'soldier' ? 0xffd080 : 0xd03030, 6, { speed: 2.5 });
         break;
       }
-      case 'heroHit': dg.burst(at(e.hero, LAND_Y + 1), 0xff3030, 8, { speed: 2.5 }); this.shake = Math.max(this.shake, 0.25); break;
+      case 'heroHit': dg.burst(at(e.hero, LAND_Y + 1), 0xff3030, 8, { speed: 2.5 }); this.shakeFor(e.hero, 0.25); break;
       case 'kill': {
         const m = e.mob;
         const c = { zombie: 0x5a9a4a, skeleton: 0xe8e8e0, spider: 0x2a2626, soldier: 0xb02a2a }[m.kind] || 0xffffff;
@@ -432,7 +673,7 @@ export class WorldScene {
         const sea = e.how === 'splash';
         dg.burst(e.at, sea ? 0xffffff : 0xff8020, 60, { speed: 9, up: sea ? 14 : 7, size: 0.5, life: 1.4 });
         dg.burst(e.at, sea ? 0x9fd0f0 : 0x333333, 40, { speed: 5, up: 6, size: 0.8, life: 1.6 });
-        this.shake = 1.4;
+        this.shakeFor(this.w.hero, 1.4);
         break;
       }
       case 'landed': case 'takeoff': {
@@ -450,23 +691,33 @@ export class WorldScene {
   }
 
   // ---------------------------------------------------------------- frame
-  project(p) {
-    const q = v(p.x, p.y ?? LAND_Y, p.z).project(this.camera);
-    return { x: (q.x * 0.5 + 0.5) * window.innerWidth, y: (-q.y * 0.5 + 0.5) * window.innerHeight, behind: q.z > 1 };
+  // Where a world point lands on screen (CSS pixels), in a player's view.
+  project(p, view = this.views[0]) {
+    const q = v(p.x, p.y ?? LAND_Y, p.z).project(view.camera);
+    const r = view.rect;
+    return { x: r.x + (q.x * 0.5 + 0.5) * r.w, y: r.y + (-q.y * 0.5 + 0.5) * r.h, behind: q.z > 1 || Math.abs(q.x) > 1.05 };
+  }
+
+  layout() {
+    const W = window.innerWidth, H = window.innerHeight, n = this.views.length;
+    this.views.forEach((view, i) => {
+      view.rect = { x: (i * W) / n, y: 0, w: W / n, h: H };
+      const aspect = view.rect.w / H;
+      if (view.camera.aspect !== aspect) { view.camera.aspect = aspect; view.camera.updateProjectionMatrix(); }
+    });
   }
 
   render(dt) {
     this.time += dt;
     this.dg.time = this.time;
     const w = this.w, t = this.time;
-    const aspect = window.innerWidth / window.innerHeight;
-    if (this.camera.aspect !== aspect) { this.camera.aspect = aspect; this.camera.updateProjectionMatrix(); }
+    this.layout();
     this.seaTex.offset.x += dt * 0.004;
     if (this.radar) this.radar.rotation.y += dt * 1.5;
 
     // People and monsters
     const seen = new Set();
-    for (const e of [w.hero, ...w.mobs]) {
+    for (const e of [...w.heroes, ...w.mobs, ...w.npcs]) {
       seen.add(e.id);
       let fig = this.figures.get(e.id);
       if (!fig) { fig = this.buildFigure(e); this.figures.set(e.id, fig); }
@@ -487,6 +738,21 @@ export class WorldScene {
       cm.beam.material.opacity = 0.15 + Math.sin(t * 3) * 0.06;
     });
     this.updateSigns();
+    const home = w.heroes.some((h) => !h.inJet && insideHome(h.x, h.z));
+    if (this.homeRoof) { this.homeRoof.visible = !home; this.homeFront.visible = !home; }
+    // Quest markers over the givers, bobbing
+    for (const n of w.npcs) {
+      if (!n.giver) continue;
+      let m = this.marks.get(n.id);
+      if (!m) { m = new THREE.Sprite(this.markMats['!']); m.scale.set(1.3, 1.3, 1); this.scene.add(m); this.marks.set(n.id, m); }
+      m.visible = !!n.mark;
+      if (n.mark) { m.material = this.markMats[n.mark]; m.position.set(n.x, LAND_Y + 3 + Math.sin(t * 3) * 0.2, n.z); }
+    }
+    // Camp flags: red until you free the camp
+    for (const [id, flag] of Object.entries(this.campFlags)) {
+      flag.material.color.setHex(w.liberated[id] ? 0x2a5ae0 : 0xd03020);
+      flag.rotation.y = Math.sin(t * 2 + flag.position.x) * 0.15;
+    }
     for (const s of this.signs) s.mat.material.opacity = 0.6 + Math.sin(t * 4) * 0.25;
 
     this.drawJet(dt);
@@ -494,31 +760,40 @@ export class WorldScene {
     this.drawItems(dt);
     this.drawBullets();
     this.dg.drawParticles(dt);
-    this.updateCamera(dt);
 
-    // The sun's shadow box follows the camera
-    const c = this.camLook;
-    const sx = Math.round(c.x), sz = Math.round(c.z);
-    this.sun.target.position.set(sx, 0, sz);
-    this.sun.position.set(sx - 30, 80, sz + 20);
-
-    const gl = this.gl;
-    gl.setViewport(0, 0, window.innerWidth, window.innerHeight);
-    gl.render(this.scene, this.camera);
+    const gl = this.gl, H = window.innerHeight, split = this.views.length > 1;
+    if (split) gl.setScissorTest(true);
+    for (const view of this.views) {
+      this.updateCamera(view, dt);
+      // The sun's shadow box follows this view's camera
+      const c = view.camLook;
+      const sx = Math.round(c.x), sz = Math.round(c.z);
+      this.sun.target.position.set(sx, 0, sz);
+      this.sun.position.set(sx - 30, 80, sz + 20);
+      const r = view.rect;
+      gl.setViewport(r.x, H - r.y - r.h, r.w, r.h);
+      if (split) gl.setScissor(r.x, H - r.y - r.h, r.w, r.h);
+      gl.render(this.scene, view.camera);
+    }
+    if (split) gl.setScissorTest(false);
+    gl.setViewport(0, 0, window.innerWidth, H);
   }
 
   drawJet() {
-    const j = this.w.jet, p = this.jetParts;
+    this.w.jets.forEach((j, i) => this.drawOneJet(j, this.jetParts[i]));
+  }
+
+  drawOneJet(j, p) {
     p.root.visible = j.alive;
-    if (!j.alive) { if (!this.jetGone) { this.jetGone = true; } return; }
-    if (this.jetGone) { this.jetGone = false; }
+    if (!j.alive) return;
     p.root.position.set(j.x, j.y, j.z);
     p.root.rotation.set(-j.pitch, j.yaw, j.roll);
     if (p.jetFlames) {
       const len = (j.boosting ? 1.5 : 0.45) * (0.9 + Math.random() * 0.2) * j.spool;
       for (const fl of p.jetFlames) { fl.scale.set(1, 1, Math.max(0.01, len)); fl.visible = j.spool > 0.05; }
     }
-    p.gear.visible = j.landed || j.agl < 25;
+    if (p.gear) p.gear.visible = j.landed || j.agl < 25;
+    if (p.rotors) p.rotors.forEach((r, k) => { r.rotation.y += 0.75 * (k % 3 ? -1 : 1) * j.spool; });
   }
 
   drawShots() {
@@ -542,7 +817,15 @@ export class WorldScene {
       let m = this.itemMeshes.get(it.id);
       if (!m) {
         m = new THREE.Group();
-        if (it.type === 'food') {
+        if (it.type === 'parcel') {
+          WorldScene.box(m, 0.5, 0.45, 0.5, WorldScene.mat(0xc89a4a), 0, 0, 0);
+          WorldScene.box(m, 0.52, 0.47, 0.1, WorldScene.mat(0xd03050), 0, 0, 0);
+          WorldScene.box(m, 0.1, 0.47, 0.52, WorldScene.mat(0xd03050), 0, 0, 0);
+          const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 14, 12, 1, true),
+            new THREE.MeshBasicMaterial({ color: 0x80ff80, transparent: true, opacity: 0.25, depthWrite: false, side: THREE.DoubleSide }));
+          beam.position.y = 7;
+          m.add(beam);
+        } else if (it.type === 'food') {
           WorldScene.box(m, 0.3, 0.3, 0.3, WorldScene.mat(0xd02a2a), 0, 0, 0);
           WorldScene.box(m, 0.1, 0.12, 0.04, WorldScene.mat(0x40a030), 0.04, 0.2, 0);
         } else for (let i = 0; i < 4; i++) WorldScene.box(m, 0.05, 0.05, 0.6, WorldScene.mat(0xe8e0c8), (i - 1.5) * 0.08, 0, 0);
@@ -570,8 +853,8 @@ export class WorldScene {
 
   // On foot: up and behind, looking down a little ahead of the hero. In the
   // jet: a chase camera. The demo (menu background) circles Home Island.
-  updateCamera(dt) {
-    const w = this.w, h = w.hero, j = w.jet, cam = this.camera;
+  updateCamera(view, dt) {
+    const w = this.w, h = view.hero, j = w.jets[h.index], cam = view.camera;
     let pos, look, fov = 50;
     if (w.demo) {
       const a = this.time * 0.08;
@@ -588,16 +871,16 @@ export class WorldScene {
       look = v(h.x, LAND_Y + 1.2, h.z - 5);
     }
     const k = dt > 0 ? 1 - Math.exp(-(h.inJet ? 6 : 5) * dt) : 1;
-    if (this.camPos.distanceTo(pos) > 120) { this.camPos.copy(pos); this.camLook.copy(look); }
-    this.camPos.lerp(pos, k);
-    this.camLook.lerp(look, Math.min(1, k * 1.4));
-    cam.position.copy(this.camPos);
-    if (this.shake > 0.01) {
-      cam.position.add(v(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(this.shake * 0.4));
-      this.shake *= Math.exp(-6 * dt);
+    if (view.camPos.distanceTo(pos) > 120) { view.camPos.copy(pos); view.camLook.copy(look); }
+    view.camPos.lerp(pos, k);
+    view.camLook.lerp(look, Math.min(1, k * 1.4));
+    cam.position.copy(view.camPos);
+    if (view.shake > 0.01) {
+      cam.position.add(v(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(view.shake * 0.4));
+      view.shake *= Math.exp(-6 * dt);
     }
     cam.up.set(0, 1, 0);
-    cam.lookAt(this.camLook);
+    cam.lookAt(view.camLook);
     if (Math.abs(cam.fov - fov) > 0.1) { cam.fov += (fov - cam.fov) * (1 - Math.exp(-4 * dt)); cam.updateProjectionMatrix(); }
   }
 }

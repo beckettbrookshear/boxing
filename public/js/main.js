@@ -15,7 +15,7 @@ import { AirDesigner, loadDesign } from './airdesign.js';
 import { DungeonGame } from './game/dungeon.js';
 import { DungeonScene } from './render/dungeon.js';
 import { DungeonUI } from './dungeonui.js';
-import { World } from './game/world.js';
+import { World, CRAFT_IDS as WORLD_CRAFTS } from './game/world.js';
 import { WorldScene } from './render/world.js';
 import { WorldUI } from './worldui.js';
 import { ArmyGame, GUNS, GUN_IDS } from './game/army.js';
@@ -87,6 +87,10 @@ if (!['platform', 'barrier'].includes(settings.arena)) settings.arena = 'platfor
 if (!['crew', 'boss'].includes(settings.foes)) settings.foes = 'crew';
 // Dungeon: 1 hero, or 2 heroes playing together.
 if (![1, 2].includes(settings.dgPlayers)) settings.dgPlayers = 1;
+// Mega Mix: 1 player, or 2 players together (split screen).
+if (![1, 2].includes(settings.worldPlayers)) settings.worldPlayers = 1;
+// Mega Mix: what each player starts with ('jet' or 'quad').
+for (const k of ['worldCraft', 'worldCraft2']) if (!WORLD_CRAFTS.includes(settings[k])) settings[k] = 'jet';
 // Army: which of the four guns you start with.
 if (!GUNS[settings.armyGun]) settings.armyGun = 'classic';
 const saveSettings = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
@@ -431,7 +435,7 @@ function startAir() {
   sound.unlock();
   ui.clearBanner();
   setArmy(null);
-  app.mode = app.mission ? '1vCPU' : settings.mode;
+  app.mode = app.mission ? missionMode() : settings.mode;
   const { names, pilots } = airPilots();
   app.airNames = names;
   // No time limit: the fight goes on until a side reaches the shoot-down target.
@@ -470,7 +474,7 @@ function startDungeon() {
   setAir(null);
   setArmy(null);
   app.match = null;
-  const players = app.mission ? 1 : settings.dgPlayers;
+  const players = app.mission ? app.world.heroes.length : settings.dgPlayers;
   app.mode = players === 2 ? '1v1' : '1vCPU'; // who plays on what (input slots)
   const game = new DungeonGame({ players, input });
   game.on((e, g) => dungeonUI.onEvent(e, g));
@@ -533,6 +537,10 @@ const worldUI = new WorldUI({
   actions: { resume: () => goto('world'), quit: () => { setWorld(null); toMenu('world'); } },
 });
 
+// A mission from a 2-player Mega Mix starts that game with both players on
+// the same side ("2 Players vs CPUs").
+const missionMode = () => (app.world && app.world.heroes.length > 1 ? '2vCPU' : '1vCPU');
+
 function setWorldScene(on) {
   if (app.wscene) { app.wscene.dispose(); app.wscene = null; }
   if (on && app.world) app.wscene = new WorldScene(renderer, app.world);
@@ -549,8 +557,8 @@ function startWorld() {
   setDungeon(null);
   setArmy(null);
   app.match = null;
-  app.mode = '1vCPU';
-  const world = new World({ input });
+  app.mode = settings.worldPlayers === 2 ? '1v1' : '1vCPU';   // who plays on what (input slots)
+  const world = new World({ input, players: settings.worldPlayers, crafts: [settings.worldCraft, settings.worldCraft2] });
   world.on((e, w) => {
     worldUI.onEvent(e, w);
     if (e.type === 'mission') startMission(e.kind);
@@ -581,7 +589,7 @@ function endMission(won) {
   setDungeon(null);
   setArmy(null);
   app.match = null;
-  app.mode = '1vCPU';
+  app.mode = app.world.heroes.length > 1 ? '1v1' : '1vCPU';
   setWorldScene(true);
   worldUI.start(app.world, app.wscene);
   goto('world');
@@ -618,13 +626,24 @@ function setArena() {
   if (app.screen === 'title' && app.match && app.match.demo) app.match = makeMatch(true);
 }
 const backItem = { label: '◀ Back to Games', action: () => openMenu('pick') };
+const WORLD_CRAFT_LABELS = { jet: '✈️ Fighter Jet <small>Fast; needs a runway-length of flat ground to land</small>', quad: '🚁 Quadcopter <small>Slow; spins on the spot, lands straight down anywhere</small>' };
+const worldCraftItem = (label, key) => ({
+  label: () => `${label()}: ${WORLD_CRAFT_LABELS[settings[key]]}`,
+  left: () => { settings[key] = cycle(WORLD_CRAFTS, settings[key], -1); saveSettings(); },
+  right: () => { settings[key] = cycle(WORLD_CRAFTS, settings[key], 1); saveSettings(); },
+});
 
 const MENUS = {
   world: {
     heading: '🌍 MEGA MIX',
     items: [
       { label: 'Start Adventure', action: startWorld },
-      { label: '<small>One big world: walk, fight, fly your jet between islands, and win the 🥊 ✈️ ⚔️ 🎯 trophies</small>' },
+      { label: () => (settings.worldPlayers === 2 ? 'Players: 2 (together, split screen)' : 'Players: 1'),
+        left: () => { settings.worldPlayers = 3 - settings.worldPlayers; saveSettings(); syncTitleItems(); },
+        right: () => { settings.worldPlayers = 3 - settings.worldPlayers; saveSettings(); syncTitleItems(); } },
+      worldCraftItem(() => (settings.worldPlayers === 2 ? 'P1 Starts With' : 'Start With'), 'worldCraft'),
+      { show: () => settings.worldPlayers === 2, ...worldCraftItem(() => 'P2 Starts With', 'worldCraft2') },
+      { label: '<small>A giant world at war: help the towns, duel challengers, free the Red Army camps, fly between islands, win the 🥊 ✈️ ⚔️ 🎯 trophies</small>' },
       backItem,
     ],
   },
@@ -921,7 +940,7 @@ function startFight() {
   setAir(null);
   setDungeon(null);
   setArmy(null);
-  app.mode = app.mission ? '1vCPU' : settings.mode;
+  app.mode = app.mission ? missionMode() : settings.mode;
   app.match = makeMatch(false);
   app.resultT = 0;
   ui.clearBanner();
@@ -965,7 +984,7 @@ function frame(now) {
   const s = input.poll(dt);
   if (s.anyPress) sound.unlock();
   // With 2 players set up, show who plays on what (it changes as controllers connect).
-  const playing = app.screen === 'fight' || (app.screen.startsWith('air') && app.screen !== 'airDesign') || app.screen.startsWith('dungeon') || app.screen.startsWith('army');
+  const playing = app.screen === 'fight' || (app.screen.startsWith('air') && app.screen !== 'airDesign') || app.screen.startsWith('dungeon') || app.screen.startsWith('army') || app.screen.startsWith('world');
   const showSlots = (playing && app.mode !== '1vCPU') || (twoHumans() && (app.screen === 'title' || app.screen === 'controls'));
   const padKey = input.padName + (input.gamepadBlocked ? '#blocked' : '') + (showSlots ? input.slotSummary : '');
   if (padShown !== padKey) { padShown = padKey; ui.setPad(input.padName, input.gamepadBlocked, showSlots ? input.slots.map((x) => x.label) : null); }
@@ -1158,7 +1177,8 @@ toMenu(MENUS[startMenu] ? startMenu : 'pick');
 const auto = new URLSearchParams(location.search).get('autostart');
 if (auto === 'army') {
   startArmy();
-} else if (auto === 'world') {
+} else if (auto === 'world' || auto === 'world2') {
+  settings.worldPlayers = auto === 'world2' ? 2 : 1;
   startWorld();
 } else if (auto !== null && auto.startsWith('dungeon')) {
   settings.dgPlayers = auto === 'dungeon2' ? 2 : 1;
