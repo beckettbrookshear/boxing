@@ -1,8 +1,10 @@
-// Mega Mix: one big world that mixes all four games. Walk around a sea of
-// islands as a blocky hero, punch or sword your way past monsters and red
-// soldiers, fly your jet between islands (engines off to glide, land on any
-// flat ground), and step into the four landmarks to play the real games as
-// missions. Win a mission to earn its trophy; collect all four.
+// Mega Mix: one big world at war that mixes all four games. Explore a sea of
+// islands as a blocky hero: punch, sword and (later) shoot your way past
+// monsters and the Red Army, fly your jet between islands (engines off to glide,
+// land on any flat ground), and help the townspeople of Oakvale, Seaside and
+// Highfield with their quests. Wandering challengers turn up now and then for a
+// sword duel. Free the three Red Army camps to win the war. The four landmarks
+// play the real games as missions; win each for its trophy.
 // Pure game logic, drawn by render/world.js; worldui.js shows the HUD.
 //
 // Coordinates: y is up, the sea is at y = 0 and flat land at LAND_Y. A walker's
@@ -11,15 +13,15 @@
 //
 // Controls:
 //   On foot: stick / WASD move · A / J attack (hold to keep going) · X / L bow
-//            B / K dodge roll · Y / I use (get in the jet, enter a landmark)
+//            B / K dodge roll · Y / I use (talk, get in the jet, enter a landmark)
 //   Flying:  stick / WASD steer (up = climb) · A / J guns · LT RT / Space boost
 //            Y / I engines off / on; once landed and stopped, Y / I gets out
 
-import { MOBS as DUNGEON_MOBS, MELEE as DUNGEON_MELEE, RANGED } from './dungeon.js';
+import { MOBS as DUNGEON_MOBS, MELEE as DUNGEON_MELEE, RANGED as DUNGEON_RANGED } from './dungeon.js';
 
 export const LAND_Y = 2;
 const SPAWN = { x: -26, z: -3 };          // on Home Island, next to the parked jet
-export const WORLD_R = 650;           // fly past this and the jet turns back
+export const WORLD_R = 820;           // fly past this and the jet turns back
 
 // ------------------------------------------------------------------ the map
 // Islands: flat ground at LAND_Y with solid hills on some. Runways are flat
@@ -34,7 +36,31 @@ export const ISLANDS = [
     runway: { x: 312, z: 196, yaw: 0.4, len: 76, w: 10 } },
   { id: 'woods', name: 'Spider Woods', x: 110, z: 200, r: 36, hills: [{ x: 120, z: 210, r: 9, h: 10 }] },
   { id: 'beach', name: 'Bone Beach', x: -290, z: 80, r: 40, hills: [] },
+  // Towns: houses, townspeople, and someone who needs your help
+  { id: 'oakvale', name: 'Oakvale', x: 180, z: 20, r: 46, hills: [], town: true },
+  { id: 'seaside', name: 'Seaside', x: -180, z: -70, r: 46, hills: [], town: true },
+  { id: 'highfield', name: 'Highfield', x: 150, z: -340, r: 48, hills: [{ x: 180, z: -372, r: 9, h: 12 }], town: true },
+  // The Red Army's camps: free all three to win the war
+  { id: 'redpoint', name: 'Red Point Camp', x: -500, z: -60, r: 46, hills: [], camp: true },
+  { id: 'ironcliff', name: 'Iron Cliff Camp', x: 520, z: -40, r: 46, hills: [{ x: 548, z: -72, r: 10, h: 16 }], camp: true },
+  { id: 'redbase', name: 'Red Army Base', x: 20, z: 480, r: 56, hills: [], camp: true },
 ];
+export const CAMP_IDS = ISLANDS.filter((i) => i.camp).map((i) => i.id);
+
+// Town houses: a ring around the square (open on the south side, toward the
+// camera, so you can see the quest giver by the well).
+export const HOUSES = [];
+for (const is of ISLANDS.filter((i) => i.town)) {
+  const n = 8;
+  for (let k = 0; k < n; k++) {
+    const a = -Math.PI / 2 + (k - (n - 1) / 2) * (Math.PI * 1.45 / (n - 1));
+    const d = is.r * 0.56;
+    HOUSES.push({ x: is.x + Math.cos(a) * d, z: is.z + Math.sin(a) * d, yaw: Math.atan2(is.x - (is.x + Math.cos(a) * d), is.z - (is.z + Math.sin(a) * d)),
+      w: 5, d: 4.4, h: 3.2, wall: [0xe8dcc0, 0xd8c8a8, 0xf0e8d8, 0xc8b898][k % 4], roof: [0xa83a2a, 0x6a4a3a, 0x3a5a8a, 0x8a6a2a][(k + is.x) % 4 | 0], town: is.id });
+  }
+}
+// The well in each town square; the quest giver stands just south of it.
+export const WELLS = ISLANDS.filter((i) => i.town).map((i) => ({ x: i.x, z: i.z, town: i.id }));
 
 // Landmarks: step up to the door (the south side, toward the camera) and press
 // Y to play that game. `solid` is the radius you can't walk through.
@@ -66,6 +92,10 @@ const NESTS = [
   { island: 'fort', kinds: ['soldier', 'soldier', 'soldier', 'soldier', 'soldier'] },
   { island: 'arena', kinds: ['zombie', 'zombie', 'soldier'] },
   { island: 'airbase', kinds: ['soldier', 'soldier', 'spider'] },
+  // Red Army camps (they stay free once you've beaten everyone there)
+  { island: 'redpoint', kinds: ['soldier', 'soldier', 'soldier', 'soldier', 'soldier', 'duelist'], camp: true },
+  { island: 'ironcliff', kinds: ['soldier', 'soldier', 'soldier', 'soldier', 'soldier', 'soldier', 'duelist'], camp: true },
+  { island: 'redbase', kinds: ['soldier', 'soldier', 'soldier', 'soldier', 'soldier', 'soldier', 'soldier', 'duelist', 'duelist'], camp: true },
 ];
 
 // Monster stats come from the Dungeon game; soldiers are new here.
@@ -74,7 +104,47 @@ export const MOBS = {
   skeleton: DUNGEON_MOBS.skeleton,
   spider: DUNGEON_MOBS.spider,
   soldier: { name: 'Soldier', hp: 30, speed: 2.0, r: 0.4, dmg: 6, reach: 12, windup: 0.55, cd: 1.9, gems: 1, ranged: true },
+  // Sword fighters: challengers, bandits and Red Army officers. They block.
+  duelist: { name: 'Swordsman', hp: 90, speed: 3.0, r: 0.4, dmg: 9, reach: 1.7, windup: 0.45, cd: 1.0, gems: 3, duelist: true },
 };
+// Bows from the Dungeon, plus the rifle you earn late in the war
+export const RANGED = {
+  ...DUNGEON_RANGED,
+  rifle: { name: 'Rifle', icon: '💥', dmg: 45, speed: 75, cd: 0.75, n: 1, spread: 0, pierce: true, desc: 'Long range, goes through enemies' },
+};
+
+// Quests from the townspeople. Each town's giver hands them out in order.
+//   raid: beat the raiders attacking the town · fetch: find something on another
+//   island and bring it back · duel: beat a named swordsman · liberate: free a camp
+export const QUESTS = [
+  { id: 'oak1', town: 'oakvale', giver: 'Mayor Bea', type: 'raid', count: 4,
+    ask: 'Red soldiers are raiding our farms! Please drive them off.', done: 'You saved our farms! Take this sword. It was my father\'s.', reward: { gear: 'sword', gold: 20 } },
+  { id: 'oak2', town: 'oakvale', type: 'fetch', where: 'beach', item: 'Lucky Lantern',
+    ask: 'I dropped my Lucky Lantern on Bone Beach when the soldiers chased me. Can you find it?', done: 'My lantern! Here, take this gold, and a little extra courage.', reward: { gold: 40, maxHp: 20 } },
+  { id: 'sea1', town: 'seaside', giver: 'Captain Finn', type: 'duel', foe: 'Blackblade',
+    ask: 'A bandit called Blackblade won\'t let anyone near the harbor. Beat him in a sword fight!', done: 'Blackblade is beaten! Take my bow. You\'ll need it.', reward: { gear: 'bow', gold: 30 } },
+  { id: 'sea2', town: 'seaside', type: 'liberate', camp: 'redpoint',
+    ask: 'The Red Army camp at Red Point sinks our fishing boats. Fly there and free it!', done: 'Our boats are safe again! Thank you, hero.', reward: { gold: 60, maxHp: 30 } },
+  { id: 'high1', town: 'highfield', giver: 'General Ada', type: 'raid', count: 6,
+    ask: 'The Red Army is attacking Highfield! Help us hold the town!', done: 'We held the town! Take this axe, soldier.', reward: { gear: 'axe', gold: 40 } },
+  { id: 'high2', town: 'highfield', type: 'liberate', camp: 'ironcliff',
+    ask: 'Their big guns are on Iron Cliff, far to the east. Free that camp and this rifle is yours.', done: 'Iron Cliff is ours! Here\'s the rifle. You\'ve earned it.', reward: { gear: 'rifle', gold: 60 } },
+  { id: 'high3', town: 'highfield', type: 'liberate', camp: 'redbase',
+    ask: 'Only the Red Army Base in the far south is left. Take it and the war is over!', done: 'The war is over! The whole world thanks you, hero!', reward: { gold: 150 } },
+];
+// What townspeople say when you talk to them
+const CHATTER = [
+  'The Red Army came from the south. Their base is past Spider Woods.',
+  'If you see a swordsman walking toward you, get ready. They love a duel!',
+  'Land your jet gently on flat ground. Hills are no good for landing!',
+  'They say the Bone King lives under Castle Island.',
+  'Free the camps and the Red Army will have to give up!',
+  'My cousin lives in Seaside, to the west. They need help too.',
+  'Hold A to keep swinging. Roll with B to dodge!',
+  'The champion on Champion Island has never lost a boxing match.',
+];
+const CHALLENGERS = ['Sir Rusty', 'Iron Kate', 'Slick Vito', 'Mad Maxine', 'Old Tom', 'Duke Dagger', 'Red Rosa', 'Grim Gus'];
+const VILLAGER_NAMES = ['Ana', 'Bo', 'Cy', 'Dot', 'Eli', 'Fay', 'Gil', 'Hal', 'Ivy', 'Jo', 'Kit', 'Lu', 'Max', 'Nia', 'Oz'];
 // Fists (boxing): every third punch is a big hook. Other weapons come from the Dungeon.
 export const MELEE = {
   fists: { name: 'Fists', icon: '🥊', dmg: 8, reach: 1.45, arc: 1.8, cd: 0.26, push: 3, desc: 'Jab, cross, hook!' },
@@ -125,6 +195,8 @@ export const TREES = (() => {
       if (CHESTS.some((c) => Math.hypot(c.x - x, c.z - z) < 4)) continue;
       if (is.hills.some((h) => Math.hypot(h.x - x, h.z - z) < h.r + 1)) continue;
       if (is.id === 'home' && Math.hypot(x - SPAWN.x, z - SPAWN.z) < 10) continue;   // the spawn
+      if (is.town && Math.hypot(x - is.x, z - is.z) < is.r * 0.82) continue;        // the town
+      if (is.camp && Math.hypot(x - is.x, z - is.z) < is.r * 0.55) continue;        // the camp
       list.push({ x, z, r: 0.6, h: 3 + rnd() * 2.5, kind: rnd() < 0.3 ? 'pine' : 'oak' });
       i++;
     }
@@ -166,7 +238,17 @@ export class World {
       ...TREES.map((t) => ({ x: t.x, z: t.z, r: t.r })),
       ...LANDMARKS.map((l) => ({ x: l.x, z: l.z, r: l.solid })),
       ...ISLANDS.flatMap((is) => is.hills.map((h) => ({ x: h.x, z: h.z, r: h.r * 0.92 }))),
+      ...HOUSES.map((h) => ({ x: h.x, z: h.z, r: 2.7 })),
+      ...WELLS.map((w) => ({ x: w.x, z: w.z, r: 1.3 })),
     ];
+    // The war: which camps are free, the quests, and the people in the towns
+    this.liberated = {};
+    this.quests = QUESTS.map((q) => ({ ...q, status: 'available' }));
+    this.npcs = [];
+    this.buildTownsfolk();
+    this.challengeT = rand(60, 90);
+    this.challengesWon = 0;
+    this.warWon = false;
     this.nests = NESTS.map((n) => ({ ...n, mobs: [], deadT: 0 }));
     for (const n of this.nests) this.fillNest(n);
 
@@ -178,6 +260,7 @@ export class World {
       attackCD: 0, swingT: 0, combo: 0, shootCD: 0, shootT: 0,
       rollT: 0, rollCD: 0, rollDir: 0, hurtT: 0, safeT: 0, calmT: 99,
       moving: false, walk: 0, kills: 0, dmgDealt: 0, inJet: false, use: null,
+      gold: 0, carrying: null,
     };
     this.jet = this.newJet();
   }
@@ -221,6 +304,147 @@ export class World {
 
   blocked(x, z, r) { return this.solids.some((s) => Math.hypot(s.x - x, s.z - z) < s.r + r); }
 
+  // ---------------------------------------------------------------- towns and quests
+  buildTownsfolk() {
+    let k = 0;
+    for (const is of ISLANDS.filter((i) => i.town)) {
+      const giverName = QUESTS.find((q) => q.town === is.id && q.giver).giver;
+      this.npcs.push(this.newNpc(is.x, is.z + 3, is.id, giverName, true, k++));
+      for (let i = 0; i < 5; i++) {
+        const a = Math.random() * Math.PI * 2, d = rand(5, is.r * 0.4);
+        this.npcs.push(this.newNpc(is.x + Math.cos(a) * d, is.z + Math.sin(a) * d, is.id, VILLAGER_NAMES[(k + i * 3) % VILLAGER_NAMES.length], false, k++));
+      }
+    }
+  }
+
+  newNpc(x, z, town, name, giver, k) {
+    const shirts = [0x3a7a4a, 0x8a5a2a, 0x4a5aa8, 0xa84a6a, 0x6a6a6a, 0xc8a040, 0x2a8a8a];
+    return {
+      id: this.nextId++, kind: 'villager', name, town, giver, x, z, y: LAND_Y, r: 0.38, home: { x, z },
+      face: Math.PI / 2, alive: true, hp: 1, maxHp: 1, hurtT: 0, deadT: 0, moving: false, walk: 0, state: 'idle', stateT: 0,
+      wanderT: rand(1, 4), wanderGo: false, wanderA: 0,
+      look: { skin: [0xffdbac, 0xe0ac69, 0xc68642, 0x8d5524][k % 4], shirt: giver ? 0xd8a020 : shirts[k % shirts.length], pants: 0x3a3048, hair: [0x3a2210, 0x111111, 0xd8b040, 0x9a9a9a][(k * 3) % 4] },
+    };
+  }
+
+  updateNpcs(dt) {
+    const h = this.hero;
+    for (const n of this.npcs) {
+      n.wanderT -= dt;
+      let move = 0, dir = n.wanderA;
+      const near = !h.inJet && h.alive && Math.hypot(h.x - n.x, h.z - n.z) < 4;
+      if (near) n.face = Math.atan2(h.z - n.z, h.x - n.x);                 // look at you
+      else if (!n.giver) {
+        if (n.wanderT <= 0) { n.wanderT = rand(2, 5); n.wanderA = Math.random() * 6.28; n.wanderGo = Math.random() < 0.6; }
+        if (n.wanderGo) { move = 1.1; if (Math.hypot(n.x - n.home.x, n.z - n.home.z) > 7) dir = Math.atan2(n.home.z - n.z, n.home.x - n.x); n.face = dir; }
+      } else n.face = Math.PI / 2;
+      const ox = n.x, oz = n.z;
+      if (move) this.walkTo(n, n.x + Math.cos(dir) * move * dt, n.z + Math.sin(dir) * move * dt);
+      n.moving = Math.hypot(n.x - ox, n.z - oz) > 0.002;
+      n.walk += Math.hypot(n.x - ox, n.z - oz) * 2.2;
+      // A marker for the HUD/scene: ! = a quest to give, ? = come back to finish
+      if (n.giver) {
+        const q = this.townQuest(n.town);
+        n.mark = !q ? null : q.status === 'available' ? '!' : q.type === 'fetch' && h.carrying === q.id ? '?' : null;
+      }
+    }
+  }
+
+  townQuest(town) { return this.quests.find((q) => q.town === town && q.status !== 'done') || null; }
+  get activeQuests() { return this.quests.filter((q) => q.status === 'active'); }
+
+  talk(n) {
+    const say = (text) => this.emit('talk', { name: n.name, text, giver: n.giver });
+    if (!n.giver) {
+      const town = ISLANDS.find((i) => i.id === n.town);
+      const q = this.townQuest(n.town);
+      say(q && q.status === 'available' ? `Please, go and talk to ${this.giverName(n.town)} by the well. ${town.name} needs help!` : CHATTER[Math.floor(Math.random() * CHATTER.length)]);
+      return;
+    }
+    const q = this.townQuest(n.town);
+    if (!q) { say(this.warWon ? 'You won the war! Everyone is talking about you.' : 'Thank you, hero! Our town is safe. Other towns still need you.'); return; }
+    if (q.status === 'available') { say(q.ask); this.startQuest(q, n); return; }
+    if (q.type === 'fetch' && this.hero.carrying === q.id) { this.hero.carrying = null; this.completeQuest(q); return; }
+    say(q.type === 'fetch' ? `Have you found my ${q.item}? Look on ${ISLANDS.find((i) => i.id === q.where).name}.` : `Hurry! ${q.ask}`);
+  }
+
+  giverName(town) { const g = this.npcs.find((n) => n.giver && n.town === town); return g ? g.name : 'the mayor'; }
+
+  startQuest(q, giver) {
+    q.status = 'active';
+    q.mobs = [];
+    const is = ISLANDS.find((i) => i.id === q.town);
+    if (q.type === 'raid') {
+      for (let i = 0; i < q.count; i++) {
+        const a = -Math.PI / 2 + (i / q.count) * Math.PI * 2, d = is.r * 0.75;
+        let x = is.x + Math.cos(a) * d, z = is.z + Math.sin(a) * d;
+        if (this.blocked(x, z, 1)) { x = is.x + Math.cos(a) * d * 0.9; z = is.z + Math.sin(a) * d * 0.9; }
+        const m = this.spawnMob('soldier', x, z, null);
+        m.state = 'chase'; m.quest = q.id; m.leash = 60;
+        q.mobs.push(m);
+      }
+    } else if (q.type === 'duel') {
+      const m = this.spawnMob('duelist', giver.x + 7, giver.z + 4, null);
+      Object.assign(m, { name: q.foe, hp: 140, maxHp: 140, quest: q.id, state: 'chase', leash: 60, boss: true });
+      q.mobs.push(m);
+      this.emit('challenge', { name: q.foe, mob: m });
+    } else if (q.type === 'fetch') {
+      const w = ISLANDS.find((i) => i.id === q.where);
+      this.items.push({ id: this.nextId++, type: 'parcel', quest: q.id, name: q.item, x: w.x + w.r * 0.35, z: w.z + w.r * 0.2, t: 0, keep: true });
+    } else if (q.type === 'liberate' && this.liberated[q.camp]) {
+      this.completeQuest(q);
+      return;
+    }
+    this.emit('questStart', { quest: q });
+  }
+
+  completeQuest(q) {
+    if (q.status === 'done') return;
+    q.status = 'done';
+    const h = this.hero, r = q.reward || {};
+    if (r.gold) h.gold += r.gold;
+    if (r.maxHp) { h.maxHp += r.maxHp; h.hp = h.maxHp; }
+    if (r.gear) this.giveGear(h, r.gear);
+    const giver = this.npcs.find((n) => n.giver && n.town === q.town);
+    this.emit('questDone', { quest: q, name: giver ? giver.name : '', text: q.done, reward: r });
+    if (q.id === 'high3' || CAMP_IDS.every((c) => this.liberated[c])) this.winWar();
+  }
+
+  winWar() {
+    if (this.warWon) return;
+    this.warWon = true;
+    this.emit('warWon');
+  }
+
+  updateQuests() {
+    for (const q of this.quests) {
+      if (q.status !== 'active') continue;
+      if ((q.type === 'raid' || q.type === 'duel') && q.mobs.every((m) => !m.alive)) this.completeQuest(q);
+      if (q.type === 'liberate' && this.liberated[q.camp]) this.completeQuest(q);
+    }
+  }
+
+  // Now and then a wandering swordsman walks up and challenges you.
+  updateChallengers(dt) {
+    const h = this.hero;
+    if (this.demo || h.inJet || !h.alive) return;
+    const g = groundAt(h.x, h.z);
+    if (!g.island || g.island.id === 'home' || this.mobs.some((m) => m.alive && m.challenger)) return;
+    this.challengeT -= dt;
+    if (this.challengeT > 0) return;
+    this.challengeT = rand(80, 130);
+    for (let tries = 0; tries < 20; tries++) {
+      const a = Math.random() * Math.PI * 2;
+      const x = h.x + Math.cos(a) * 13, z = h.z + Math.sin(a) * 13;
+      if (groundAt(x, z).island !== g.island || groundAt(x, z).kind !== 'land' || this.blocked(x, z, 1)) continue;
+      const n = this.challengesWon;
+      const m = this.spawnMob('duelist', x, z, null);
+      Object.assign(m, { name: CHALLENGERS[n % CHALLENGERS.length], hp: 80 + n * 20, maxHp: 80 + n * 20, challenger: true, state: 'chase', leash: 50 });
+      this.emit('challenge', { name: m.name, mob: m });
+      return;
+    }
+  }
+
   // Keep a walker on land and out of trees, hills and buildings.
   walkTo(e, nx, nz) {
     const ok = (x, z) => groundAt(x, z).kind === 'land';
@@ -253,6 +477,9 @@ export class World {
     for (const m of this.mobs) this.updateMob(m, dt);
     this.mobs = this.mobs.filter((m) => m.alive || m.deadT < 1.2);
     this.updateNests(dt);
+    this.updateNpcs(dt);
+    this.updateQuests();
+    this.updateChallengers(dt);
     this.updateShots(dt);
     this.updateBullets(dt);
     this.updateItems(dt);
@@ -306,8 +533,12 @@ export class World {
     for (const l of LANDMARKS) {
       if (Math.hypot(l.door.x - h.x, l.door.z - h.z) < USE_R) h.use = { kind: 'mission', landmark: l, x: l.door.x, z: l.door.z, label: `${l.icon} ${l.name}: ${l.goal}` };
     }
+    let nearest = null, nd = 2.6;
+    for (const n of this.npcs) { const d = Math.hypot(n.x - h.x, n.z - h.z); if (d < nd) { nd = d; nearest = n; } }
+    if (nearest) h.use = { kind: 'talk', npc: nearest, x: nearest.x, z: nearest.z, label: `Talk to ${nearest.name}` };
     if (s.upper && h.use) {
-      if (h.use.kind === 'jet') this.board();
+      if (h.use.kind === 'talk') this.talk(h.use.npc);
+      else if (h.use.kind === 'jet') this.board();
       else this.emit('mission', { kind: h.use.landmark.kind, landmark: h.use.landmark });
     }
 
@@ -375,7 +606,7 @@ export class World {
     this.autoAim(h, 18, 0.5);
     for (let i = 0; i < w.n; i++) {
       const a = h.face + (w.n > 1 ? (i / (w.n - 1) - 0.5) * w.spread * 2 : 0);
-      this.shots.push({ id: this.nextId++, kind: h.ranged === 'crossbow' ? 'bolt' : 'arrow', from: 'hero', owner: h,
+      this.shots.push({ id: this.nextId++, kind: h.ranged === 'crossbow' ? 'bolt' : h.ranged === 'rifle' ? 'bullet' : 'arrow', from: 'hero', owner: h,
         x: h.x + Math.cos(a) * 0.5, z: h.z + Math.sin(a) * 0.5, vx: Math.cos(a) * w.speed, vz: Math.sin(a) * w.speed,
         dmg: w.dmg, pierce: w.pierce, hitIds: new Set(), life: 1.4 });
     }
@@ -384,6 +615,11 @@ export class World {
 
   hurtMob(m, dmg, by, push = 0) {
     if (!m.alive) return;
+    // A swordsman on guard blocks most of a hit from the front
+    if (m.def.duelist && m.state === 'guard' && by && Math.abs(wrap(Math.atan2(by.z - m.z, by.x - m.x) - m.face)) < 1.3) {
+      dmg *= 0.25;
+      this.emit('blocked', { mob: m, at: { x: m.x, z: m.z } });
+    }
     dmg = Math.round(dmg);
     m.hp -= dmg;
     m.hurtT = 0.18;
@@ -397,8 +633,11 @@ export class World {
     if (m.hp <= 0) {
       m.alive = false; m.deadT = 0;
       this.hero.kills++;
+      const gold = m.challenger ? 15 + this.challengesWon * 5 : m.kind === 'duelist' ? 10 : m.kind === 'soldier' ? 2 : 1;
+      this.hero.gold += gold;
+      if (m.challenger) { this.challengesWon++; this.emit('challengeWon', { name: m.name, gold }); }
       if (Math.random() < 0.3) this.items.push({ id: this.nextId++, type: 'food', x: m.x, z: m.z, t: 0 });
-      else if (this.hero.ranged && Math.random() < 0.35) this.items.push({ id: this.nextId++, type: 'arrows', n: 6, x: m.x, z: m.z, t: 0 });
+      else if (this.hero.ranged && Math.random() < (m.kind === 'soldier' ? 0.6 : 0.35)) this.items.push({ id: this.nextId++, type: 'arrows', n: 6, x: m.x, z: m.z, t: 0 });
       this.emit('kill', { mob: m, by });
     }
   }
@@ -432,8 +671,10 @@ export class World {
       if (m.wanderGo) { move = 0.35; dir = m.wanderA; if (Math.hypot(m.x - m.home.x, m.z - m.home.z) > 8) dir = Math.atan2(m.home.z - m.z, m.home.x - m.x); }
       m.face = dir;
       if (sameIsland && d < 13) m.state = 'chase';
-    } else if (!sameIsland || d > 26) {
+    } else if (!sameIsland || d > (m.leash || 26)) {
       m.state = 'idle';
+    } else if (m.def.duelist) {
+      ({ move, dir } = this.duelAI(m, d, toward, dt));
     } else {
       switch (m.state) {
         case 'chase':
@@ -484,11 +725,51 @@ export class World {
     if (h.alive && !h.inJet && d < h.r + m.r && d > 1e-6) { m.x = h.x - Math.cos(toward) * (h.r + m.r); m.z = h.z - Math.sin(toward) * (h.r + m.r); }
   }
 
+  // Sword fighters close in, strike after a short wind-up, and raise their guard
+  // when you swing at them.
+  duelAI(m, d, toward, dt) {
+    const h = this.hero, def = m.def;
+    let move = 0, dir = toward;
+    m.face = toward;
+    m.guardCD = (m.guardCD || 0) - dt;
+    switch (m.state) {
+      case 'chase':
+        if (h.swingT > 0 && d < 2.6 && m.guardCD <= 0 && Math.random() < 0.45) { m.state = 'guard'; m.stateT = 0; m.guardCD = 2.2; break; }
+        if (d < def.reach + h.r && m.cd <= 0) { m.state = 'windup'; m.stateT = 0; this.emit('duelWindup', { mob: m }); } else if (d > 1.3) move = 1; else { move = 0.5; dir = toward + Math.PI / 2 * (m.id % 2 ? 1 : -1); }
+        break;
+      case 'guard':
+        move = 0.35; dir = toward + Math.PI;     // step back behind the guard
+        if (m.stateT > 0.8) { m.state = 'chase'; m.stateT = 0; m.cd = Math.min(m.cd, 0.2); }
+        break;
+      case 'windup':
+        if (m.stateT >= def.windup) {
+          if (h.alive && d < def.reach + h.r + 0.3) this.hurtHero(def.dmg + (m.boss ? 3 : 0), m);
+          this.emit('mobSwing', { mob: m });
+          m.cd = def.cd * (0.8 + Math.random() * 0.5); m.state = 'recover'; m.stateT = 0;
+        }
+        break;
+      case 'recover':
+        if (m.stateT > 0.4) { m.state = 'chase'; m.stateT = 0; }
+        break;
+      default: m.state = 'chase';
+    }
+    return { move, dir };
+  }
+
   // A nest's monsters come back once they're all gone and you're elsewhere.
+  // A camp's soldiers don't: beat them all and the camp is free.
   updateNests(dt) {
     const h = this.hero;
     for (const n of this.nests) {
       if (n.mobs.some((m) => m.alive)) { n.deadT = 0; continue; }
+      if (n.camp) {
+        if (!this.liberated[n.island]) {
+          this.liberated[n.island] = true;
+          this.emit('liberated', { island: ISLANDS.find((i) => i.id === n.island), count: CAMP_IDS.filter((c) => this.liberated[c]).length });
+          if (CAMP_IDS.every((c) => this.liberated[c])) this.winWar();
+        }
+        continue;
+      }
       n.deadT += dt;
       const here = groundAt(h.x, h.z).island;
       if (n.deadT > MOB_RESPAWN && (!here || here.id !== n.island || h.inJet)) { n.deadT = 0; this.fillNest(n); }
@@ -522,10 +803,11 @@ export class World {
     const h = this.hero;
     for (const it of this.items) {
       it.t += dt;
-      if (it.t > 30) it.taken = true;
+      if (it.t > 30 && !it.keep) it.taken = true;
       if (!h.alive || h.inJet || it.t < 0.4 || Math.hypot(it.x - h.x, it.z - h.z) > 0.9) continue;
       if (it.type === 'food') { if (h.hp >= h.maxHp) continue; h.hp = Math.min(h.maxHp, h.hp + 25); }
       if (it.type === 'arrows') h.arrows += it.n;
+      if (it.type === 'parcel') h.carrying = it.quest;
       it.taken = true;
       this.emit('collect', { item: it });
     }
