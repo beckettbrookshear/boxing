@@ -272,6 +272,35 @@ in `js/dungeonui.js`. `dev/dungeon.html` plays it on its own for testing (`?demo
 hero play, `?skip=5` starts at the boss, `?god=1` can't be hurt). `index.html?autostart=dungeon`
 (or `dungeon2`) jumps straight in, and `index.html?menu=dungeon` opens its menu.
 
+## 🎯 Army
+
+You're a sniper for the blue army. The red army attacks in 5 waves (soldiers, heavies, then
+tanks). Your CPU soldiers march out and fight on their own, and you pick enemies off. Beat every
+wave to win; if too many enemies reach your base, you lose. Play alone or with a friend
+(**Players: 2** on the Army menu: a split screen, both of you on the blue team).
+
+- **Walking:** you start on the sniper tower. Walk off the back or sides to go down onto the
+  battlefield (the sandbags stop you falling off the front), and walk under the tower to climb its
+  ladder back up.
+- **Health:** red soldiers and tanks shoot at a sniper who comes in range. You heal after a few
+  seconds without being hit. If you go down, you're back on the tower 5 seconds later.
+- **Guns:** Classic Sniper, Rapid Marksman (hold to fire), Thunder .50 (shoots through a line of
+  soldiers) and Boom Rifle (explodes). Switch any time with LB / RB.
+
+| | Controller | Keyboard (1 player) | Keyboard left (2 players) | Keyboard right (2 players) |
+|---|---|---|---|---|
+| Walk | Left stick | WASD | WASD | Arrows |
+| Aim | Right stick | Mouse / arrows | Mouse | I J K L |
+| Scope (hold) | LT | Right-click / Space | Right-click / Space | U |
+| Scope on/off | B | K | G | M |
+| Shoot | RT / A | Click / J | Click / F | O / Enter |
+| Reload | X | R | R | H |
+| Switch gun | LB / RB | Q / E / wheel | Q / E | , / . |
+
+The rules are in `public/js/game/army.js`, the 3D scene in `render/army.js`, and the HUD in
+`js/armyui.js`. `dev/zz-army-test.html` checks the rules. `index.html?autostart=army` (or
+`army2`) jumps straight in.
+
 ## Project layout
 
 ```

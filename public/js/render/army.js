@@ -1,10 +1,13 @@
-// Draws the Army game (game/army.js) from the sniper's tower: a grassy
-// battlefield with trees, sandbags and two bases, blocky soldiers and tanks,
-// tracers, explosions, and your rifle in view (the scope itself is drawn by
-// armyui.js). Renders through the active graphics tier's WebGLRenderer into
-// its own scene, like render/dungeon.js.
+// Draws the Army game (game/army.js) through each sniper's eyes (2 players:
+// side by side): a grassy battlefield with trees, sandbags and two bases, the
+// sniper tower and its ladder, blocky soldiers and tanks, the other player's
+// sniper, tracers, explosions, and your rifle in view (the scope itself is
+// drawn by armyui.js). Renders through the active graphics tier's
+// WebGLRenderer into its own scene, like render/dungeon.js.
+// Layers: a sniper's own body (layer 1 + i) and rifle (layer 5 + i) only show
+// in the views that should see them.
 import * as THREE from '../../vendor/three.module.js';
-import { SNIPER, FIELD, GUNS, aimDir } from '../game/army.js';
+import { SNIPER, TOWER, FIELD, GUNS, EYE, DOWN_TIME, aimDir, eyeOf } from '../game/army.js';
 
 const v = (x, y, z) => new THREE.Vector3(x, y, z);
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -56,8 +59,15 @@ export class ArmyScene {
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x9cc8ee);
     this.scene.fog = new THREE.Fog(0x9cc8ee, 70, 190);
-    this.camera = new THREE.PerspectiveCamera(BASE_FOV, 1, 0.05, 400);
-    this.scene.add(this.camera);
+    // One view (camera, rifle, screen rectangle) per sniper.
+    this.views = game.snipers.map((sn, i) => {
+      const camera = new THREE.PerspectiveCamera(BASE_FOV, 1, 0.05, 400);
+      for (let j = 0; j < game.snipers.length; j++) if (j !== i) camera.layers.enable(1 + j);
+      camera.layers.enable(5 + i);
+      this.scene.add(camera);
+      return { sn, i, camera, gunId: null, gunModel: null, muzzle: null, muzzleT: 0, rect: { x: 0, y: 0, w: 1, h: 1 } };
+    });
+    this.camera = this.views[0].camera;
     this.figs = new Map();
     this.lines = [];
     this.parts = [];
@@ -65,7 +75,12 @@ export class ArmyScene {
     this.partGeo = new THREE.BoxGeometry(1, 1, 1);
     this.partMats = new Map();
     this.buildWorld();
-    this.gunId = null;
+    // With 2 players, each sees the other's sniper.
+    this.sniperFigs = game.snipers.length > 1 ? game.snipers.map((sn) => {
+      const fig = this.buildSoldier({ team: 0, id: sn.index, kind: 'sniper', def: {} }, sn.look);
+      fig.root.traverse((o) => o.layers.set(1 + sn.index));
+      return fig;
+    }) : [];
     game.on((e) => this.effect(e));
   }
 
@@ -185,10 +200,14 @@ export class ArmyScene {
     const wood = new THREE.MeshLambertMaterial({ color: 0x7a5a36 });
     // The platform ends just in front of you, so it only shows when you look
     // almost straight down (at most a strip of sandbags at the bottom edge).
-    const floorY = SNIPER.y - 1.6;
-    s.add(box(4, 0.25, 3, wood, SNIPER.x, floorY, SNIPER.z + 0.7));
-    for (const [dx, dz] of [[-1.8, -0.7], [1.8, -0.7], [-1.8, 2.1], [1.8, 2.1]]) s.add(box(0.3, floorY, 0.3, wood, SNIPER.x + dx, floorY / 2, SNIPER.z + dz));
-    for (const dx of [-1.5, -0.5, 0.5, 1.5]) s.add(box(0.95, 0.3, 0.4, bagMat, SNIPER.x + dx, floorY + 0.25, SNIPER.z - 0.75));
+    const floorY = TOWER.floor;
+    s.add(box(TOWER.hw * 2, 0.25, TOWER.hd * 2, wood, TOWER.x, floorY - 0.125, TOWER.z));
+    for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) s.add(box(0.3, floorY, 0.3, wood, TOWER.x + dx * (TOWER.hw - 0.2), floorY / 2, TOWER.z + dz * (TOWER.hd - 0.2)));
+    for (const dx of [-1.5, -0.5, 0.5, 1.5]) s.add(box(0.95, 0.3, 0.4, bagMat, SNIPER.x + dx, floorY + 0.15, TOWER.z - TOWER.hd + 0.1));
+    // Ladder up the back (walk under the tower to climb it)
+    const lz = TOWER.z + TOWER.hd + 0.1;
+    for (const dx of [-0.45, 0.45]) s.add(box(0.1, floorY + 1, 0.1, wood, TOWER.x + dx, (floorY + 1) / 2, lz));
+    for (let y = 0.4; y < floorY + 0.8; y += 0.45) s.add(box(0.9, 0.07, 0.08, wood, TOWER.x, y, lz));
   }
 
   flag(x, y, z, color) {
@@ -202,8 +221,9 @@ export class ArmyScene {
   }
 
   // ---------------------------------------------------------------- figures
-  buildSoldier(u) {
-    const c = TEAM[u.team];
+  // look: colors to use instead of the team's (a player's sniper).
+  buildSoldier(u, look = null) {
+    const c = look || TEAM[u.team];
     const mats = {
       cloth: new THREE.MeshLambertMaterial({ color: c.cloth }),
       dark: new THREE.MeshLambertMaterial({ color: c.dark }),
@@ -312,9 +332,9 @@ export class ArmyScene {
   }
 
   // ---------------------------------------------------------------- your gun
-  buildGun(id) {
-    if (this.gunModel) { this.camera.remove(this.gunModel); this.gunModel.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); }
-    this.gunId = id;
+  buildGun(view, id) {
+    if (view.gunModel) { view.camera.remove(view.gunModel); view.gunModel.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); }
+    view.gunId = id;
     const metal = new THREE.MeshLambertMaterial({ color: 0x2c2e32 });
     const wood = new THREE.MeshLambertMaterial({ color: 0x7a4a24 });
     const accent = new THREE.MeshLambertMaterial({ color: id === 'boom' ? 0xe06010 : id === 'rapid' ? 0x3c64c8 : id === 'thunder' ? 0xd8a400 : 0x4a5a3a });
@@ -329,13 +349,13 @@ export class ArmyScene {
     if (id === 'rapid') g.add(box(0.07, 0.22, 0.1, metal, 0, -0.17, -0.12));        // magazine
     if (id === 'thunder') g.add(box(0.16, 0.06, 0.16, metal, 0, 0, -len - 0.3));    // muzzle brake
     if (id === 'boom') g.add(box(0.16, 0.16, 0.12, accent, 0, 0, -len - 0.3));      // orange tip
-    this.muzzle = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 0.18), new THREE.MeshBasicMaterial({ color: 0xffe080 }));
-    this.muzzle.position.set(0, 0, -len - 0.42);
-    this.muzzle.visible = false;
-    g.add(this.muzzle);
-    g.traverse((o) => { o.castShadow = false; });
-    this.gunModel = g;
-    this.camera.add(g);
+    view.muzzle = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 0.18), new THREE.MeshBasicMaterial({ color: 0xffe080 }));
+    view.muzzle.position.set(0, 0, -len - 0.42);
+    view.muzzle.visible = false;
+    g.add(view.muzzle);
+    g.traverse((o) => { o.castShadow = false; o.layers.set(5 + view.i); });
+    view.gunModel = g;
+    view.camera.add(g);
   }
 
   // ---------------------------------------------------------------- effects
@@ -375,12 +395,21 @@ export class ArmyScene {
   effect(e) {
     switch (e.type) {
       case 'fire': {
-        // From the rifle's muzzle (just below and right of your eye) to where it landed
-        const d = aimDir(this.g.sniper.yaw, this.g.sniper.pitch);
-        const from = { x: SNIPER.x + d.x * 1.2 + d.z * -0.15, y: SNIPER.y - 0.2, z: SNIPER.z + d.z * 1.2 };
+        // From the rifle's muzzle (just below and right of the eye) to where it landed
+        const sn = e.sniper, eye = eyeOf(sn);
+        const d = aimDir(sn.yaw, sn.pitch);
+        const from = { x: eye.x + d.x * 1.2 - d.z * 0.15, y: eye.y - 0.2, z: eye.z + d.z * 1.2 + d.x * 0.15 };
         this.line(from, e.to, 0xfff0a0, 0.12);
-        if (this.muzzle) { this.muzzle.visible = true; this.muzzleT = 0.06; }
+        const view = this.views[sn.index];
+        if (view && view.muzzle) { view.muzzle.visible = true; view.muzzleT = 0.06; }
+        const fig = this.sniperFigs[sn.index];
+        if (fig) { fig.muzzle.visible = true; fig.muzzleT = 0.08; }
         if (e.ground) this.burst(e.to, 0x9a8060, 8, { speed: 1.2, up: 2.5, size: 0.14, life: 0.6 });
+        break;
+      }
+      case 'hurt': {
+        const sn = e.sniper;
+        this.burst({ x: sn.x, y: sn.y + 1.1, z: sn.z }, 0xff5040, 3, { speed: 1.2, up: 1.5, size: 0.07, life: 0.4 });
         break;
       }
       case 'tracer':
@@ -409,20 +438,80 @@ export class ArmyScene {
   }
 
   // ---------------------------------------------------------------- frame
+  // Side-by-side views with 2 players.
   layout() {
-    const w = window.innerWidth, h = window.innerHeight;
-    if (this.camera.aspect !== w / h) { this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); }
+    const w = window.innerWidth, h = window.innerHeight, n = this.views.length;
+    this.views.forEach((view, i) => {
+      view.rect = { x: Math.round((i * w) / n), y: 0, w: Math.round(w / n), h };
+      const aspect = view.rect.w / h;
+      if (view.camera.aspect !== aspect) { view.camera.aspect = aspect; view.camera.updateProjectionMatrix(); }
+    });
   }
 
-  // Where a world point lands on screen (CSS pixels).
-  project(p) {
-    const q = v(p.x, p.y ?? 0, p.z).project(this.camera);
-    return { x: (q.x * 0.5 + 0.5) * window.innerWidth, y: (-q.y * 0.5 + 0.5) * window.innerHeight, behind: q.z > 1 };
+  // Where a world point lands on screen (CSS pixels), in view i.
+  project(p, i = 0) {
+    const view = this.views[i] || this.views[0];
+    const q = v(p.x, p.y ?? 0, p.z).project(view.camera);
+    const r = view.rect;
+    return { x: r.x + (q.x * 0.5 + 0.5) * r.w, y: r.y + (-q.y * 0.5 + 0.5) * r.h, behind: q.z > 1 };
+  }
+
+  // The other player sees your sniper: walking, aiming, falling when down.
+  poseSniper(fig, sn, dt) {
+    fig.root.position.set(sn.x, sn.y, sn.z);
+    fig.root.rotation.y = Math.PI - sn.yaw;
+    const flash = sn.hurtT > 0 ? 0.7 : 0;
+    for (const m of fig.mats) m.emissive.setRGB(flash, flash * 0.5, flash * 0.5);
+    if (fig.muzzleT > 0) { fig.muzzleT -= dt; if (fig.muzzleT <= 0) fig.muzzle.visible = false; }
+    if (!sn.alive) {
+      fig.body.rotation.x += (-Math.PI / 2 - fig.body.rotation.x) * Math.min(1, dt * 8);
+      fig.body.position.y = 0.15;
+      return;
+    }
+    fig.body.rotation.x = 0;
+    const swing = sn.climbing ? Math.sin(this.time * 10) * 0.5 : sn.moving ? Math.sin(sn.walk) * 0.7 : 0;
+    fig.legs[0].rotation.x = swing;
+    fig.legs[1].rotation.x = -swing;
+    fig.body.position.y = sn.moving ? Math.abs(Math.cos(sn.walk)) * 0.05 : 0;
+    fig.arms.rotation.x = sn.climbing ? -1.2 : -sn.pitch;
+  }
+
+  // One sniper's camera and rifle for this frame.
+  aimView(view, dt) {
+    const sn = view.sn, t = this.time, cam = view.camera;
+    const sway = sn.zoomK * 0.0025;
+    const yaw = sn.yaw + Math.sin(t * 0.9 + view.i) * sway;
+    const pitch = sn.pitch + Math.sin(t * 1.3 + view.i) * sway * 0.7 + sn.kick * 0.012 * (GUNS[sn.gun].kick || 1) / sn.zoom;
+    const d = aimDir(yaw, pitch);
+    const eye = eyeOf(sn);
+    // Down: the view drops to the ground and tips over.
+    const down = sn.alive ? 0 : Math.min(1, (DOWN_TIME - sn.downT) / 0.4);
+    if (down > 0) eye.y = sn.y + EYE - (EYE - 0.3) * down;
+    // A little head bob while walking
+    if (sn.alive && sn.moving && !sn.climbing) eye.y += Math.abs(Math.sin(sn.walk)) * 0.04;
+    cam.position.set(eye.x, eye.y, eye.z);
+    cam.up.set(Math.cos(sn.yaw) * 0.8 * down, 1, Math.sin(sn.yaw) * 0.8 * down).normalize(); // tip sideways
+    cam.lookAt(eye.x + d.x, eye.y + d.y, eye.z + d.z);
+    const fov = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(BASE_FOV / 2)) / sn.zoom) * 180 / Math.PI;
+    if (Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); }
+
+    // The rifle: hidden behind the scope when zoomed, kicks when fired, dips to reload.
+    if (view.gunId !== sn.gun) this.buildGun(view, sn.gun);
+    const gm = view.gunModel;
+    gm.visible = sn.zoomK < 0.6 && sn.alive;
+    const reload = sn.reloadT > 0 ? Math.sin(Math.min(1, 1 - sn.reloadT / GUNS[sn.gun].reload) * Math.PI) : 0;
+    const bob = sn.moving ? Math.sin(sn.walk) * 0.015 : 0;
+    // Narrower (split screen) views: a slightly smaller rifle, closer to the middle
+    const narrow = Math.min(1, cam.aspect / 1.6);
+    gm.scale.setScalar(0.6 * (0.75 + 0.25 * narrow));
+    gm.position.set(0.24 * narrow + bob, -0.22 - sn.zoomK * 0.2 - reload * 0.15 - Math.abs(bob), -0.3 + sn.kick * 0.07);
+    gm.rotation.set(sn.kick * 0.12 - reload * 0.6 - (sn.climbing ? 0.9 : 0), -0.06, reload * 0.4);
+    if (view.muzzleT > 0) { view.muzzleT -= dt; if (view.muzzleT <= 0) view.muzzle.visible = false; }
   }
 
   render(dt) {
     this.time += dt;
-    const g = this.g, t = this.time, sn = g.sniper;
+    const g = this.g, t = this.time;
     this.layout();
 
     // Units
@@ -440,6 +529,7 @@ export class ArmyScene {
       for (const m of fig.mats) m.dispose();
       this.figs.delete(id);
     }
+    this.sniperFigs.forEach((fig, i) => this.poseSniper(fig, g.snipers[i], dt));
     for (const f of this.flags) f.rotation.y = Math.sin(t * 2.2 + f.position.x) * 0.25;
 
     // Effects
@@ -459,29 +549,18 @@ export class ArmyScene {
     for (const f of this.flashes.filter((x) => x.t >= x.life)) { this.scene.remove(f.m); f.m.geometry.dispose(); f.m.material.dispose(); }
     this.flashes = this.flashes.filter((x) => x.t < x.life);
 
-    // Camera: your eye, looking down the scope. A slow sway when zoomed in.
-    const cam = this.camera;
-    const sway = sn.zoomK * 0.0025;
-    const yaw = sn.yaw + Math.sin(t * 0.9) * sway;
-    const pitch = sn.pitch + Math.sin(t * 1.3) * sway * 0.7 + sn.kick * 0.012 * (GUNS[sn.gun].kick || 1) / sn.zoom;
-    const d = aimDir(yaw, pitch);
-    cam.position.set(SNIPER.x, SNIPER.y, SNIPER.z);
-    cam.lookAt(SNIPER.x + d.x, SNIPER.y + d.y, SNIPER.z + d.z);
-    const fov = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(BASE_FOV / 2)) / sn.zoom) * 180 / Math.PI;
-    if (Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); }
-
-    // Your rifle: hidden behind the scope when zoomed, kicks when fired, dips to reload.
-    if (this.gunId !== sn.gun) this.buildGun(sn.gun);
-    const gm = this.gunModel;
-    gm.visible = sn.zoomK < 0.6;
-    const reload = sn.reloadT > 0 ? Math.sin(Math.min(1, 1 - sn.reloadT / GUNS[sn.gun].reload) * Math.PI) : 0;
-    gm.scale.setScalar(0.6);
-    gm.position.set(0.24, -0.22 - sn.zoomK * 0.2 - reload * 0.15, -0.3 + sn.kick * 0.07);
-    gm.rotation.set(sn.kick * 0.12 - reload * 0.6, -0.06, reload * 0.4);
-    if (this.muzzleT > 0) { this.muzzleT -= dt; if (this.muzzleT <= 0) this.muzzle.visible = false; }
-
-    const gl = this.gl;
-    gl.setViewport(0, 0, window.innerWidth, window.innerHeight);
-    gl.render(this.scene, cam);
+    // Each sniper's view
+    const gl = this.gl, H = window.innerHeight;
+    const split = this.views.length > 1;
+    if (split) gl.setScissorTest(true);
+    for (const view of this.views) {
+      this.aimView(view, dt);
+      const r = view.rect;
+      gl.setViewport(r.x, H - r.y - r.h, r.w, r.h);
+      if (split) gl.setScissor(r.x, H - r.y - r.h, r.w, r.h);
+      gl.render(this.scene, view.camera);
+    }
+    if (split) gl.setScissorTest(false);
+    gl.setViewport(0, 0, window.innerWidth, H);
   }
 }

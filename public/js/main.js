@@ -20,8 +20,8 @@ import { ArmyScene } from './render/army.js';
 import { ArmyUI } from './armyui.js';
 
 // Four games in one: Boxing (the fighting game), Airplanes (a dogfight),
-// Dungeon (a dungeon crawl, 1 player or 2 players together) and Army (you're
-// the sniper for an army of CPU soldiers, 1 player). Boxing and Airplanes
+// Dungeon (a dungeon crawl, 1 player or 2 players together) and Army
+// (snipers for an army of CPU soldiers, 1 player or 2 together). Boxing and Airplanes
 // have the same three modes, and every CPU opponent is set to extremely easy.
 const MODES = ['1vCPU', '1v1', '2vCPU'];
 const MODE_LABELS = { '1vCPU': '1 Player vs CPU', '1v1': '2 Players: Versus', '2vCPU': '2 Players vs CPUs' };
@@ -86,6 +86,8 @@ if (!['crew', 'boss'].includes(settings.foes)) settings.foes = 'crew';
 if (![1, 2].includes(settings.dgPlayers)) settings.dgPlayers = 1;
 // Army: which of the four guns you start with.
 if (!GUNS[settings.armyGun]) settings.armyGun = 'classic';
+// Army: 1 sniper, or 2 snipers playing together (split screen).
+if (![1, 2].includes(settings.armyPlayers)) settings.armyPlayers = 1;
 const saveSettings = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 const cycle = (arr, cur, d) => arr[(arr.indexOf(cur) + d + arr.length) % arr.length];
 // -1 is your custom fighter; 0..n are the roster.
@@ -498,14 +500,14 @@ function startArmy() {
   setAir(null);
   setDungeon(null);
   app.match = null;
-  app.mode = '1vCPU';
-  const game = new ArmyGame({ input, mouse: armyUI.mouse, gun: settings.armyGun });
+  app.mode = settings.armyPlayers === 2 ? '1v1' : '1vCPU'; // who plays on what (input slots)
+  const game = new ArmyGame({ input, mouse: armyUI.mouse, gun: settings.armyGun, players: settings.armyPlayers });
   game.on((e, g) => armyUI.onEvent(e, g));
   setArmy(game);
   armyUI.start(game, app.ascene);
   app.resultT = 3;
   goto('army');
-  ui.flash('BATTLE STATIONS', 'Snipe the red army and protect your base!', 2400, 'fight');
+  ui.flash('BATTLE STATIONS', settings.armyPlayers === 2 ? 'Snipe the red army together and protect your base!' : 'Snipe the red army and protect your base!', 2400, 'fight');
 }
 
 // Background for the Army menu: a CPU sniper covering the blue army.
@@ -618,10 +620,13 @@ const MENUS = {
     heading: '🎯 ARMY',
     items: [
       { label: 'Start Battle', action: startArmy },
+      { label: () => `Players: ${settings.armyPlayers === 2 ? '2 (together, split screen)' : '1'}`,
+        left: () => { settings.armyPlayers = 3 - settings.armyPlayers; saveSettings(); },
+        right: () => { settings.armyPlayers = 3 - settings.armyPlayers; saveSettings(); } },
       { label: () => `Gun: ${GUNS[settings.armyGun].icon} ${GUNS[settings.armyGun].name} <small>${GUNS[settings.armyGun].desc}</small>`,
         left: () => { settings.armyGun = cycle(GUN_IDS, settings.armyGun, -1); saveSettings(); },
         right: () => { settings.armyGun = cycle(GUN_IDS, settings.armyGun, 1); saveSettings(); } },
-      { label: '<small>You\'re the sniper for the blue army · 5 waves · switch guns any time with LB / RB</small>' },
+      { label: '<small>Snipers for the blue army · walk anywhere, or stay up on the tower · 5 waves · switch guns any time with LB / RB</small>' },
       backItem,
     ],
   },
@@ -1034,10 +1039,11 @@ const startMenu = new URLSearchParams(location.search).get('menu');
 toMenu(MENUS[startMenu] ? startMenu : 'pick');
 // Dev shortcut: index.html?autostart jumps straight in. Values: (none) boxing vs CPU,
 // 2 = boxing versus, team = boxing 2 vs CPUs, air / air2 / airteam = the same for planes,
-// dungeon / dungeon2 = the dungeon with 1 or 2 heroes, army = the Army game.
+// dungeon / dungeon2 = the dungeon with 1 or 2 heroes, army / army2 = the Army game.
 // The mode applies to this visit only (not saved).
 const auto = new URLSearchParams(location.search).get('autostart');
-if (auto === 'army') {
+if (auto === 'army' || auto === 'army2') {
+  settings.armyPlayers = auto === 'army2' ? 2 : 1;
   startArmy();
 } else if (auto !== null && auto.startsWith('dungeon')) {
   settings.dgPlayers = auto === 'dungeon2' ? 2 : 1;
