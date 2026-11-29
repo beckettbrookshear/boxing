@@ -102,6 +102,7 @@ the game picker. Boxing always uses Blocky graphics; the **Graphics** setting is
 | Homing missile | B | K |
 | Boost (hold) | LT or RT | Space / Shift |
 | Barrel roll | LB / RB | Q / E |
+| Engines off / on | Y | I |
 | **Dungeon** | | |
 | Move | Left stick / D-pad | WASD |
 | Attack (hold to keep swinging) | A | J |
@@ -220,7 +221,17 @@ A dogfight over the sea between two teams of blocky aircraft.
 - **Boost:** hold LT/RT / Space. It drains the blue meter, which refills when you let go.
 - **Barrel roll:** LB/RB / Q/E. You can't be hit while rolling, and it usually shakes off a missile
   that's chasing you.
-- **The edges:** fly too far out and your plane turns back by itself; fly too low and it pulls up.
+- **Engines off:** press Y / I to switch your engines off and glide. You slowly lose height and
+  speed; dive to keep your speed up, but climb too steeply and you stall and drop. Press again and
+  the engines spool back up in a couple of seconds. (No boost while they're off.)
+- **Landing:** the islands are solid ground (the hills on them aren't). Come in low and gentle over
+  flat land and you touch down; the plane brakes to a stop by itself. Sitting still repairs your
+  plane and reloads your missile. To take off, have your engines on and pull back on the stick
+  (or hold boost) to speed down the ground, then keep pulling up. Each team has a home island with
+  a runway, a hangar and a tower. Hitting the sea, a hill, or the ground too steeply is a crash.
+  The bottom-left of the screen shows your height and speed to help you land.
+- **The edges:** the arena is big (520 m from the middle). Fly past it and your plane turns back
+  by itself; with the engines on, flying too low over the sea or a hill pulls you up.
   A red arrow points to the nearest enemy when they're off screen.
 
 CPU pilots are extremely easy: they turn lazily, fire short, inaccurate bursts only when lined up,

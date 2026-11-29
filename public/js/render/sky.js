@@ -3,7 +3,7 @@
 // graphics tier's WebGLRenderer into its own scene. With two human pilots the
 // screen is split left/right, one chase camera each.
 import * as THREE from '../../vendor/three.module.js';
-import { ARENA_R, CEILING, forwardOf, TEAM_COLORS } from '../game/air.js';
+import { ARENA_R, CEILING, LAND_Y, ISLANDS, TEAM_COLORS, forwardOf } from '../game/air.js';
 
 const v = (x, y, z) => new THREE.Vector3(x, y, z);
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -20,6 +20,7 @@ export class SkyScene {
 
     this.buildWorld();
     this.planes = game.planes.map((p) => this.buildPlane(p));
+    this.planes.forEach((m, i) => this.addGear(m, game.planes[i]));
     this.buildFx();
 
     // One chase camera per human pilot (the demo follows a CPU instead).
@@ -72,20 +73,22 @@ export class SkyScene {
       new THREE.MeshStandardMaterial({ map: tex, roughness: 0.35, metalness: 0.1 }));
     s.add(sea);
 
-    // Islands
+    // Islands: solid ground from game/air.js (the same shapes the planes land on)
     const sand = new THREE.MeshStandardMaterial({ color: 0xe8d49a, roughness: 1, flatShading: true });
     const grass = new THREE.MeshStandardMaterial({ color: 0x4a8a3a, roughness: 1, flatShading: true });
     const rock = new THREE.MeshStandardMaterial({ color: 0x7a7468, roughness: 1, flatShading: true });
-    for (let i = 0; i < 9; i++) {
-      const a = (i / 9) * Math.PI * 2 + rand(-0.3, 0.3), r = rand(40, ARENA_R + 60);
-      const x = Math.cos(a) * r, z = Math.sin(a) * r, size = rand(14, 34);
-      const base = new THREE.Mesh(new THREE.CylinderGeometry(size, size * 1.15, 3, 9), sand);
-      base.position.set(x, 0.5, z);
+    ISLANDS.forEach((is, i) => {
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(is.r, is.r * 1.08, 3, 32), sand);
+      base.position.set(is.x, LAND_Y - 1.5, is.z);
       s.add(base);
-      const hill = new THREE.Mesh(new THREE.ConeGeometry(size * 0.8, rand(12, 40), 7), i % 3 ? grass : rock);
-      hill.position.set(x, 2 + hill.geometry.parameters.height / 2, z);
+      const lawn = new THREE.Mesh(new THREE.CylinderGeometry(is.r * 0.86, is.r * 0.86, 0.1, 32), grass);
+      lawn.position.set(is.x, LAND_Y + 0.02, is.z);
+      s.add(lawn);
+      const hill = new THREE.Mesh(new THREE.ConeGeometry(is.hill.r, is.hill.h, 9), i % 3 ? grass : rock);
+      hill.position.set(is.hill.x, LAND_Y + is.hill.h / 2, is.hill.z);
       s.add(hill);
-    }
+      if (is.runway) this.buildAirfield(is);
+    });
 
     // Clouds: clusters of white blocks at different heights (they show your speed)
     const cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.92, flatShading: true });
@@ -359,6 +362,49 @@ export class SkyScene {
     p.mesh.visible = true;
   }
 
+  // A runway with stripes and edge lights, a hangar and a tower in the team color.
+  buildAirfield(is) {
+    const s = this.scene, rw = is.runway;
+    const grp = new THREE.Group();
+    grp.position.set(is.x, LAND_Y + 0.08, is.z);
+    grp.rotation.y = rw.yaw;              // the runway runs along the group's z axis
+    const mat = (c, e = 0) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.9, emissive: e });
+    const add = (w, h, d, m, x, y, z) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); b.position.set(x, y, z); grp.add(b); return b; };
+    add(rw.w, 0.1, rw.len, mat(0x3a3a40), 0, 0, 0);
+    const white = mat(0xf0f0f0);
+    for (let z = -rw.len / 2 + 8; z < rw.len / 2 - 6; z += 8) add(0.5, 0.12, 4, white, 0, 0, z);
+    for (const end of [-1, 1]) for (let x = -4; x <= 4; x += 1.6) add(0.8, 0.12, 5, white, x, 0, end * (rw.len / 2 - 4));
+    const light = mat(0xffd060, 0xffb020);
+    for (let z = -rw.len / 2; z <= rw.len / 2; z += 8) for (const x of [-rw.w / 2 - 0.6, rw.w / 2 + 0.6]) add(0.35, 0.35, 0.35, light, x, 0.2, z);
+    const team = mat(TEAM_COLORS[is.team]);
+    // Hangar and control tower beside the runway
+    add(14, 6, 10, mat(0x9a9aa0), rw.w / 2 + 12, 3, -12);
+    add(14.4, 1, 10.4, team, rw.w / 2 + 12, 6.4, -12);
+    add(3, 12, 3, mat(0xd8d8d0), rw.w / 2 + 10, 6, 14);
+    add(4.4, 2.6, 4.4, mat(0x9fd8ff, 0x203040), rw.w / 2 + 10, 13.2, 14);
+    add(4.8, 0.6, 4.8, team, rw.w / 2 + 10, 14.8, 14);
+    s.add(grp);
+  }
+
+  // Wheels that come down near the ground (a separate parts field, so the
+  // aircraft models themselves stay untouched).
+  addGear(m, p) {
+    if (p.craft.hover) return;
+    const gear = new THREE.Group();
+    const tyre = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.8 });
+    const strut = new THREE.MeshStandardMaterial({ color: 0xb8bcc4, metalness: 0.5, roughness: 0.4 });
+    for (const [x, z] of [[0, 1.6], [-0.9, -0.9], [0.9, -0.9]]) {
+      const st = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.5, 0.08), strut);
+      st.position.set(x, -0.45, z);
+      const w = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.16, 12).rotateZ(Math.PI / 2), tyre);
+      w.position.set(x, -0.78, z);
+      gear.add(st, w);
+    }
+    gear.visible = false;
+    m.root.add(gear);
+    m.gear = gear;
+  }
+
   explosion(at, big = true) {
     const n = big ? 26 : 10;
     for (let i = 0; i < n; i++) this.puff(at, [0xffd040, 0xff7a20, 0xff3a10][i % 3], { size: big ? 2.4 : 1.2, life: 0.7, grow: 3, spread: big ? 14 : 6, opacity: 1 });
@@ -370,6 +416,10 @@ export class SkyScene {
     if (e.type === 'hit') {
       for (let i = 0; i < 5; i++) this.puff(e.at, 0xfff0a0, { size: 0.5, life: 0.25, grow: 1, spread: 8, opacity: 1 });
       for (const view of this.views) if (view.plane === e.plane) view.shake = Math.max(view.shake, e.how === 'missile' ? 1.2 : 0.35);
+    } else if (e.type === 'explode' && e.splash) {
+      // Into the sea: a big splash instead of a fireball
+      for (let i = 0; i < 30; i++) this.puff(e.at, i % 3 ? 0xffffff : 0x9fd0f0, { size: 1.6, life: 1.2, grow: 2, spread: 10, grav: 14, vel: { x: 0, y: rand(10, 22), z: 0 }, opacity: 0.9 });
+      for (const view of this.views) if (view.plane === e.plane) view.shake = 1;
     } else if (e.type === 'explode') {
       this.explosion(e.at, true);
       for (const view of this.views) {
@@ -378,6 +428,10 @@ export class SkyScene {
       }
     } else if (e.type === 'boom') {
       this.explosion(e.at, e.big);
+    } else if (e.type === 'landed' || (e.type === 'takeoff' && e.plane.landed === false && e.plane.pos.y < LAND_Y + 3)) {
+      // Dust kicked up by the wheels
+      const p = e.plane;
+      for (let i = 0; i < 10; i++) this.puff({ x: p.pos.x, y: LAND_Y + 0.4, z: p.pos.z }, 0xd8c8a0, { size: 0.9, life: 0.9, grow: 2, spread: 3, opacity: 0.6 });
     }
   }
 
@@ -421,16 +475,19 @@ export class SkyScene {
       m.root.rotation.set(-p.pitch, p.yaw, p.roll);
       if (m.jetFlames) {
         // Afterburners: short glow when cruising, long and flickering while boosting
-        const len = (p.boosting ? 1.5 : 0.45) * (0.9 + Math.random() * 0.2);
-        for (const fl of m.jetFlames) { fl.scale.set(1, 1, len); fl.visible = p.alive; }
+        // (they shrink away when the engines are off)
+        const len = (p.boosting ? 1.5 : 0.45) * (0.9 + Math.random() * 0.2) * p.spool;
+        for (const fl of m.jetFlames) { fl.scale.set(1, 1, Math.max(0.01, len)); fl.visible = p.alive && p.spool > 0.05; }
       }
-      if (m.rotors) m.rotors.forEach((r, k) => { r.rotation.y += dt * (k % 3 ? -45 : 45); });
+      if (m.rotors) m.rotors.forEach((r, k) => { r.rotation.y += dt * (k % 3 ? -45 : 45) * p.spool; });
+      // Wheels down when close to the ground or landed
+      if (m.gear) m.gear.visible = p.alive && (p.landed || (p.agl < 25 && p.speed < 70));
       if (m.flame) {
         // Flicker, and roar longer while boosting
-        const len = (p.boosting ? 1.7 : 1) * (0.85 + Math.random() * 0.3);
+        const len = Math.max(0.01, (p.boosting ? 1.7 : 1) * (0.85 + Math.random() * 0.3) * p.spool);
         m.flame.scale.set(1, 1, len);
         m.flame.position.z = -2.7 - 1.2 * len;
-        m.flame.visible = p.alive;
+        m.flame.visible = p.alive && p.spool > 0.05;
       }
       // Blink while protected after respawning
       m.body.emissive.setHex(p.safeT > 0 && Math.sin(this.time * 20) > 0 ? 0x444444 : 0x000000);

@@ -8,13 +8,58 @@
 //    meter, and a barrel roll that dodges bullets and can shake off a missile.
 //  - CPU pilots are deliberately very easy: lazy turns, short inaccurate bursts,
 //    soft bullets, and they almost never use missiles.
+//  - Engines can be switched off (Y / I) to glide; slow down too much and you
+//    stall and sink. Islands are solid ground: touch down gently to land, sit
+//    still to repair, then switch the engines back on and pull up to take off.
 //
 // Axes: y is up, the sea is at y = 0. A plane's heading is yaw (0 = +z) and its
 // nose angle is pitch (+ = climbing).
 
-export const ARENA_R = 260;      // fly farther than this from the center and you're turned back
+export const ARENA_R = 520;      // fly farther than this from the center and you're turned back
 export const CEILING = 150;
-export const FLOOR = 8;          // below this the plane pulls itself up
+export const FLOOR = 8;          // below this (over the sea or a hill) the plane pulls itself up
+export const LAND_Y = 2;         // height of the flat ground on islands
+const GRAVITY = 9.8;
+const SPOOL_UP = 0.6, SPOOL_DOWN = 1.6;   // engines start in ~1.7 s and stop in ~0.6 s
+const LAND_MAX_SINK = 11;        // touching ground faster than this (m/s down) is a crash
+const REPAIR_RATE = 14;          // health per second while stopped on the ground
+
+// Islands (shared with the renderer). Flat ground at LAND_Y with a hill on it;
+// `runway` islands are each team's home airfield. Hills are solid.
+export const ISLANDS = makeIslands();
+function makeIslands() {
+  let seed = 1234567;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const list = [
+    // Home airfields, one on each side, runways pointing at the middle
+    { x: -330, z: 0, r: 60, hill: { x: -350, z: -38, r: 16, h: 26 }, runway: { yaw: Math.PI / 2, len: 96, w: 12 }, team: 0 },
+    { x: 330, z: 0, r: 60, hill: { x: 350, z: 38, r: 16, h: 26 }, runway: { yaw: -Math.PI / 2, len: 96, w: 12 }, team: 1 },
+  ];
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2 + rnd() * 0.3, d = 90 + rnd() * (ARENA_R - 60);
+    const x = Math.cos(a) * d, z = Math.sin(a) * d;
+    if (list.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + 50)) continue;
+    const r = 16 + rnd() * 26;
+    const ha = rnd() * Math.PI * 2, hd = rnd() * r * 0.4;
+    list.push({ x, z, r, hill: { x: x + Math.cos(ha) * hd, z: z + Math.sin(ha) * hd, r: r * (0.45 + rnd() * 0.3), h: 12 + rnd() * 30 } });
+  }
+  return list;
+}
+
+// What's below a point: { h: ground height, kind: 'sea' | 'land' | 'hill' }.
+export function groundAt(x, z) {
+  let best = { h: 0, kind: 'sea' };
+  for (const is of ISLANDS) {
+    if (Math.abs(x - is.x) > is.r + 1 || Math.abs(z - is.z) > is.r + 1) continue;
+    if (Math.hypot(x - is.x, z - is.z) > is.r) continue;
+    const hd = Math.hypot(x - is.hill.x, z - is.hill.z);
+    if (hd < is.hill.r) {
+      const h = LAND_Y + is.hill.h * (1 - hd / is.hill.r);
+      if (h > best.h) best = { h, kind: 'hill' };
+    } else if (best.h < LAND_Y) best = { h: LAND_Y, kind: 'land' };
+  }
+  return best;
+}
 const STEP = 1 / 120;
 const MAX_STEPS = 12;
 
@@ -150,6 +195,8 @@ class Plane {
   }
 
   get forward() { return forwardOf(this.yaw, this.pitch); }
+  // How high the plane's center sits above the ground when it's landed
+  get gear() { return this.craft.hover ? 0.75 : 1.0; }
   get invulnerable() { return this.safeT > 0 || this.rollT > 0; }
 }
 
@@ -175,7 +222,7 @@ export class AirGame {
     this.time = 0;
     this.result = null;
     this.nextId = 1;
-    this.held = this.planes.map(() => ({ missile: false, roll: 0 }));
+    this.held = this.planes.map(() => ({ missile: false, roll: 0, engine: false }));
   }
 
   get humans() { return this.planes.filter((p) => !p.cpu); }
@@ -222,6 +269,12 @@ export class AirGame {
     p.lastHitBy = null;
     p.warn = null;
     p.turnIn = 0;
+    p.engineOn = true;
+    p.spool = 1;             // 0 = engines stopped, 1 = full power
+    p.sink = 0;              // extra sinking while gliding (m/s)
+    p.landed = false;
+    p.status = null;         // a line for the HUD: ENGINE OFF, LANDED, REPAIRING...
+    p.agl = p.pos.y;         // height above whatever is below
   }
 
   // ---------------------------------------------------------------- loop
@@ -235,6 +288,7 @@ export class AirGame {
       if (s.cross) this.held[i].missile = true;
       if (s.slipL) this.held[i].roll = -1;
       if (s.slipR) this.held[i].roll = 1;
+      if (s.upper) this.held[i].engine = true;
     });
     this.acc = Math.min(this.acc + dt, STEP * MAX_STEPS);
     while (this.acc >= STEP) {
@@ -254,9 +308,10 @@ export class AirGame {
     if (p.cpu) return this.cpuControls(p, dt);
     const s = this.stateFor(p);
     const h = this.held[i];
-    const c = { turn: s.moveX || 0, pitch: s.moveY || 0, fire: !!s.fireHeld, boost: !!s.block, missile: h.missile, roll: h.roll };
+    const c = { turn: s.moveX || 0, pitch: s.moveY || 0, fire: !!s.fireHeld, boost: !!s.block, missile: h.missile, roll: h.roll, engine: h.engine };
     h.missile = false;
     h.roll = 0;
+    h.engine = false;
     return c;
   }
 
@@ -300,6 +355,14 @@ export class AirGame {
     const k = p.craft;
     p.safeT = Math.max(0, p.safeT - dt);
     p.rollCD = Math.max(0, p.rollCD - dt);
+    // Engines on / off
+    if (c.engine) {
+      p.engineOn = !p.engineOn;
+      this.emit('engine', { plane: p, on: p.engineOn });
+    }
+    p.spool = clamp(p.spool + (p.engineOn ? SPOOL_UP : -SPOOL_DOWN) * dt, 0, 1);
+    if (p.landed) { this.ground(p, c, dt); return; }
+
     if (c.roll && p.rollCD <= 0 && p.rollT <= 0) {
       p.rollT = ROLL_TIME;
       p.rollDir = c.roll;
@@ -317,9 +380,15 @@ export class AirGame {
       turn = clamp(-err * 2, -1, 1);
       p.warn = 'TURN BACK';
     }
-    // Too low: pull up. Too high: level off.
-    if (p.pos.y < FLOOR + 10) {
-      pitchIn = Math.max(pitchIn, (FLOOR + 10 - p.pos.y) / 6);
+    const below = groundAt(p.pos.x, p.pos.z);
+    p.agl = p.pos.y - below.h;
+    // Too low over the sea or a hill: pull up (only with the engines running;
+    // gliding, you're on your own). Over flat land you can come down and land.
+    // (People get a lower floor so they can come in low toward a runway.)
+    const powered = p.spool > 0.5;
+    const floor = p.cpu ? FLOOR + 10 : FLOOR;
+    if (p.agl < floor && (below.kind !== 'land' || p.cpu) && (powered || p.cpu)) {
+      pitchIn = Math.max(pitchIn, (floor - p.agl) / 4);
       p.warn = 'PULL UP';
     }
     if (p.pos.y > CEILING) pitchIn = Math.min(pitchIn, -(p.pos.y - CEILING) / 10);
@@ -327,6 +396,7 @@ export class AirGame {
     p.turnIn = turn;
     p.climbIn = pitchIn;
     p.yaw = wrap(p.yaw - turn * k.turn * dt);
+    const stall = !k.hover ? clamp(1 - p.speed / (this.cruise(p) * 0.55), 0, 1) : 0;
     if (k.hover) {
       // Quadcopter: the stick climbs and sinks; the nose just tips toward it.
       const tilt = pitchIn * 0.3;
@@ -335,30 +405,47 @@ export class AirGame {
       p.pitch = clamp(p.pitch + pitchIn * k.pitch * dt, -1.0, 1.0);
       // With the stick let go, the nose drifts back to level (easier to fly).
       if (Math.abs(pitchIn) < 0.1) p.pitch *= 1 - 0.6 * dt;
+      // Stalling: the nose drops
+      if (stall > 0) p.pitch = Math.max(-0.9, p.pitch - stall * 0.9 * dt);
     }
 
-    // Boost meter
-    p.boosting = !!c.boost && p.boost > 0.02 && !p.cpu;
+    // Boost meter (needs the engines)
+    p.boosting = !!c.boost && p.boost > 0.02 && !p.cpu && p.spool > 0.9;
     p.boost = clamp(p.boost + (p.boosting ? -0.4 : k.boostFill) * dt, 0, 1);
     const target = p.boosting ? k.boost : this.cruise(p);
-    p.speed += (target - p.speed) * (1 - Math.exp(-2 * dt));
+    const f = p.forward;
+    // Engines pull toward cruise speed; gliding, diving speeds you up and
+    // climbing slows you down, and the air slowly drags you back.
+    const engAcc = (target - p.speed) * 2;
+    const glideAcc = k.hover ? -p.speed * 0.5 : -GRAVITY * f.y * 1.2 - 0.04 * p.speed;
+    p.speed = clamp(p.speed + (engAcc * p.spool + glideAcc * (1 - p.spool)) * dt, 0, k.boost * 1.1);
+    // Sinking without power: planes glide down (faster when stalled); a
+    // quadcopter just drops.
+    const sinkWant = (1 - p.spool) * (k.hover ? 22 : 2.5 + 9 * stall);
+    p.sink += (sinkWant - p.sink) * (1 - Math.exp(-(k.hover ? 1.2 : 2) * dt));
 
     // Bank into turns; a barrel roll spins all the way round and slides sideways.
     const bank = turn * k.bank;
     if (p.rollT > 0) {
       p.rollT -= dt;
-      const k = 1 - p.rollT / ROLL_TIME;
-      p.roll = bank + p.rollDir * k * Math.PI * 2;
+      const kk = 1 - p.rollT / ROLL_TIME;
+      p.roll = bank + p.rollDir * kk * Math.PI * 2;
     } else {
       p.roll += (bank - p.roll) * (1 - Math.exp(-5 * dt));
     }
 
-    const f = p.forward;
     if (k.hover) {
       // Level flight forward, plus straight up or down from the stick.
-      p.vel = { x: Math.sin(p.yaw) * p.speed, y: pitchIn * k.climb, z: Math.cos(p.yaw) * p.speed };
+      p.vel = { x: Math.sin(p.yaw) * p.speed, y: pitchIn * k.climb * p.spool, z: Math.cos(p.yaw) * p.speed };
     } else {
       p.vel = { x: f.x * p.speed, y: f.y * p.speed, z: f.z * p.speed };
+    }
+    p.vel.y -= p.sink;
+    // Coming down over land with the engines on: ease the descent so a low,
+    // gentle approach turns into a landing (people, not CPUs).
+    if (!p.cpu && below.kind === 'land' && p.agl < 14 && p.vel.y < 0) {
+      const softest = -(2.5 + p.agl * 0.6);
+      if (powered) p.vel.y = Math.max(p.vel.y, softest);
     }
     if (p.rollT > 0) {
       // Slide to the side of the roll (right = (-cos yaw, 0, sin yaw))
@@ -369,7 +456,88 @@ export class AirGame {
     p.pos.x += p.vel.x * dt;
     p.pos.y += p.vel.y * dt;
     p.pos.z += p.vel.z * dt;
-    if (p.pos.y < 1.5) this.shotDown(p, p.lastHitBy, 'crash');
+
+    // Touching the ground: a gentle touchdown on flat land is a landing;
+    // anything else (the sea, a hill, too steep or upside down) is a crash.
+    const g = groundAt(p.pos.x, p.pos.z);
+    const bottom = p.pos.y - p.gear;
+    if (bottom <= g.h) {
+      const level = Math.abs(wrap(p.roll)) < 0.7 && p.pitch > -0.45;
+      if (g.kind === 'land' && p.vel.y > -LAND_MAX_SINK && level && p.rollT <= 0) this.touchDown(p, g);
+      else this.shotDown(p, p.lastHitBy, g.kind === 'sea' ? 'splash' : 'crash');
+    }
+    p.status = p.spool < 0.05 ? 'ENGINE OFF' : p.spool < 1 && p.engineOn ? 'ENGINE STARTING' : null;
+    if (p.status === 'ENGINE OFF' && stall > 0.3) p.warn = 'STALL';
+  }
+
+  touchDown(p, g) {
+    p.landed = true;
+    p.pos.y = g.h + p.gear;
+    p.pitch = 0;
+    p.roll = 0;
+    p.rollT = 0;
+    p.sink = 0;
+    p.vel.y = 0;
+    p.boosting = false;
+    this.emit('landed', { plane: p });
+  }
+
+  // Rolling along the ground: it brakes to a stop by itself. With the engines
+  // on, pull back on the stick (or hold boost) to speed down the runway, and
+  // you lift off once you're fast enough. Stop to repair.
+  ground(p, c, dt) {
+    const k = p.craft;
+    p.warn = null;
+    p.boosting = false;
+    p.boost = clamp(p.boost + k.boostFill * dt, 0, 1);
+    const pitchIn = clamp(c.pitch || 0, -1, 1);
+    const turn = clamp(c.turn || 0, -1, 1);
+    p.turnIn = turn;
+    p.climbIn = 0;
+    p.yaw = wrap(p.yaw - turn * k.turn * 0.7 * dt);
+    const cruise = this.cruise(p);
+    if (k.hover) {
+      // A quadcopter sits still and lifts straight off
+      p.speed = Math.max(0, p.speed - 20 * dt);
+      if (p.spool > 0.9 && pitchIn > 0.2) return this.takeOff(p, 0.2);
+    } else if (p.spool > 0.5 && (pitchIn > 0.2 || c.boost)) {
+      p.speed += (cruise - p.speed) * 0.9 * dt;
+      if (p.speed > cruise * 0.6 && pitchIn > 0.2) return this.takeOff(p, 0.25);
+    } else {
+      p.speed = Math.max(0, p.speed - (8 + p.speed * 0.4) * dt);   // brakes
+    }
+    const f = { x: Math.sin(p.yaw), z: Math.cos(p.yaw) };
+    p.vel = { x: f.x * p.speed, y: 0, z: f.z * p.speed };
+    p.pos.x += p.vel.x * dt;
+    p.pos.z += p.vel.z * dt;
+    p.pitch += (0 - p.pitch) * Math.min(1, 6 * dt);
+    p.roll += (0 - p.roll) * Math.min(1, 6 * dt);
+    const g = groundAt(p.pos.x, p.pos.z);
+    p.agl = p.pos.y - p.gear - g.h;
+    if (g.kind === 'hill') { this.shotDown(p, p.lastHitBy, 'crash'); return; }
+    if (g.kind === 'sea') {
+      // Rolled off the edge: fast enough and it flies, otherwise it's a splash.
+      p.landed = false;
+      if (p.speed < cruise * 0.45 && !k.hover) p.sink = 6;
+      this.emit('takeoff', { plane: p });
+      return;
+    }
+    // Stopped: repair and reload
+    const stopped = p.speed < 6;
+    if (stopped && p.hp < p.maxHp) {
+      p.hp = Math.min(p.maxHp, p.hp + REPAIR_RATE * dt);
+      if (p.hp >= p.maxHp) this.emit('repaired', { plane: p });
+    }
+    if (stopped) p.missileCD = Math.max(0, p.missileCD - dt * 2);
+    const rolling = p.spool > 0.5 && (pitchIn > 0.2 || c.boost) && !k.hover;
+    p.status = rolling ? 'TAKING OFF' : stopped && p.hp < p.maxHp ? 'REPAIRING' : stopped ? (p.spool < 0.5 ? 'LANDED · ENGINE OFF' : 'LANDED') : 'LANDED · BRAKING';
+  }
+
+  takeOff(p, pitch) {
+    p.landed = false;
+    p.pitch = pitch;
+    p.pos.y += 0.3;
+    this.emit('takeoff', { plane: p });
   }
 
   updateDead(p, dt) {
@@ -383,7 +551,7 @@ export class AirGame {
       p.pos.x += f.x * p.speed * dt;
       p.pos.y += f.y * p.speed * dt - 6 * dt;
       p.pos.z += f.z * p.speed * dt;
-      if (p.pos.y < 1 || p.deadT > 2.2) {
+      if (p.pos.y < groundAt(p.pos.x, p.pos.z).h + 1 || p.deadT > 2.2) {
         p.exploded = true;
         this.emit('explode', { plane: p, at: { ...p.pos } });
       }
@@ -533,9 +701,10 @@ export class AirGame {
     q.alive = false;
     q.hp = 0;
     q.deadT = 0;
-    q.exploded = how === 'crash';
+    q.exploded = how === 'crash' || how === 'splash';
+    q.landed = false;
     q.deaths++;
-    if (how === 'crash') this.emit('explode', { plane: q, at: { ...q.pos } });
+    if (q.exploded) this.emit('explode', { plane: q, at: { ...q.pos }, splash: how === 'splash' });
     const team = 1 - q.team; // every plane lost is a point for the other side
     if (this.phase === 'fight') {
       this.score[team]++;

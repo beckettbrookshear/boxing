@@ -15,9 +15,13 @@ import { AirDesigner, loadDesign } from './airdesign.js';
 import { DungeonGame } from './game/dungeon.js';
 import { DungeonScene } from './render/dungeon.js';
 import { DungeonUI } from './dungeonui.js';
+import { ArmyGame, GUNS, GUN_IDS } from './game/army.js';
+import { ArmyScene } from './render/army.js';
+import { ArmyUI } from './armyui.js';
 
-// Three games in one: Boxing (the fighting game), Airplanes (a dogfight) and
-// Dungeon (a dungeon crawl, 1 player or 2 players together). Boxing and Airplanes
+// Four games in one: Boxing (the fighting game), Airplanes (a dogfight),
+// Dungeon (a dungeon crawl, 1 player or 2 players together) and Army (you're
+// the sniper for an army of CPU soldiers, 1 player). Boxing and Airplanes
 // have the same three modes, and every CPU opponent is set to extremely easy.
 const MODES = ['1vCPU', '1v1', '2vCPU'];
 const MODE_LABELS = { '1vCPU': '1 Player vs CPU', '1v1': '2 Players: Versus', '2vCPU': '2 Players vs CPUs' };
@@ -80,6 +84,8 @@ if (!['platform', 'barrier'].includes(settings.arena)) settings.arena = 'platfor
 if (!['crew', 'boss'].includes(settings.foes)) settings.foes = 'crew';
 // Dungeon: 1 hero, or 2 heroes playing together.
 if (![1, 2].includes(settings.dgPlayers)) settings.dgPlayers = 1;
+// Army: which of the four guns you start with.
+if (!GUNS[settings.armyGun]) settings.armyGun = 'classic';
 const saveSettings = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 const cycle = (arr, cur, d) => arr[(arr.indexOf(cur) + d + arr.length) % arr.length];
 // -1 is your custom fighter; 0..n are the roster.
@@ -104,8 +110,8 @@ if (!RENDERERS[settings.graphics] || (settings.graphicsRev || 0) < 2) {
 // screen: which screen is showing. menu: on the title screen, 'pick' (choose a
 // game) or that game's menu ('boxing' / 'air'). match: the boxing match (or the
 // title demo). air / sky: the airplane game and its scene (or the menu's demo).
-// dungeon / dscene: the same for the Dungeon game.
-const app = { screen: 'title', menu: 'pick', match: null, mode: '1vCPU', cams: { 1: 'fight', 2: 'side' }, resultT: 0, air: null, sky: null, dungeon: null, dscene: null };
+// dungeon / dscene: the same for the Dungeon game; army / ascene for Army.
+const app = { screen: 'title', menu: 'pick', match: null, mode: '1vCPU', cams: { 1: 'fight', 2: 'side' }, resultT: 0, air: null, sky: null, dungeon: null, dscene: null, army: null, ascene: null };
 Object.defineProperty(app, 'camMode', {
   get() { return this.cams[app.mode === '1vCPU' ? 1 : 2]; },
   set(v) { this.cams[app.mode === '1vCPU' ? 1 : 2] = v; },
@@ -150,6 +156,11 @@ function createRenderer() {
     if (app.dscene) app.dscene.dispose();
     app.dscene = new DungeonScene(renderer, app.dungeon);
     if (!app.dungeon.demo) dungeonUI.start(app.dungeon, app.dscene);
+  }
+  if (app.army) {
+    if (app.ascene) app.ascene.dispose();
+    app.ascene = new ArmyScene(renderer, app.army);
+    if (!app.army.demo) armyUI.start(app.army, app.ascene);
   }
 }
 
@@ -408,6 +419,7 @@ function setAir(game) {
 function startAir() {
   sound.unlock();
   ui.clearBanner();
+  setArmy(null);
   app.mode = settings.mode;
   const { names, pilots } = airPilots();
   app.airNames = names;
@@ -445,6 +457,7 @@ function startDungeon() {
   sound.unlock();
   ui.clearBanner();
   setAir(null);
+  setArmy(null);
   app.match = null;
   app.mode = settings.dgPlayers === 2 ? '1v1' : '1vCPU'; // who plays on what (input slots)
   const game = new DungeonGame({ players: settings.dgPlayers, input });
@@ -459,6 +472,45 @@ function startDungeon() {
 // Background for the Dungeon menu: a CPU hero fighting through the rooms.
 function dungeonDemo() {
   setDungeon(new DungeonGame({ demo: true }));
+}
+
+// ================================================================== ARMY
+const nextGun = () => cycle(GUN_IDS, settings.armyGun, 1);
+const armyUI = new ArmyUI({
+  ui, sound, input,
+  actions: {
+    pause: () => { if (app.screen === 'army') goto('armyPause'); },
+    resume: () => goto('army'), retry: () => startArmy(), quit: () => toMenu('army'),
+    peekGun: nextGun,
+    nextGun: () => { settings.armyGun = nextGun(); saveSettings(); startArmy(); },
+  },
+});
+
+function setArmy(game) {
+  if (app.ascene) app.ascene.dispose();
+  app.army = game;
+  app.ascene = game ? new ArmyScene(renderer, game) : null;
+}
+
+function startArmy() {
+  sound.unlock();
+  ui.clearBanner();
+  setAir(null);
+  setDungeon(null);
+  app.match = null;
+  app.mode = '1vCPU';
+  const game = new ArmyGame({ input, mouse: armyUI.mouse, gun: settings.armyGun });
+  game.on((e, g) => armyUI.onEvent(e, g));
+  setArmy(game);
+  armyUI.start(game, app.ascene);
+  app.resultT = 3;
+  goto('army');
+  ui.flash('BATTLE STATIONS', 'Snipe the red army and protect your base!', 2400, 'fight');
+}
+
+// Background for the Army menu: a CPU sniper covering the blue army.
+function armyDemo() {
+  setArmy(new ArmyGame({ demo: true, gun: settings.armyGun }));
 }
 
 // ================================================================== MENUS
@@ -499,6 +551,7 @@ const MENUS = {
       { label: '🥊 Boxing', action: () => openMenu('boxing') },
       { label: '✈️ Airplanes', action: () => openMenu('air') },
       { label: '⚔️ Dungeon', action: () => openMenu('dungeon') },
+      { label: '🎯 Army', action: () => openMenu('army') },
       { label: 'Controls', action: () => goto('controls') },
       // Embedded views (like VS Code's Simple Browser) don't allow fullscreen.
       ...(document.fullscreenEnabled ? [{ label: 'Toggle Fullscreen', action: toggleFullscreen }] : []),
@@ -561,6 +614,17 @@ const MENUS = {
       backItem,
     ],
   },
+  army: {
+    heading: '🎯 ARMY',
+    items: [
+      { label: 'Start Battle', action: startArmy },
+      { label: () => `Gun: ${GUNS[settings.armyGun].icon} ${GUNS[settings.armyGun].name} <small>${GUNS[settings.armyGun].desc}</small>`,
+        left: () => { settings.armyGun = cycle(GUN_IDS, settings.armyGun, -1); saveSettings(); },
+        right: () => { settings.armyGun = cycle(GUN_IDS, settings.armyGun, 1); saveSettings(); } },
+      { label: '<small>You\'re the sniper for the blue army · 5 waves · switch guns any time with LB / RB</small>' },
+      backItem,
+    ],
+  },
 };
 const titleMenu = new Menu(document.getElementById('title-menu'), [], { onBack: () => { if (app.menu !== 'pick') openMenu('pick'); } });
 const visibleItems = () => MENUS[app.menu].items.filter((it) => !it.show || it.show());
@@ -583,9 +647,11 @@ function openMenu(which) {
   // The Airplanes and Dungeon menus show their game behind them; the others show a boxing demo.
   if (which !== 'air' && was === 'air') setAir(null);
   if (which !== 'dungeon' && was === 'dungeon') setDungeon(null);
+  if (which !== 'army' && was === 'army') setArmy(null);
   syncTier();
   if (which === 'air' && !app.air) airDemo();
   if (which === 'dungeon' && !app.dungeon) dungeonDemo();
+  if (which === 'army' && !app.army) armyDemo();
 }
 
 const pauseMenu = new Menu(document.getElementById('pause-menu'), [
@@ -736,15 +802,18 @@ function goto(screen) {
   syncTier();
   ui.show({ title: 'title', controls: 'controls', create: 'create', paused: 'pause', result: 'result', fight: 'none',
     air: 'none', airPause: 'air-pause', airResult: 'air-result', airDesign: 'air-design',
-    dungeon: 'none', dungeonPause: 'dg-pause', dungeonResult: 'dg-result' }[screen]);
+    dungeon: 'none', dungeonPause: 'dg-pause', dungeonResult: 'dg-result',
+    army: 'none', armyPause: 'ar-pause', armyResult: 'ar-result' }[screen]);
   ui.showHud(screen === 'fight' || screen === 'paused');
   airUI.show(screen);
   dungeonUI.show(screen);
+  armyUI.show(screen);
   if (screen === 'airDesign') { ui.clearBanner(); airDesigner.open(); }
   if (screen === 'create') {
     ui.clearBanner();
     setAir(null);
     setDungeon(null);
+    setArmy(null);
     startPreview();
     createMenu.index = 0;
     createMenu.render();
@@ -763,6 +832,7 @@ function startFight() {
   sound.unlock();
   setAir(null);
   setDungeon(null);
+  setArmy(null);
   app.mode = settings.mode;
   app.match = makeMatch(false);
   app.resultT = 0;
@@ -778,6 +848,7 @@ function toMenu(which = 'pick') {
   app.mode = '1vCPU';
   setAir(null);
   setDungeon(null);
+  setArmy(null);
   app.match = makeMatch(true);
   goto('title');
   openMenu(which);
@@ -803,7 +874,7 @@ function frame(now) {
   const s = input.poll(dt);
   if (s.anyPress) sound.unlock();
   // With 2 players set up, show who plays on what (it changes as controllers connect).
-  const playing = app.screen === 'fight' || (app.screen.startsWith('air') && app.screen !== 'airDesign') || app.screen.startsWith('dungeon');
+  const playing = app.screen === 'fight' || (app.screen.startsWith('air') && app.screen !== 'airDesign') || app.screen.startsWith('dungeon') || app.screen.startsWith('army');
   const showSlots = (playing && app.mode !== '1vCPU') || (twoHumans() && (app.screen === 'title' || app.screen === 'controls'));
   const padKey = input.padName + (input.gamepadBlocked ? '#blocked' : '') + (showSlots ? input.slotSummary : '');
   if (padShown !== padKey) { padShown = padKey; ui.setPad(input.padName, input.gamepadBlocked, showSlots ? input.slots.map((x) => x.label) : null); }
@@ -819,6 +890,10 @@ function frame(now) {
         app.dungeon.update(dt);
         // Start the demo over when it finishes or gets stuck
         if (app.dungeon.phase !== 'play' || app.dungeon.time > 240) dungeonDemo();
+      } else if (app.army) {
+        app.army.update(dt);
+        // Start the demo battle over when it's decided or has gone on a while
+        if (app.army.over || app.army.time > 240) armyDemo();
       } else if (m) {
         m.update(dt);
         if (m.phase === 'over' && m.phaseT > 4) app.match = makeMatch(true);
@@ -826,7 +901,7 @@ function frame(now) {
       break;
     case 'controls':
       if (s.back || s.confirm) goto('title');
-      if (app.air) app.air.update(dt); else if (app.dungeon) app.dungeon.update(dt); else m.update(dt);
+      if (app.air) app.air.update(dt); else if (app.dungeon) app.dungeon.update(dt); else if (app.army) app.army.update(dt); else m.update(dt);
       break;
     case 'create':
       if (app.editing) {
@@ -896,6 +971,22 @@ function frame(now) {
       dungeonUI.resultMenu.handle(s);
       if (app.dungeon) app.dungeon.update(dt);
       break;
+    case 'army':
+      if (s.pause || s.disconnected) { goto('armyPause'); break; }
+      app.army.update(dt);
+      if (app.army.over) {
+        app.resultT -= dt;
+        if (app.resultT <= 0) { armyUI.showResult(app.army); goto('armyResult'); }
+      }
+      break;
+    case 'armyPause':
+      if (s.pause) { goto('army'); break; }
+      armyUI.pauseMenu.handle(s);
+      break;
+    case 'armyResult':
+      armyUI.resultMenu.handle(s);
+      if (app.army) app.army.update(dt);
+      break;
   }
 
   if (app.sky) {
@@ -906,6 +997,11 @@ function frame(now) {
   if (app.dscene) {
     app.dscene.render(app.screen === 'dungeonPause' ? 0 : dt);
     if (app.screen === 'dungeon' || app.screen === 'dungeonPause') dungeonUI.update(dt);
+    return;
+  }
+  if (app.ascene) {
+    app.ascene.render(app.screen === 'armyPause' ? 0 : dt);
+    if (app.screen === 'army' || app.screen === 'armyPause') armyUI.update(app.screen === 'armyPause' ? 0 : dt);
     return;
   }
   const mode = app.screen === 'title' || app.screen === 'controls' ? 'orbit' : app.screen === 'create' ? 'side' : app.camMode;
@@ -926,6 +1022,7 @@ function updateFocusOverlay() {
     if (!has && app.screen === 'fight') goto('paused');
     if (!has && app.screen === 'air') goto('airPause');
     if (!has && app.screen === 'dungeon') goto('dungeonPause');
+    if (!has && app.screen === 'army') goto('armyPause');
   }
 }
 focusEl.addEventListener('pointerdown', () => { window.focus(); focusEl.classList.add('hidden'); });
@@ -937,10 +1034,12 @@ const startMenu = new URLSearchParams(location.search).get('menu');
 toMenu(MENUS[startMenu] ? startMenu : 'pick');
 // Dev shortcut: index.html?autostart jumps straight in. Values: (none) boxing vs CPU,
 // 2 = boxing versus, team = boxing 2 vs CPUs, air / air2 / airteam = the same for planes,
-// dungeon / dungeon2 = the dungeon with 1 or 2 heroes.
+// dungeon / dungeon2 = the dungeon with 1 or 2 heroes, army = the Army game.
 // The mode applies to this visit only (not saved).
 const auto = new URLSearchParams(location.search).get('autostart');
-if (auto !== null && auto.startsWith('dungeon')) {
+if (auto === 'army') {
+  startArmy();
+} else if (auto !== null && auto.startsWith('dungeon')) {
   settings.dgPlayers = auto === 'dungeon2' ? 2 : 1;
   startDungeon();
 } else if (auto !== null) {

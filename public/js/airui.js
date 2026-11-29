@@ -23,6 +23,8 @@ const CSS = `
 #air-hud .card .msl { font-size: clamp(12px, 1.4vw, 20px); margin-top: 0.6vh; }
 #air-hud .card .msl.ready { color: var(--gold, #ffd23f); }
 #air-hud .card .kd { font-size: clamp(12px, 1.4vw, 20px); color: #fff; opacity: 0.85; }
+#air-hud .card .fly { font-size: clamp(12px, 1.4vw, 20px); color: #fff; opacity: 0.9; }
+#air-hud .card .state { font-size: clamp(13px, 1.6vw, 24px); color: var(--gold, #ffd23f); font-style: italic; }
 #air-hud .cross { position: absolute; width: 34px; height: 34px; margin: -17px 0 0 -17px; border: 3px solid #fffc; border-radius: 50%; box-shadow: 0 0 4px #000; }
 #air-hud .cross::after { content: ''; position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px; background: #fff; }
 #air-hud .lock { position: absolute; width: 54px; height: 54px; margin: -27px 0 0 -27px; border: 3px solid #ff3b2f; box-shadow: 0 0 8px #ff3b2f; }
@@ -96,7 +98,7 @@ export class AirUI {
         <div class="card"><div class="who"></div>
           <div class="bar hp"><div class="fill"></div></div>
           <div class="bar boost"><div class="fill"></div></div>
-          <div class="msl"></div><div class="kd"></div></div>
+          <div class="msl"></div><div class="fly"></div><div class="state hidden"></div><div class="kd"></div></div>
       </div>`).join('')}`;
     this.q = (sel) => this.hud.querySelector(sel);
     this.pilots = [...this.hud.querySelectorAll('.pilot')];
@@ -128,6 +130,11 @@ export class AirUI {
       msl.textContent = ready ? '🚀 Missile ready (B / K)' : `🚀 Reloading ${p.missileCD.toFixed(1)}s`;
       msl.classList.toggle('ready', ready);
       $('.kd').textContent = `Shot down: ${p.kills} · Lost: ${p.deaths}`;
+      // Height and speed (for landing), and what the engines / wheels are doing
+      $('.fly').textContent = `Height ${Math.max(0, Math.round(p.agl ?? p.pos.y))} m · Speed ${Math.round(p.speed * 3.6)} km/h · ${p.spool > 0.05 ? '🔥' : '💤'} Engines: Y / I`;
+      const st = $('.state');
+      st.classList.toggle('hidden', !p.alive || !p.status);
+      if (p.status) st.textContent = p.status === 'ENGINE OFF' ? 'ENGINE OFF · gliding (Y / I to restart)' : p.status === 'TAKING OFF' ? 'TAKING OFF · keep pulling up' : p.status === 'LANDED' ? (p.craft.hover ? 'LANDED · stick up to lift off' : 'LANDED · pull back to take off') : p.status;
 
       const down = $('.down');
       down.classList.toggle('hidden', p.alive);
@@ -196,6 +203,16 @@ export class AirUI {
         break;
       case 'evaded': if (mine(e.plane)) ui.popup('EVADED!', humans.indexOf(e.plane) === 1 ? 1 : 0); break;
       case 'roll': if (mine(e.plane)) sound.whoosh(); break;
+      case 'engine':
+        if (!mine(e.plane)) break;
+        ui.popup(e.on ? 'ENGINES ON' : 'ENGINES OFF', humans.indexOf(e.plane) === 1 ? 1 : 0);
+        sound.tone({ freq: e.on ? 80 : 220, endFreq: e.on ? 220 : 60, dur: e.on ? 1.2 : 0.6, gain: 0.12, type: 'sawtooth' });
+        break;
+      case 'landed':
+        if (mine(e.plane)) { ui.popup('LANDED!', humans.indexOf(e.plane) === 1 ? 1 : 0); sound.noiseBurst({ freq: 200, q: 0.5, dur: 0.3, gain: 0.3, type: 'lowpass' }); feel(e.plane, 0.4, 0.3, 150); }
+        break;
+      case 'takeoff': if (mine(e.plane) && !e.plane.landed) ui.popup('TAKE OFF!', humans.indexOf(e.plane) === 1 ? 1 : 0); break;
+      case 'repaired': if (mine(e.plane)) { ui.popup('REPAIRED!', humans.indexOf(e.plane) === 1 ? 1 : 0); sound.powerReady(); } break;
       case 'hit':
         if (mine(e.plane)) { sound.punch(0.4); feel(e.plane, e.how === 'missile' ? 1 : 0.25, 0.6, e.how === 'missile' ? 350 : 60); }
         else if (mine(e.by)) sound.tone({ freq: 1400, endFreq: 1200, dur: 0.05, gain: 0.08, type: 'square' });
@@ -205,7 +222,7 @@ export class AirUI {
         sound.noiseBurst({ freq: 120, q: 0.4, dur: e.type === 'explode' ? 1.1 : 0.5, gain: e.type === 'explode' ? 0.9 : 0.4, type: 'lowpass' });
         break;
       case 'down':
-        if (mine(e.plane)) { ui.popup('SHOT DOWN!', humans.indexOf(e.plane) === 1 ? 1 : 0, 'counter'); feel(e.plane, 1, 1, 500); }
+        if (mine(e.plane)) { ui.popup(e.how === 'splash' ? 'SPLASH!' : e.how === 'crash' ? 'CRASHED!' : 'SHOT DOWN!', humans.indexOf(e.plane) === 1 ? 1 : 0, 'counter'); feel(e.plane, 1, 1, 500); }
         if (mine(e.by)) { ui.popup(`${e.plane.name.toUpperCase()} DOWN!`, humans.indexOf(e.by) === 1 ? 1 : 0, 'counter'); sound.cheer(0.8); feel(e.by, 0.3, 0.6, 150); }
         break;
       case 'tenSeconds': ui.popup('10 SECONDS', 2); break;
