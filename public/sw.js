@@ -10,9 +10,9 @@ const ADDONS = [
 ].map((f) => `./vendor/addons/${f}`);
 const FILES = [
   './', './index.html', './css/style.css', './manifest.webmanifest',
-  './js/main.js', './js/input.js', './js/audio.js', './js/ui.js', './js/airui.js', './js/dungeonui.js', './js/armyui.js',
-  './js/game/fighter.js', './js/game/match.js', './js/game/controllers.js', './js/game/powers.js', './js/game/air.js', './js/game/dungeon.js', './js/game/army.js',
-  './js/render/blocky.js', './js/render/smooth.js', './js/render/hd.js', './js/render/knockdown.js', './js/render/sky.js', './js/render/dungeon.js', './js/render/army.js',
+  './js/main.js', './js/input.js', './js/audio.js', './js/ui.js', './js/airui.js', './js/dungeonui.js',
+  './js/game/fighter.js', './js/game/match.js', './js/game/controllers.js', './js/game/powers.js', './js/game/air.js', './js/game/dungeon.js',
+  './js/render/blocky.js', './js/render/smooth.js', './js/render/hd.js', './js/render/knockdown.js', './js/render/sky.js', './js/render/dungeon.js',
   './vendor/three.module.js', ...ADDONS,
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',
 ];
