@@ -13,6 +13,10 @@
 //    still to repair, then switch the engines back on and pull up to take off.
 //    The sea works too, like a seaplane: touch down gently to float, taxi
 //    around, and speed up to take off again. Diving in steeply is still a splash.
+//  - The Rocket lands like a real booster: switch the engines off and it flips
+//    tail-down, drops, then slows on its landing thrusters (stick up = slower,
+//    stick down = faster, boost = drift forward) and stands on its legs. Engines
+//    back on and stick up to launch straight up again.
 //
 // Axes: y is up, the sea is at y = 0. A plane's heading is yaw (0 = +z) and its
 // nose angle is pitch (+ = climbing).
@@ -26,6 +30,8 @@ const SPOOL_UP = 0.6, SPOOL_DOWN = 1.6;   // engines start in ~1.7 s and stop in
 const LAND_MAX_SINK = 11;        // touching ground faster than this (m/s down) is a crash
 const REPAIR_RATE = 14;          // health per second while stopped on the ground
 const WATER_REPAIR = 0.5;        // ...and this fraction of it while floating on the sea
+const ROCKET_LEGS = 3.6;         // a standing rocket's center is this high above its feet
+const BURN_HEIGHT = 35;          // below this a descending rocket fires its landing thrusters
 const FLOAT = 0.45;              // on the water, the plane sits this fraction of its gear height up (hull in the water)
 
 // Islands (shared with the renderer). Flat ground at LAND_Y with a hill on it;
@@ -96,7 +102,7 @@ export const CRAFTS = {
   },
   rocket: {
     label: 'Rocket', desc: 'Blazing fast and tough, but turns wide. Can outrun missiles.',
-    speed: 56, boost: 90, turn: 0.85, pitch: 0.8, hp: 120, hitR: 2.4, bank: 0.5, boostFill: 0.26,
+    speed: 56, boost: 90, turn: 0.85, pitch: 0.8, hp: 120, hitR: 2.4, bank: 0.5, boostFill: 0.26, vland: true,
   },
 };
 export const CRAFT_IDS = Object.keys(CRAFTS);
@@ -200,7 +206,8 @@ class Plane {
 
   get forward() { return forwardOf(this.yaw, this.pitch); }
   // How high the plane's center sits above the ground when it's landed
-  get gear() { return this.craft.hover ? 0.75 : 1.0; }
+  // (a rocket standing on its tail sits on its long landing legs).
+  get gear() { return this.craft.hover ? 0.75 : this.upright > 0.5 ? ROCKET_LEGS : 1.0; }
   get invulnerable() { return this.safeT > 0 || this.rollT > 0; }
 }
 
@@ -278,6 +285,7 @@ export class AirGame {
     p.sink = 0;              // extra sinking while gliding (m/s)
     p.landed = false;
     p.onWater = false;
+    p.upright = 0;           // rocket only: 0 = flying nose-first, 1 = standing on its tail
     p.status = null;         // a line for the HUD: ENGINE OFF, LANDED, REPAIRING...
     p.agl = p.pos.y;         // height above whatever is below
   }
@@ -367,6 +375,18 @@ export class AirGame {
     }
     p.spool = clamp(p.spool + (p.engineOn ? SPOOL_UP : -SPOOL_DOWN) * dt, 0, 1);
     if (p.landed) { this.ground(p, c, dt); return; }
+    // Rocket (people only): engines off = tail-down landing descent. Engines back
+    // on while standing up = launch straight up once they've spooled up.
+    if (k.vland && !p.cpu) {
+      if (!p.engineOn || (p.upright > 0.5 && p.spool < 0.7)) { this.rocketDescent(p, c, dt); return; }
+      if (p.upright > 0.5) {
+        p.pitch = 0.95;
+        p.speed = Math.max(p.speed, this.cruise(p) * 0.5);
+        p.upright = 0.49;
+        this.emit('launch', { plane: p });
+      }
+      p.upright = Math.max(0, p.upright - 1.2 * dt);   // tips over into normal flight
+    }
 
     if (c.roll && p.rollCD <= 0 && p.rollT <= 0) {
       p.rollT = ROLL_TIME;
@@ -479,6 +499,49 @@ export class AirGame {
     if (p.status === 'ENGINE OFF' && stall > 0.3) p.warn = 'STALL';
   }
 
+  // Rocket landing: flip tail-down, fall, then fire the landing thrusters near
+  // the ground. Turn to face where you want to go; boost drifts you forward.
+  rocketDescent(p, c, dt) {
+    const k = p.craft;
+    if (p.upright === 0) { p.sink = Math.max(0, -p.vel.y); this.emit('flip', { plane: p }); }
+    p.warn = null;
+    p.boosting = false;
+    p.rollT = 0;
+    p.boost = clamp(p.boost + k.boostFill * dt, 0, 1);
+    const turn = clamp(c.turn || 0, -1, 1), stick = clamp(c.pitch || 0, -1, 1);
+    p.turnIn = turn;
+    p.climbIn = stick;
+    p.yaw = wrap(p.yaw - turn * 1.6 * dt);
+    p.upright = Math.min(1, p.upright + 1.4 * dt);          // flips over in about 0.7 s
+    p.pitch += (0 - p.pitch) * Math.min(1, 4 * dt);
+    p.roll += (0 - p.roll) * Math.min(1, 5 * dt);
+    // Sideways speed bleeds off; holding boost drifts slowly toward the nose side.
+    const drift = c.boost ? 9 : 0;
+    p.speed += (drift - p.speed) * Math.min(1, 2.2 * dt);
+    if (Math.hypot(p.pos.x, p.pos.z) > ARENA_R) p.speed = Math.max(0, p.speed - 20 * dt);
+    const below = groundAt(p.pos.x, p.pos.z);
+    p.agl = p.pos.y - below.h - ROCKET_LEGS;
+    const burning = p.agl < BURN_HEIGHT;
+    // How fast it comes down: falling high up, then the thrusters slow it.
+    // Stick up = gentler, stick down = quicker (all of them slower than a crash).
+    const want = burning ? 6 - stick * 3.5 : 22 - stick * 8;
+    p.sink += (want - p.sink) * (1 - Math.exp(-(burning ? 2.8 : 1.5) * dt));
+    p.vel = { x: Math.sin(p.yaw) * p.speed, y: -p.sink, z: Math.cos(p.yaw) * p.speed };
+    p.pos.x += p.vel.x * dt;
+    p.pos.y += p.vel.y * dt;
+    p.pos.z += p.vel.z * dt;
+    p.burning = burning;
+    if (burning && below.kind === 'hill') p.warn = 'NOT ON THE HILL';
+    else if (burning && p.sink > 9) p.warn = 'TOO FAST';
+    p.status = burning ? 'LANDING BURN' : 'TAIL DOWN · falling';
+    const g = groundAt(p.pos.x, p.pos.z);
+    if (p.pos.y - p.gear * (g.kind === 'sea' ? FLOAT : 1) <= g.h) {
+      p.burning = false;
+      if (g.kind !== 'hill' && p.sink < LAND_MAX_SINK && p.upright > 0.85) this.touchDown(p, g);
+      else this.shotDown(p, p.lastHitBy, g.kind === 'sea' ? 'splash' : 'crash');
+    }
+  }
+
   touchDown(p, g) {
     p.landed = true;
     p.onWater = g.kind === 'sea';
@@ -506,10 +569,11 @@ export class AirGame {
     p.climbIn = 0;
     p.yaw = wrap(p.yaw - turn * k.turn * 0.7 * dt);
     const cruise = this.cruise(p);
-    if (k.hover) {
-      // A quadcopter sits still and lifts straight off
+    const standing = p.upright > 0.5;
+    if (k.hover || standing) {
+      // A quadcopter (or a rocket on its legs) sits still and lifts straight off
       p.speed = Math.max(0, p.speed - 20 * dt);
-      if (p.spool > 0.9 && pitchIn > 0.2) return this.takeOff(p, 0.2);
+      if (p.spool > 0.9 && pitchIn > 0.2) return this.takeOff(p, k.hover ? 0.2 : 0.95);
     } else if (p.spool > 0.5 && (pitchIn > 0.2 || c.boost)) {
       // The water drags, so a take-off run on the sea takes a little longer.
       p.speed += (cruise - p.speed) * (p.onWater ? 0.75 : 0.9) * dt;
@@ -547,7 +611,7 @@ export class AirGame {
       if (p.hp >= p.maxHp) this.emit('repaired', { plane: p });
     }
     if (stopped) p.missileCD = Math.max(0, p.missileCD - dt * 2);
-    const rolling = p.spool > 0.5 && (pitchIn > 0.2 || c.boost) && !k.hover;
+    const rolling = p.spool > 0.5 && (pitchIn > 0.2 || c.boost) && !k.hover && !standing;
     if (p.onWater) {
       p.status = rolling ? 'TAKING OFF' : stopped && p.hp < p.maxHp ? 'FLOATING · REPAIRING' : p.spool < 0.5 ? 'ON THE WATER · ENGINE OFF' : stopped ? 'ON THE WATER' : 'ON THE WATER · TAXIING';
     } else {

@@ -230,6 +230,11 @@ A dogfight over the sea between two teams of blocky aircraft.
   (or hold boost) to speed down the ground, then keep pulling up. Each team has a home island with
   a runway, a hangar and a tower. Hitting a hill, or the ground or sea too steeply, is a crash.
   The bottom-left of the screen shows your height and speed to help you land.
+- **Rocket landing:** the Rocket lands like a real booster. Switch the engines off and it flips
+  tail-down and drops, then fires its landing thrusters for the last 35 m and sets down upright on
+  four legs, on an island or the sea. Stick up comes down slower, stick down faster, and boost drifts
+  you forward to pick a spot. Coming down on a hill is a crash. To launch, switch the engines back
+  on and push the stick up: it blasts straight up and tips over into normal flight.
 - **Water landing:** the sea works like a seaplane runway. Come down low and gentle over the water
   for a **SPLASHDOWN** and you float. With the engines on you taxi slowly (steer with the stick);
   pull back or hold boost to speed up across the water and take off (it takes a little longer

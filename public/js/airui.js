@@ -134,7 +134,7 @@ export class AirUI {
       $('.fly').textContent = `Height ${Math.max(0, Math.round(p.agl ?? p.pos.y))} m · Speed ${Math.round(p.speed * 3.6)} km/h · ${p.spool > 0.05 ? '🔥' : '💤'} Engines: Y / I`;
       const st = $('.state');
       st.classList.toggle('hidden', !p.alive || !p.status);
-      if (p.status) st.textContent = p.status === 'ENGINE OFF' ? 'ENGINE OFF · gliding (Y / I to restart)' : p.status === 'TAKING OFF' ? 'TAKING OFF · keep pulling up' : p.status === 'LANDED' ? (p.craft.hover ? 'LANDED · stick up to lift off' : 'LANDED · pull back to take off') : p.status;
+      if (p.status) st.textContent = p.status === 'ENGINE OFF' ? 'ENGINE OFF · gliding (Y / I to restart)' : p.status === 'TAKING OFF' ? 'TAKING OFF · keep pulling up' : p.status === 'LANDING BURN' ? 'LANDING BURN · stick up to slow down' : p.status === 'LANDED' ? (p.craft.hover || p.upright > 0.5 ? 'LANDED · stick up to lift off' : 'LANDED · pull back to take off') : p.status;
 
       const down = $('.down');
       down.classList.toggle('hidden', p.alive);
@@ -215,6 +215,7 @@ export class AirUI {
           feel(e.plane, 0.4, 0.3, e.water ? 300 : 150);
         }
         break;
+      case 'flip': if (mine(e.plane)) ui.popup('TAIL DOWN · LANDING', humans.indexOf(e.plane) === 1 ? 1 : 0); break;
       case 'takeoff': if (mine(e.plane) && !e.plane.landed) ui.popup('TAKE OFF!', humans.indexOf(e.plane) === 1 ? 1 : 0); break;
       case 'repaired': if (mine(e.plane)) { ui.popup('REPAIRED!', humans.indexOf(e.plane) === 1 ? 1 : 0); sound.powerReady(); } break;
       case 'hit':

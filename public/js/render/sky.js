@@ -403,6 +403,30 @@ export class SkyScene {
     gear.visible = false;
     m.root.add(gear);
     m.gear = gear;
+    if (p.craft.vland) m.legs = this.addLegs(m, strut);
+  }
+
+  // Rocket landing legs: four struts splayed out from the tail, folded away
+  // (hidden) in flight and out whenever the rocket stands on its tail.
+  addLegs(m, strut) {
+    const legs = new THREE.Group();
+    const pad = new THREE.MeshStandardMaterial({ color: 0x2a2d33, roughness: 0.7 });
+    const len = Math.hypot(1.1, 2.2);
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2;
+      const arm = new THREE.Group();
+      arm.rotation.z = a;
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, len), strut);
+      leg.position.set(1.25, 0, -2.5);
+      leg.rotation.y = -Math.atan2(1.1, 2.2);
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.1), pad);
+      foot.position.set(1.8, 0, -3.6);
+      arm.add(leg, foot);
+      legs.add(arm);
+    }
+    legs.visible = false;
+    m.root.add(legs);
+    return legs;
   }
 
   explosion(at, big = true) {
@@ -476,7 +500,10 @@ export class SkyScene {
       m.root.position.set(p.pos.x, p.pos.y, p.pos.z);
       // Nose is +z, so pitching up is a negative x rotation; +z rotation lifts the
       // left wing (+x), which is a bank to the right.
-      m.root.rotation.set(-p.pitch, p.yaw, p.roll);
+      // A landing rocket swings its nose up to stand on its tail.
+      const up = p.alive ? p.upright || 0 : 0;
+      const pitch = p.pitch + (Math.PI / 2 - p.pitch) * up;
+      m.root.rotation.set(-pitch, p.yaw, p.roll * (1 - up));
       if (m.jetFlames) {
         // Afterburners: short glow when cruising, long and flickering while boosting
         // (they shrink away when the engines are off)
@@ -485,19 +512,22 @@ export class SkyScene {
       }
       if (m.rotors) m.rotors.forEach((r, k) => { r.rotation.y += dt * (k % 3 ? -45 : 45) * p.spool; });
       // Wheels down when close to the ground or landed
-      if (m.gear) m.gear.visible = p.alive && (p.landed || (p.agl < 25 && p.speed < 70));
+      if (m.gear) m.gear.visible = p.alive && up < 0.5 && (p.landed || (p.agl < 25 && p.speed < 70));
+      if (m.legs) m.legs.visible = p.alive && up > 0.6;
       if (m.flame) {
         // Flicker, and roar longer while boosting
-        const len = Math.max(0.01, (p.boosting ? 1.7 : 1) * (0.85 + Math.random() * 0.3) * p.spool);
+        // (a short landing-burn flame while it lowers itself onto its legs)
+        const burn = p.burning ? 0.6 : 0;
+        const len = Math.max(0.01, (p.boosting ? 1.7 : 1) * (0.85 + Math.random() * 0.3) * Math.max(p.spool, burn));
         m.flame.scale.set(1, 1, len);
         m.flame.position.z = -2.7 - 1.2 * len;
-        m.flame.visible = p.alive && p.spool > 0.05;
+        m.flame.visible = p.alive && (p.spool > 0.05 || p.burning);
       }
       // Blink while protected after respawning
       m.body.emissive.setHex(p.safeT > 0 && Math.sin(this.time * 20) > 0 ? 0x444444 : 0x000000);
-      m.tag.position.set(p.pos.x, p.pos.y + 3.2, p.pos.z);
+      m.tag.position.set(p.pos.x, p.pos.y + 3.2 + up * 2.6, p.pos.z);
       // Smoke when badly damaged or going down; contrails while boosting
-      const f = forwardOf(p.yaw, p.pitch);
+      const f = forwardOf(p.yaw, pitch);
       const tail = { x: p.pos.x - f.x * 2.5, y: p.pos.y - f.y * 2.5, z: p.pos.z - f.z * 2.5 };
       if (dt > 0) {
         if (!p.alive) { if (Math.random() < 0.8) this.puff(tail, Math.random() < 0.4 ? 0xff7a20 : 0x2a2a2a, { size: 1.6, life: 1.4, grow: 2, spread: 1, opacity: 0.8 }); }

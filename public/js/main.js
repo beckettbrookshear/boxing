@@ -15,6 +15,9 @@ import { AirDesigner, loadDesign } from './airdesign.js';
 import { DungeonGame } from './game/dungeon.js';
 import { DungeonScene } from './render/dungeon.js';
 import { DungeonUI } from './dungeonui.js';
+import { World } from './game/world.js';
+import { WorldScene } from './render/world.js';
+import { WorldUI } from './worldui.js';
 import { ArmyGame, GUNS, GUN_IDS } from './game/army.js';
 import { ArmyScene } from './render/army.js';
 import { ArmyUI } from './armyui.js';
@@ -111,7 +114,10 @@ if (!RENDERERS[settings.graphics] || (settings.graphicsRev || 0) < 2) {
 // game) or that game's menu ('boxing' / 'air'). match: the boxing match (or the
 // title demo). air / sky: the airplane game and its scene (or the menu's demo).
 // dungeon / dscene: the same for the Dungeon game; army / ascene for Army.
-const app = { screen: 'title', menu: 'pick', match: null, mode: '1vCPU', cams: { 1: 'fight', 2: 'side' }, resultT: 0, air: null, sky: null, dungeon: null, dscene: null, army: null, ascene: null };
+// world / wscene: the Mega Mix world. mission: while a Mega Mix landmark's game
+// is being played, which one ('boxing' / 'air' / 'dungeon' / 'army'); its end
+// goes back to the world instead of that game's menus.
+const app = { screen: 'title', menu: 'pick', match: null, mode: '1vCPU', cams: { 1: 'fight', 2: 'side' }, resultT: 0, air: null, sky: null, dungeon: null, dscene: null, army: null, ascene: null, world: null, wscene: null, mission: null };
 Object.defineProperty(app, 'camMode', {
   get() { return this.cams[app.mode === '1vCPU' ? 1 : 2]; },
   set(v) { this.cams[app.mode === '1vCPU' ? 1 : 2] = v; },
@@ -161,6 +167,11 @@ function createRenderer() {
     if (app.ascene) app.ascene.dispose();
     app.ascene = new ArmyScene(renderer, app.army);
     if (!app.army.demo) armyUI.start(app.army, app.ascene);
+  }
+  if (app.world && app.wscene) {
+    app.wscene.dispose();
+    app.wscene = new WorldScene(renderer, app.world);
+    if (!app.world.demo) worldUI.start(app.world, app.wscene);
   }
 }
 
@@ -231,7 +242,7 @@ function makeMatch(demo) {
   }
   const m = new Match({
     fighters, controllers, teams, arena: settings.arena,
-    rounds: demo ? 3 : settings.rounds,
+    rounds: demo ? 3 : app.mission ? 1 : settings.rounds,
     roundTime: demo ? 45 : settings.roundTime,
     demo,
   });
@@ -420,11 +431,11 @@ function startAir() {
   sound.unlock();
   ui.clearBanner();
   setArmy(null);
-  app.mode = settings.mode;
+  app.mode = app.mission ? '1vCPU' : settings.mode;
   const { names, pilots } = airPilots();
   app.airNames = names;
   // No time limit: the fight goes on until a side reaches the shoot-down target.
-  const game = new AirGame({ pilots, input, killsToWin: settings.kills });
+  const game = new AirGame({ pilots, input, killsToWin: app.mission ? 3 : settings.kills });
   game.on((e, g) => airUI.onEvent(e, g));
   setAir(game);
   airUI.start(game, app.sky, names);
@@ -459,8 +470,9 @@ function startDungeon() {
   setAir(null);
   setArmy(null);
   app.match = null;
-  app.mode = settings.dgPlayers === 2 ? '1v1' : '1vCPU'; // who plays on what (input slots)
-  const game = new DungeonGame({ players: settings.dgPlayers, input });
+  const players = app.mission ? 1 : settings.dgPlayers;
+  app.mode = players === 2 ? '1v1' : '1vCPU'; // who plays on what (input slots)
+  const game = new DungeonGame({ players, input });
   game.on((e, g) => dungeonUI.onEvent(e, g));
   setDungeon(game);
   dungeonUI.start(game, app.dscene);
@@ -513,6 +525,69 @@ function armyDemo() {
   setArmy(new ArmyGame({ demo: true, gun: settings.armyGun }));
 }
 
+// ================================================================== MEGA MIX
+// One big world of islands. Its four landmarks start the real games above as
+// missions; when a mission ends you're back in the world (with a trophy if you won).
+const worldUI = new WorldUI({
+  ui, sound, input,
+  actions: { resume: () => goto('world'), quit: () => { setWorld(null); toMenu('world'); } },
+});
+
+function setWorldScene(on) {
+  if (app.wscene) { app.wscene.dispose(); app.wscene = null; }
+  if (on && app.world) app.wscene = new WorldScene(renderer, app.world);
+}
+function setWorld(world) {
+  app.world = world;
+  setWorldScene(!!world);
+}
+
+function startWorld() {
+  sound.unlock();
+  ui.clearBanner();
+  setAir(null);
+  setDungeon(null);
+  setArmy(null);
+  app.match = null;
+  app.mode = '1vCPU';
+  const world = new World({ input });
+  world.on((e, w) => {
+    worldUI.onEvent(e, w);
+    if (e.type === 'mission') startMission(e.kind);
+  });
+  setWorld(world);
+  worldUI.start(world, app.wscene);
+  goto('world');
+  ui.flash('🌍 MEGA MIX', 'Win the 4 trophies: 🥊 ✈️ ⚔️ 🎯', 2600, 'fight');
+}
+
+// Background for the Mega Mix menu: the camera circles Home Island.
+function worldDemo() { setWorld(new World({ demo: true })); }
+
+function startMission(kind) {
+  app.mission = kind;
+  setWorldScene(false);
+  if (kind === 'boxing') startFight();
+  else if (kind === 'air') startAir();
+  else if (kind === 'dungeon') startDungeon();
+  else startArmy();
+}
+
+function endMission(won) {
+  const kind = app.mission;
+  app.mission = null;
+  ui.clearBanner();
+  setAir(null);
+  setDungeon(null);
+  setArmy(null);
+  app.match = null;
+  app.mode = '1vCPU';
+  setWorldScene(true);
+  worldUI.start(app.world, app.wscene);
+  goto('world');
+  app.world.missionDone(kind, won);
+}
+
 // ================================================================== MENUS
 const ROUNDS = [1, 3, 5];       // best of
 const TIMES = [30, 60, 99];     // seconds
@@ -545,6 +620,14 @@ function setArena() {
 const backItem = { label: '◀ Back to Games', action: () => openMenu('pick') };
 
 const MENUS = {
+  world: {
+    heading: '🌍 MEGA MIX',
+    items: [
+      { label: 'Start Adventure', action: startWorld },
+      { label: '<small>One big world: walk, fight, fly your jet between islands, and win the 🥊 ✈️ ⚔️ 🎯 trophies</small>' },
+      backItem,
+    ],
+  },
   pick: {
     heading: 'BLOCK BRAWLERS',
     items: [
@@ -552,6 +635,7 @@ const MENUS = {
       { label: '✈️ Airplanes', action: () => openMenu('air') },
       { label: '⚔️ Dungeon', action: () => openMenu('dungeon') },
       { label: '🎯 Army', action: () => openMenu('army') },
+      { label: '🌍 Mega Mix', action: () => openMenu('world') },
       { label: 'Controls', action: () => goto('controls') },
       // Embedded views (like VS Code's Simple Browser) don't allow fullscreen.
       ...(document.fullscreenEnabled ? [{ label: 'Toggle Fullscreen', action: toggleFullscreen }] : []),
@@ -648,10 +732,12 @@ function openMenu(which) {
   if (which !== 'air' && was === 'air') setAir(null);
   if (which !== 'dungeon' && was === 'dungeon') setDungeon(null);
   if (which !== 'army' && was === 'army') setArmy(null);
+  if (which !== 'world' && was === 'world') setWorld(null);
   syncTier();
   if (which === 'air' && !app.air) airDemo();
   if (which === 'dungeon' && !app.dungeon) dungeonDemo();
   if (which === 'army' && !app.army) armyDemo();
+  if (which === 'world' && !app.world) worldDemo();
 }
 
 const pauseMenu = new Menu(document.getElementById('pause-menu'), [
@@ -803,11 +889,13 @@ function goto(screen) {
   ui.show({ title: 'title', controls: 'controls', create: 'create', paused: 'pause', result: 'result', fight: 'none',
     air: 'none', airPause: 'air-pause', airResult: 'air-result', airDesign: 'air-design',
     dungeon: 'none', dungeonPause: 'dg-pause', dungeonResult: 'dg-result',
-    army: 'none', armyPause: 'ar-pause', armyResult: 'ar-result' }[screen]);
+    army: 'none', armyPause: 'ar-pause', armyResult: 'ar-result',
+    world: 'none', worldPause: 'wd-pause' }[screen]);
   ui.showHud(screen === 'fight' || screen === 'paused');
   airUI.show(screen);
   dungeonUI.show(screen);
   armyUI.show(screen);
+  worldUI.show(screen);
   if (screen === 'airDesign') { ui.clearBanner(); airDesigner.open(); }
   if (screen === 'create') {
     ui.clearBanner();
@@ -833,7 +921,7 @@ function startFight() {
   setAir(null);
   setDungeon(null);
   setArmy(null);
-  app.mode = settings.mode;
+  app.mode = app.mission ? '1vCPU' : settings.mode;
   app.match = makeMatch(false);
   app.resultT = 0;
   ui.clearBanner();
@@ -844,6 +932,9 @@ function resume() { goto('fight'); }
 
 // Back to the title screen, on a game's menu (or the game picker).
 function toMenu(which = 'pick') {
+  // Quitting a Mega Mix mission goes back to the world, not the menus.
+  if (app.mission) { endMission(false); return; }
+  if (app.world && !app.world.demo && which !== 'world') setWorld(null);
   ui.clearBanner();
   app.mode = '1vCPU';
   setAir(null);
@@ -894,6 +985,8 @@ function frame(now) {
         app.army.update(dt);
         // Start the demo battle over when it's decided or has gone on a while
         if (app.army.over || app.army.time > 240) armyDemo();
+      } else if (app.world) {
+        app.world.update(dt);
       } else if (m) {
         m.update(dt);
         if (m.phase === 'over' && m.phaseT > 4) app.match = makeMatch(true);
@@ -901,7 +994,7 @@ function frame(now) {
       break;
     case 'controls':
       if (s.back || s.confirm) goto('title');
-      if (app.air) app.air.update(dt); else if (app.dungeon) app.dungeon.update(dt); else if (app.army) app.army.update(dt); else m.update(dt);
+      if (app.air) app.air.update(dt); else if (app.dungeon) app.dungeon.update(dt); else if (app.army) app.army.update(dt); else if (app.world) app.world.update(dt); else m.update(dt);
       break;
     case 'create':
       if (app.editing) {
@@ -924,7 +1017,10 @@ function frame(now) {
       ui.updateHud(m);
       if (m.phase === 'over') {
         app.resultT -= dt;
-        if (app.resultT <= 0) { ui.showResult(m, sideLabels(m), app.mode); goto('result'); }
+        if (app.resultT <= 0) {
+          if (app.mission) endMission(!!m.result && m.result.team === 0);
+          else { ui.showResult(m, sideLabels(m), app.mode); goto('result'); }
+        }
       }
       break;
     case 'paused':
@@ -940,7 +1036,10 @@ function frame(now) {
       app.air.update(dt);
       if (app.air.phase === 'over') {
         app.resultT -= dt;
-        if (app.resultT <= 0) { airUI.showResult(app.air); goto('airResult'); }
+        if (app.resultT <= 0) {
+          if (app.mission) endMission(!!app.air.result && app.air.result.team === 0);
+          else { airUI.showResult(app.air); goto('airResult'); }
+        }
       }
       break;
     case 'airPause':
@@ -960,7 +1059,10 @@ function frame(now) {
       app.dungeon.update(dt);
       if (app.dungeon.phase !== 'play') {
         app.resultT -= dt;
-        if (app.resultT <= 0) { dungeonUI.showResult(app.dungeon); goto('dungeonResult'); }
+        if (app.resultT <= 0) {
+          if (app.mission) endMission(!!app.dungeon.result && app.dungeon.result.won);
+          else { dungeonUI.showResult(app.dungeon); goto('dungeonResult'); }
+        }
       }
       break;
     case 'dungeonPause':
@@ -976,7 +1078,10 @@ function frame(now) {
       app.army.update(dt);
       if (app.army.over) {
         app.resultT -= dt;
-        if (app.resultT <= 0) { armyUI.showResult(app.army); goto('armyResult'); }
+        if (app.resultT <= 0) {
+          if (app.mission) endMission(app.army.phase === 'won');
+          else { armyUI.showResult(app.army); goto('armyResult'); }
+        }
       }
       break;
     case 'armyPause':
@@ -986,6 +1091,14 @@ function frame(now) {
     case 'armyResult':
       armyUI.resultMenu.handle(s);
       if (app.army) app.army.update(dt);
+      break;
+    case 'world':
+      if (s.pause || s.disconnected) { goto('worldPause'); break; }
+      app.world.update(dt);
+      break;
+    case 'worldPause':
+      if (s.pause) { goto('world'); break; }
+      worldUI.pauseMenu.handle(s);
       break;
   }
 
@@ -1002,6 +1115,11 @@ function frame(now) {
   if (app.ascene) {
     app.ascene.render(app.screen === 'armyPause' ? 0 : dt);
     if (app.screen === 'army' || app.screen === 'armyPause') armyUI.update(app.screen === 'armyPause' ? 0 : dt);
+    return;
+  }
+  if (app.wscene) {
+    app.wscene.render(app.screen === 'worldPause' ? 0 : dt);
+    if (app.screen === 'world' || app.screen === 'worldPause') worldUI.update(dt);
     return;
   }
   const mode = app.screen === 'title' || app.screen === 'controls' ? 'orbit' : app.screen === 'create' ? 'side' : app.camMode;
@@ -1023,6 +1141,7 @@ function updateFocusOverlay() {
     if (!has && app.screen === 'air') goto('airPause');
     if (!has && app.screen === 'dungeon') goto('dungeonPause');
     if (!has && app.screen === 'army') goto('armyPause');
+    if (!has && app.screen === 'world') goto('worldPause');
   }
 }
 focusEl.addEventListener('pointerdown', () => { window.focus(); focusEl.classList.add('hidden'); });
@@ -1039,6 +1158,8 @@ toMenu(MENUS[startMenu] ? startMenu : 'pick');
 const auto = new URLSearchParams(location.search).get('autostart');
 if (auto === 'army') {
   startArmy();
+} else if (auto === 'world') {
+  startWorld();
 } else if (auto !== null && auto.startsWith('dungeon')) {
   settings.dgPlayers = auto === 'dungeon2' ? 2 : 1;
   startDungeon();
@@ -1048,6 +1169,8 @@ if (auto === 'army') {
   settings.mode = kind === '2' ? '1v1' : kind === 'team' ? '2vCPU' : '1vCPU';
   if (air) startAir(); else startFight();
 }
+// Dev hook for automated tests: index.html?debug exposes the app state.
+if (new URLSearchParams(location.search).has('debug')) window.dbg = { app, startMission, endMission, goto };
 requestAnimationFrame(frame);
 
 // Offline / installable app support (needs https or localhost)

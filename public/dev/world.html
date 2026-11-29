@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mega Mix world test</title>
+<link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+<!-- Plays the Mega Mix world on its own, for testing (landmarks just log the
+     mission and count it as won).
+     ?at=castle      start next to that landmark (boxing / dungeon / army / air) or `jet`
+     ?fly=1          start in the jet, flying over the sea
+     ?ff=10          run this many seconds of game time first
+     ?demo=1         the menu background (camera circles Home Island)
+     ?trophies=3     start with that many trophies -->
+<canvas id="game"></canvas>
+<div id="banner"></div>
+<div id="subbanner"></div>
+<div id="popups"></div>
+<div id="pad-status"></div>
+<script type="module">
+import * as THREE from '../vendor/three.module.js';
+import { Input } from '../js/input.js';
+import { Sound } from '../js/audio.js';
+import { UI } from '../js/ui.js';
+import { World, LANDMARKS, TROPHY_KINDS } from '../js/game/world.js';
+import { WorldScene } from '../js/render/world.js';
+import { WorldUI } from '../js/worldui.js';
+
+const q = new URLSearchParams(location.search);
+const canvas = document.getElementById('game');
+const gl = new THREE.WebGLRenderer({ canvas, antialias: true });
+gl.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+gl.toneMapping = THREE.ACESFilmicToneMapping;
+gl.shadowMap.enabled = true;            // same as the Blocky tier the game uses
+gl.shadowMap.type = THREE.PCFSoftShadowMap;
+const resize = () => gl.setSize(window.innerWidth, window.innerHeight);
+resize();
+window.addEventListener('resize', resize);
+
+const input = new Input(), sound = new Sound(), ui = new UI();
+let screen = 'world';
+const wui = new WorldUI({ ui, sound, input, actions: { resume: () => go('world'), quit: () => location.reload() } });
+function go(s) { screen = s; ui.show({ world: 'none', worldPause: 'wd-pause' }[s]); wui.show(s); }
+const world = new World({ input, demo: q.get('demo') === '1' });
+world.on((e, w) => {
+  wui.onEvent(e, w);
+  if (e.type === 'mission') { console.log('MISSION ' + e.kind); setTimeout(() => world.missionDone(e.kind, true), 300); }
+});
+for (let i = 0; i < +(q.get('trophies') || 0); i++) world.trophies[TROPHY_KINDS[i]] = true;
+const at = q.get('at');
+const l = LANDMARKS.find((x) => x.kind === at);
+if (l) { world.hero.x = l.door.x; world.hero.z = l.door.z + 2; world.hero.face = -Math.PI / 2; }
+if (at === 'jet') { world.hero.x = world.jet.x + 2; world.hero.z = world.jet.z + 2; }
+if (q.get('fly')) { world.board(); Object.assign(world.jet, { landed: false, y: 40, speed: 38, spool: 1, x: 60, z: 60, yaw: 0.8 }); }
+const scene = new WorldScene({ renderer: gl }, world);
+wui.start(world, scene);
+go('world');
+for (let t = 0; t < +(q.get('ff') || 0); t += 1 / 60) world.update(1 / 60);
+window.wd = { world, scene, wui };
+
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  const s = input.poll(dt);
+  if (s.anyPress) sound.unlock();
+  if (screen === 'world') { if (s.pause) go('worldPause'); else world.update(dt); }
+  else if (screen === 'worldPause') { if (s.pause) go('world'); else wui.pauseMenu.handle(s); }
+  scene.render(screen === 'worldPause' ? 0 : dt);
+  wui.update(dt);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
