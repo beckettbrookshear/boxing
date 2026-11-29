@@ -11,7 +11,8 @@
 #      controllers drop and reconnect over and over.
 #   2. Lets the controller re-pair without errors and connect faster
 #      (JustWorksRepairing / FastConnectable in /etc/bluetooth/main.conf,
-#      backed up to main.conf.bak first).
+#      backed up to main.conf.bak first), and pins the connection timing
+#      Xbox controllers need, so the link doesn't drop every few seconds.
 #   3. Deletes Bluetooth's saved copy of the controller's details, so it reads
 #      them fresh (an old copy causes "Request attribute has encountered an
 #      unlikely error" and no gamepad showing up).
@@ -106,6 +107,11 @@ fix() {
   [ -f /etc/bluetooth/main.conf.bak ] || sudo cp /etc/bluetooth/main.conf /etc/bluetooth/main.conf.bak
   set_conf General JustWorksRepairing always
   set_conf General FastConnectable true
+  # Xbox controllers want a fast, steady link; old chips drop it after a few
+  # seconds unless the connection timing is pinned (units of 1.25 ms).
+  set_conf LE MinConnectionInterval 7
+  set_conf LE MaxConnectionInterval 9
+  set_conf LE ConnectionLatency 0
 
   local mac; mac=$(controller_mac)
   if [ -n "$mac" ]; then
@@ -149,12 +155,13 @@ pair() {
   say "  Turn it on, then HOLD the small pair button on the top (next to the charging port)"
   say "  until the Xbox light flashes FAST."
   say ""
+  if [ -t 0 ]; then read -rp "Press Enter when the light is flashing fast… " _; fi
   bluetoothctl power on >/dev/null 2>&1
   bluetoothctl pairable on >/dev/null 2>&1
   printf 'Searching'
-  bluetoothctl --timeout 60 scan on >/dev/null 2>&1 &
+  bluetoothctl --timeout 90 scan on >/dev/null 2>&1 &
   local scan=$! mac=""
-  for _ in $(seq 60); do
+  for _ in $(seq 90); do
     mac=$(controller_mac)
     [ -n "$mac" ] && break
     printf '.'; sleep 1

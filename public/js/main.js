@@ -11,8 +11,12 @@ import { SmoothRenderer } from './render/smooth.js';
 import { HDRenderer } from './render/hd.js';
 import { SkyScene } from './render/sky.js';
 import { AirUI } from './airui.js';
+import { DungeonGame } from './game/dungeon.js';
+import { DungeonScene } from './render/dungeon.js';
+import { DungeonUI } from './dungeonui.js';
 
-// Two games in one: Boxing (the fighting game) and Airplanes (a dogfight). Both
+// Three games in one: Boxing (the fighting game), Airplanes (a dogfight) and
+// Dungeon (a dungeon crawl, 1 player or 2 players together). Boxing and Airplanes
 // have the same three modes, and every CPU opponent is set to extremely easy.
 const MODES = ['1vCPU', '1v1', '2vCPU'];
 const MODE_LABELS = { '1vCPU': '1 Player vs CPU', '1v1': '2 Players: Versus', '2vCPU': '2 Players vs CPUs' };
@@ -73,6 +77,8 @@ for (const k of ['craft', 'craft2']) if (!CRAFTS[settings[k]]) settings[k] = 'pl
 if (!['platform', 'barrier'].includes(settings.arena)) settings.arena = 'platform';
 // foes (Boxing, 2 Players vs CPU): 'crew' = the whole CPU roster, 'boss' = one big CPU boss.
 if (!['crew', 'boss'].includes(settings.foes)) settings.foes = 'crew';
+// Dungeon: 1 hero, or 2 heroes playing together.
+if (![1, 2].includes(settings.dgPlayers)) settings.dgPlayers = 1;
 const saveSettings = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 const cycle = (arr, cur, d) => arr[(arr.indexOf(cur) + d + arr.length) % arr.length];
 // -1 is your custom fighter; 0..n are the roster.
@@ -97,7 +103,8 @@ if (!RENDERERS[settings.graphics] || (settings.graphicsRev || 0) < 2) {
 // screen: which screen is showing. menu: on the title screen, 'pick' (choose a
 // game) or that game's menu ('boxing' / 'air'). match: the boxing match (or the
 // title demo). air / sky: the airplane game and its scene (or the menu's demo).
-const app = { screen: 'title', menu: 'pick', match: null, mode: '1vCPU', cams: { 1: 'fight', 2: 'side' }, resultT: 0, air: null, sky: null };
+// dungeon / dscene: the same for the Dungeon game.
+const app = { screen: 'title', menu: 'pick', match: null, mode: '1vCPU', cams: { 1: 'fight', 2: 'side' }, resultT: 0, air: null, sky: null, dungeon: null, dscene: null };
 Object.defineProperty(app, 'camMode', {
   get() { return this.cams[app.mode === '1vCPU' ? 1 : 2]; },
   set(v) { this.cams[app.mode === '1vCPU' ? 1 : 2] = v; },
@@ -137,6 +144,11 @@ function createRenderer() {
     if (app.sky) app.sky.dispose();
     app.sky = new SkyScene(renderer, app.air);
     if (!app.air.demo) airUI.start(app.air, app.sky, app.airNames);
+  }
+  if (app.dungeon) {
+    if (app.dscene) app.dscene.dispose();
+    app.dscene = new DungeonScene(renderer, app.dungeon);
+    if (!app.dungeon.demo) dungeonUI.start(app.dungeon, app.dscene);
   }
 }
 
@@ -403,6 +415,38 @@ function airDemo() {
   g.start();
 }
 
+// ================================================================== DUNGEON
+const dungeonUI = new DungeonUI({
+  ui, sound, input,
+  actions: { resume: () => goto('dungeon'), retry: () => startDungeon(), quit: () => toMenu('dungeon') },
+});
+
+function setDungeon(game) {
+  if (app.dscene) app.dscene.dispose();
+  app.dungeon = game;
+  app.dscene = game ? new DungeonScene(renderer, game) : null;
+}
+
+function startDungeon() {
+  sound.unlock();
+  ui.clearBanner();
+  setAir(null);
+  app.match = null;
+  app.mode = settings.dgPlayers === 2 ? '1v1' : '1vCPU'; // who plays on what (input slots)
+  const game = new DungeonGame({ players: settings.dgPlayers, input });
+  game.on((e, g) => dungeonUI.onEvent(e, g));
+  setDungeon(game);
+  dungeonUI.start(game, app.dscene);
+  app.resultT = 3;
+  goto('dungeon');
+  ui.flash('THE DUNGEON', 'Clear every room and beat the Bone King!', 2400, 'fight');
+}
+
+// Background for the Dungeon menu: a CPU hero fighting through the rooms.
+function dungeonDemo() {
+  setDungeon(new DungeonGame({ demo: true }));
+}
+
 // ================================================================== MENUS
 const ROUNDS = [1, 3, 5];       // best of
 const TIMES = [30, 60, 99];     // seconds
@@ -439,6 +483,7 @@ const MENUS = {
     items: [
       { label: '🥊 Boxing', action: () => openMenu('boxing') },
       { label: '✈️ Airplanes', action: () => openMenu('air') },
+      { label: '⚔️ Dungeon', action: () => openMenu('dungeon') },
       { label: 'Controls', action: () => goto('controls') },
       // Embedded views (like VS Code's Simple Browser) don't allow fullscreen.
       ...(document.fullscreenEnabled ? [{ label: 'Toggle Fullscreen', action: toggleFullscreen }] : []),
@@ -492,6 +537,17 @@ const MENUS = {
       backItem,
     ],
   },
+  dungeon: {
+    heading: '⚔️ DUNGEON',
+    items: [
+      { label: 'Start Adventure', action: startDungeon },
+      { label: () => (settings.dgPlayers === 2 ? 'Players: 2 (together)' : 'Players: 1'),
+        left: () => { settings.dgPlayers = 3 - settings.dgPlayers; saveSettings(); },
+        right: () => { settings.dgPlayers = 3 - settings.dgPlayers; saveSettings(); } },
+      { label: '<small>6 rooms · 5 weapons · 3 bows · 6 kinds of monsters · 1 boss</small>' },
+      backItem,
+    ],
+  },
 };
 const titleMenu = new Menu(document.getElementById('title-menu'), [], { onBack: () => { if (app.menu !== 'pick') openMenu('pick'); } });
 const visibleItems = () => MENUS[app.menu].items.filter((it) => !it.show || it.show());
@@ -511,10 +567,12 @@ function openMenu(which) {
   titleMenu.items = visibleItems();
   titleMenu.index = 0;
   titleMenu.render();
-  // The Airplanes menu shows planes behind it; the others show a boxing demo.
+  // The Airplanes and Dungeon menus show their game behind them; the others show a boxing demo.
   if (which !== 'air' && was === 'air') setAir(null);
+  if (which !== 'dungeon' && was === 'dungeon') setDungeon(null);
   syncTier();
   if (which === 'air' && !app.air) airDemo();
+  if (which === 'dungeon' && !app.dungeon) dungeonDemo();
 }
 
 const pauseMenu = new Menu(document.getElementById('pause-menu'), [
@@ -664,12 +722,15 @@ function goto(screen) {
   app.screen = screen;
   syncTier();
   ui.show({ title: 'title', controls: 'controls', create: 'create', paused: 'pause', result: 'result', fight: 'none',
-    air: 'none', airPause: 'air-pause', airResult: 'air-result' }[screen]);
+    air: 'none', airPause: 'air-pause', airResult: 'air-result',
+    dungeon: 'none', dungeonPause: 'dg-pause', dungeonResult: 'dg-result' }[screen]);
   ui.showHud(screen === 'fight' || screen === 'paused');
   airUI.show(screen);
+  dungeonUI.show(screen);
   if (screen === 'create') {
     ui.clearBanner();
     setAir(null);
+    setDungeon(null);
     startPreview();
     createMenu.index = 0;
     createMenu.render();
@@ -687,6 +748,7 @@ function goto(screen) {
 function startFight() {
   sound.unlock();
   setAir(null);
+  setDungeon(null);
   app.mode = settings.mode;
   app.match = makeMatch(false);
   app.resultT = 0;
@@ -701,6 +763,7 @@ function toMenu(which = 'pick') {
   ui.clearBanner();
   app.mode = '1vCPU';
   setAir(null);
+  setDungeon(null);
   app.match = makeMatch(true);
   goto('title');
   openMenu(which);
@@ -726,7 +789,7 @@ function frame(now) {
   const s = input.poll(dt);
   if (s.anyPress) sound.unlock();
   // With 2 players set up, show who plays on what (it changes as controllers connect).
-  const playing = app.screen === 'fight' || app.screen.startsWith('air');
+  const playing = app.screen === 'fight' || app.screen.startsWith('air') || app.screen.startsWith('dungeon');
   const showSlots = (playing && app.mode !== '1vCPU') || (twoHumans() && (app.screen === 'title' || app.screen === 'controls'));
   const padKey = input.padName + (input.gamepadBlocked ? '#blocked' : '') + (showSlots ? input.slotSummary : '');
   if (padShown !== padKey) { padShown = padKey; ui.setPad(input.padName, input.gamepadBlocked, showSlots ? input.slots.map((x) => x.label) : null); }
@@ -738,6 +801,10 @@ function frame(now) {
       titleMenu.handle(s);
       if (app.air) {
         app.air.update(dt);
+      } else if (app.dungeon) {
+        app.dungeon.update(dt);
+        // Start the demo over when it finishes or gets stuck
+        if (app.dungeon.phase !== 'play' || app.dungeon.time > 240) dungeonDemo();
       } else if (m) {
         m.update(dt);
         if (m.phase === 'over' && m.phaseT > 4) app.match = makeMatch(true);
@@ -745,7 +812,7 @@ function frame(now) {
       break;
     case 'controls':
       if (s.back || s.confirm) goto('title');
-      if (app.air) app.air.update(dt); else m.update(dt);
+      if (app.air) app.air.update(dt); else if (app.dungeon) app.dungeon.update(dt); else m.update(dt);
       break;
     case 'create':
       if (app.editing) {
@@ -795,11 +862,32 @@ function frame(now) {
       airUI.resultMenu.handle(s);
       if (app.air) app.air.update(dt);
       break;
+    case 'dungeon':
+      if (s.pause || s.disconnected) { goto('dungeonPause'); break; }
+      app.dungeon.update(dt);
+      if (app.dungeon.phase !== 'play') {
+        app.resultT -= dt;
+        if (app.resultT <= 0) { dungeonUI.showResult(app.dungeon); goto('dungeonResult'); }
+      }
+      break;
+    case 'dungeonPause':
+      if (s.pause) { goto('dungeon'); break; }
+      dungeonUI.pauseMenu.handle(s);
+      break;
+    case 'dungeonResult':
+      dungeonUI.resultMenu.handle(s);
+      if (app.dungeon) app.dungeon.update(dt);
+      break;
   }
 
   if (app.sky) {
     app.sky.render(app.screen === 'airPause' ? 0 : dt);
     if (app.screen === 'air' || app.screen === 'airPause') airUI.update();
+    return;
+  }
+  if (app.dscene) {
+    app.dscene.render(app.screen === 'dungeonPause' ? 0 : dt);
+    if (app.screen === 'dungeon' || app.screen === 'dungeonPause') dungeonUI.update(dt);
     return;
   }
   const mode = app.screen === 'title' || app.screen === 'controls' ? 'orbit' : app.screen === 'create' ? 'side' : app.camMode;
@@ -819,18 +907,25 @@ function updateFocusOverlay() {
     focusEl.classList.toggle('hidden', has);
     if (!has && app.screen === 'fight') goto('paused');
     if (!has && app.screen === 'air') goto('airPause');
+    if (!has && app.screen === 'dungeon') goto('dungeonPause');
   }
 }
 focusEl.addEventListener('pointerdown', () => { window.focus(); focusEl.classList.add('hidden'); });
 // Start audio directly inside a user gesture: embedded frames require it.
 for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => sound.unlock());
 
-toMenu('pick');
+// Dev shortcut: index.html?menu=dungeon (or boxing / air) opens that game's menu.
+const startMenu = new URLSearchParams(location.search).get('menu');
+toMenu(MENUS[startMenu] ? startMenu : 'pick');
 // Dev shortcut: index.html?autostart jumps straight in. Values: (none) boxing vs CPU,
-// 2 = boxing versus, team = boxing 2 vs CPUs, air / air2 / airteam = the same for planes.
+// 2 = boxing versus, team = boxing 2 vs CPUs, air / air2 / airteam = the same for planes,
+// dungeon / dungeon2 = the dungeon with 1 or 2 heroes.
 // The mode applies to this visit only (not saved).
 const auto = new URLSearchParams(location.search).get('autostart');
-if (auto !== null) {
+if (auto !== null && auto.startsWith('dungeon')) {
+  settings.dgPlayers = auto === 'dungeon2' ? 2 : 1;
+  startDungeon();
+} else if (auto !== null) {
   const air = auto.startsWith('air');
   const kind = air ? auto.slice(3) : auto;
   settings.mode = kind === '2' ? '1v1' : kind === 'team' ? '2vCPU' : '1vCPU';
