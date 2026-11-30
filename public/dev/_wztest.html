@@ -1,0 +1,45 @@
+<!doctype html><html><body><script type="module">
+import { World, LANDMARKS } from '../js/game/world.js';
+import { WarZones } from '../js/game/warzones.js';
+const log = (...a) => console.log('WZ ' + a.join(' '));
+const st = { moveX: 0, moveY: 0 };
+const w = new World({ input: { state: st } });
+w.war = new WarZones(w);
+const run = (sec, fn) => { for (let t = 0; t < sec; t += 1 / 60) { if (fn) fn(); w.update(1 / 60); st.cross = st.hook = st.jab = st.upper = false; } };
+const ev = {}; w.on((e) => { ev[e.type] = (ev[e.type] || 0) + 1; });
+const h = w.hero; h.maxHp = h.hp = 1e6;
+log('landmarks', LANDMARKS.length, 'features', w.war.zones.map((z) => z.id + ':' + z.feature).join(' '));
+const go = (x, z) => { h.x = x; h.z = z; run(0.5); };
+const fightNear = (sec, filter) => run(sec, () => { const m = w.mobs.filter((m) => m.alive && filter(m)).sort((a, b) => Math.hypot(a.x - h.x, a.z - h.z) - Math.hypot(b.x - h.x, b.z - h.z))[0];
+  if (m) { const dx = m.x - h.x, dz = m.z - h.z, d = Math.hypot(dx, dz); st.moveX = d > 1.2 ? dx / d : 0; st.moveY = d > 1.2 ? -dz / d : 0; st.fireHeld = d < 2; } else { st.moveX = st.moveY = 0; st.fireHeld = false; } });
+// 1. Tower: climb, snipe 5
+const tz = w.war.zones.find((z) => z.tower), t = tz.tower;
+go(t.x, t.z + 2.6); log('tower use', h.use && h.use.kind); st.upper = true; run(0.1); log('on tower', !!h.tower, 'elev', h.elev);
+for (let k = 0; k < 20 && !w.trophies.army; k++) {
+  const m = w.war.reds(tz).find((m) => m.alive); if (!m) { run(2); continue; }
+  const dx = m.x - h.x, dz = m.z - h.z, dy = 3 - (2 + h.elev + 1.5);
+  h.scope.yaw = Math.atan2(dx, dz); h.scope.pitch = Math.atan2(dy, Math.hypot(dx, dz)); st.jab = true; run(1);
+}
+log('tower kills', t.kills, 'badge army', !!w.trophies.army); st.upper = true; run(0.1); log('down', !h.tower);
+// 2. Crypt
+const cz = w.war.zones.find((z) => z.crypt), c = cz.crypt;
+h.melee = 'sword'; go(c.x, c.z + 8); fightNear(120, (m) => m.crypt === cz.id || (!m.zone && Math.hypot(m.x - c.x, m.z - c.z) < 30));
+log('crypt wave', c.wave, 'cleared', c.cleared, 'badge dungeon', !!w.trophies.dungeon);
+// 3. Ring: sword in hand, should auto-punch
+const rz = w.war.zones.find((z) => z.ring), r = rz.ring;
+go(r.x, r.z + 6); log('champ', r.champ && r.champ.name, r.champ && r.champ.boxer);
+fightNear(90, (m) => m.boxer); log('ring won', r.won, 'badge boxing', !!w.trophies.boxing, 'fistMode', h.fistMode);
+// 4. Planes: fly a jet near, shoot by sniping them from the scope
+const az = w.war.zones.find((z) => z.air);
+w.crafts[0] = 'heli'; w.jets[0] = w.newJet(0); const j = w.jets[0]; h.x = j.x; h.z = j.z; run(0.1); st.upper = true; run(0.1);
+Object.assign(j, { landed: false, x: az.x, z: az.z + 20, y: 45, spool: 1, speed: 0 }); run(1.5);
+st.cross = true; run(0.1);
+for (let k = 0; k < 60 && !w.trophies.air; k++) {
+  const p = w.war.planes.find((p) => p.alive); if (!p) { run(1); continue; }
+  const dx = p.x - j.x, dz = p.z - j.z, dy = p.y - (j.y - 0.5);
+  j.scope.yaw = Math.atan2(dx, dz); j.scope.pitch = Math.atan2(dy, Math.hypot(dx, dz)); st.jab = true; run(1);
+}
+log('planes left', az.air.left, 'badge air', !!w.trophies.air, 'jet hp', j.hp, 'jet alive', j.alive);
+log('badges', w.trophyCount, 'gold', w.gold);
+log('events', JSON.stringify(ev));
+</script></body></html>
