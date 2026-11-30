@@ -3,7 +3,7 @@
 // "press Y" prompt for the jet and landmarks, the jet's flight readouts,
 // floating damage numbers, banners and sounds, and the pause menu.
 import { Menu, esc } from './ui.js';
-import { GEAR, LANDMARKS, ISLANDS, LAKES, TROPHY_KINDS, MELEE, RANGED, CAMP_IDS, WORLD_R, coastR, groundAt } from './game/world.js';
+import { GEAR, LANDMARKS, BADGES, ISLANDS, LAKES, TROPHY_KINDS, MELEE, RANGED, CAMP_IDS, WORLD_R, coastR, groundAt } from './game/world.js';
 
 const CSS = `
 #wd-hud { position: fixed; inset: 0; pointer-events: none; font-weight: 800; text-shadow: 0 2px 0 #000; }
@@ -86,8 +86,8 @@ export class WorldUI {
       this.pauseMenu.index = 0;
       this.pauseMenu.render();
       const w = this.world;
-      this.pauseEl.querySelector('.trophy-list').innerHTML = w ? LANDMARKS.map((l) =>
-        `<div>${w.trophies[l.kind] ? '🏆' : '⬜'} ${l.icon} <b>${esc(l.name)}</b>: ${esc(l.goal)}</div>`).join('') : '';
+      this.pauseEl.querySelector('.trophy-list').innerHTML = w ? BADGES.map((b) =>
+        `<div>${w.trophies[b.kind] ? '🏅' : '⬜'} ${b.icon} <b>${esc(b.name)}</b>: ${esc(b.goal)}</div>`).join('') : '';
     }
   }
 
@@ -97,7 +97,7 @@ export class WorldUI {
     for (const n of this.nums) n.el.remove();
     this.nums = [];
     this.hud.innerHTML = `
-      <div class="top"><div class="place"></div><div class="trophies">${LANDMARKS.map((l) => `<span data-k="${l.kind}">${l.icon}</span>`).join('')}</div>
+      <div class="top"><div class="place"></div><div class="trophies">${BADGES.map((b) => `<span data-k="${b.kind}" title="${esc(b.goal)}">${b.icon}</span>`).join('')}</div>
         <div class="stats"></div><div class="zone hidden"></div><div class="quests"></div></div>
       <div class="boss hidden"><div class="name"></div><div class="bar"><div class="fill"></div></div></div>
       <div class="talk hidden"></div>
@@ -175,12 +175,12 @@ export class WorldUI {
       fill.classList.toggle('low', pct < 30);
       const m = MELEE[h.melee], r = h.ranged ? RANGED[h.ranged] : null;
       this.set($('.melee'), k + 'm', `${m.icon} ${m.name}`);
-      this.set($('.ranged'), k + 'r', r ? `${r.icon} ${r.name} ×${h.arrows}` : '🏹 No bow yet');
+      this.set($('.ranged'), k + 'r', r ? `${r.icon} ${r.name} ${r.infinite ? '∞' : '×' + h.arrows}` : '🏹 No bow yet');
       const fly = $('.fly'), st = $('.state');
       fly.classList.toggle('hidden', !h.inJet);
       const bombs = j.craft === 'car' ? '' : ` · 💣 ${j.bombs ?? 8}`;
       if (h.inJet) this.set(fly, k + 'fly', `✈️ Height ${Math.max(0, Math.round(j.agl))} m · Speed ${Math.round(j.speed * 3.6)} km/h · ${j.spool > 0.05 ? '🔥' : '💤'} Engines: Y${bombs}`);
-      $('.scope').classList.toggle('hidden', !(h.inJet && j.alive && j.scope));
+      $('.scope').classList.toggle('hidden', !((h.inJet && j.alive && j.scope) || (!h.inJet && h.scope)));
       st.classList.toggle('hidden', !h.inJet || !j.status);
       if (h.inJet && j.status) this.set(st, k + 'st', j.status);
       const down = $('.down');
@@ -204,9 +204,10 @@ export class WorldUI {
     const h = h0;
     this.set(this.q('.help'), 'help', w.heroes.length > 1
       ? '🎮 Each player: A attack · X shoot · B roll · Y talk / use / fly · ⌨ P1 WASD F G R T · P2 arrows J K L I'
+      : h.tower ? '🎯 Sniper tower: stick aim · A shoot · Y / B climb down · ⌨ WASD · J · I'
       : h.inJet
         ? '🎮 Stick steer (up = climb) · A guns · X bomb · B scope · LT/RT boost · Y engines (landed: get out) · ⌨ WASD · J · L · K · Space · I'
-        : `🎮 A punch / swing · X ${h.ranged === 'rifle' ? 'rifle' : 'bow'} · B roll · Y talk / use · ⌨ WASD · J · L · K · I`);
+        : `🎮 A punch / swing · X ${h.ranged === 'rifle' ? 'rifle' : h.ranged === 'pistol' ? 'pistol' : 'bow'} · B roll · Y talk / use · ⌨ WASD · J · L · K · I`);
 
     this.drawMap();
 
@@ -365,7 +366,16 @@ export class WorldUI {
         if (ok) { sound.bell(1); sound.cheer(1); }
         break;
       }
-      case 'challenge': ui.flash(`⚔️ ${e.name.toUpperCase()}`, 'challenges you to a duel!', 2000, 'fight'); if (ok) sound.bell(1); break;
+      case 'challenge': ui.flash(`${e.boxing ? '🥊' : '⚔️'} ${e.name.toUpperCase()}`, e.boxing ? 'challenges you to a BOXING match: fists only!' : 'challenges you to a duel!', 2200, 'fight'); if (ok) sound.bell(1); break;
+      case 'fistsOnly': ui.popup('🥊 FISTS ONLY! Walk up and punch!', e.hero ? e.hero.index : 0, 'counter'); break;
+      case 'champBeaten': ui.popup(`🥊 ${e.name.toUpperCase()} IS DOWN!`, side); if (ok) sound.cheer(1.5); break;
+      case 'towerClimb': ui.popup('🎯 UP THE TOWER: SNIPE 5 RED SOLDIERS', side); break;
+      case 'towerKill': ui.popup(`🎯 ${e.kills} / ${e.need}`, side); break;
+      case 'cryptWave': ui.flash(`💀 THE CRYPT OPENS`, `Wave ${e.wave} of ${e.waves}${e.wave === e.waves ? ': the Bone Knight!' : ''}`, 1800, 'fight'); if (ok) sound.bell(1); break;
+      case 'cryptCleared': ui.popup('💀 CRYPT CLEARED!', side); break;
+      case 'planeDown': ui.popup(`✈️ RED PLANE DOWN! ${e.left ? `${e.left} left` : ''}`, side); if (ok) sound.noiseBurst({ freq: 150, q: 0.4, dur: 0.8, gain: 0.5, type: 'lowpass' }); break;
+      case 'skyCleared': ui.popup('✈️ THE SKY IS CLEAR!', side); break;
+      case 'jetHit': ui.popup('⚠ HIT BY A RED PLANE!', e.hero ? e.hero.index : 0, 'counter'); input.rumble(0.5, 0.5, 120, e.hero ? e.hero.slot : null); break;
       case 'challengeWon': ui.popup(`BEAT ${e.name.toUpperCase()}! +${e.gold} 🪙`, side); if (ok) sound.cheer(0.8); break;
       case 'blocked': if (ok) sound.block(); break;
       case 'duelWindup': if (ok) sound.whoosh(); break;
@@ -394,8 +404,8 @@ export class WorldUI {
         break;
       case 'jetBack': ui.popup('YOUR JET IS BACK ON THE RUNWAY', side); break;
       case 'trophy': {
-        const l = LANDMARKS.find((x) => x.kind === e.kind);
-        ui.flash(e.first ? `${l.icon} TROPHY WON!` : `${l.icon} WON AGAIN!`, `${e.count} of ${TROPHY_KINDS.length} trophies`, 2600, 'fight');
+        const b = BADGES.find((x) => x.kind === e.kind);
+        ui.flash(e.first ? `${b.icon} ${b.name.toUpperCase()} BADGE!` : `${b.icon} DONE AGAIN!`, `${e.count} of ${TROPHY_KINDS.length} badges${e.first ? ' · 🪙 +40' : ''}`, 2600, 'fight');
         if (ok) { sound.bell(2); sound.cheer(1.5); }
         break;
       }

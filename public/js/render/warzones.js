@@ -84,13 +84,62 @@ export class WarZoneArt {
         col.push({ p, t: i / 9 });
       }
       this.smoke.push({ zn, col, dx: rand(-10, 10), dz: rand(-10, 10) });
+      // The zone's feature (one of the other games)
+      if (zn.tower) this.buildTower(zn.tower);
+      if (zn.crypt) this.buildCrypt(zn.crypt);
+      if (zn.ring) this.buildRing(zn.ring);
       // Name sign
-      const sign = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.label(`⚔️ ${zn.name}`), transparent: true, depthWrite: false }));
+      const icon = { tower: '🎯', crypt: '💀', ring: '🥊', air: '✈️' }[zn.feature] || '⚔️';
+      const sign = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.label(`${icon} ${zn.name}`), transparent: true, depthWrite: false }));
       sign.position.set(0, 14, 0);
       sign.scale.set(14, 3.5, 1);
       g.add(sign);
       zn.sign = sign;
     }
+  }
+
+  // A wooden sniper tower: four legs, a ladder, a railed platform and a roof
+  buildTower(t) {
+    const g = new THREE.Group(), wood = M(0x7a5230), dark = M(0x4a3a2a);
+    g.position.set(t.x, LAND_Y, t.z);
+    const box = (w, h, d, m, x, y, z) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); b.position.set(x, y, z); b.castShadow = b.receiveShadow = true; g.add(b); return b; };
+    for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) box(0.35, t.h, 0.35, wood, x * 1.3, t.h / 2, z * 1.3);
+    box(3.4, 0.3, 3.4, wood, 0, t.h, 0);
+    for (const [x, z, w, d] of [[0, -1.6, 3.4, 0.15], [0, 1.6, 3.4, 0.15], [-1.6, 0, 0.15, 3.4], [1.6, 0, 0.15, 3.4]]) box(w, 1, d, wood, x, t.h + 0.6, z);
+    for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) box(0.15, 2.4, 0.15, wood, x * 1.5, t.h + 1.3, z * 1.5);
+    box(4, 0.25, 4, dark, 0, t.h + 2.5, 0);
+    for (let y = 0.5; y < t.h; y += 0.6) box(1, 0.1, 0.1, dark, 0, y, 1.75);           // ladder rungs
+    for (const x of [-0.5, 0.5]) box(0.1, t.h, 0.1, dark, x, t.h / 2, 1.75);
+    this.scene.add(g);
+  }
+
+  // A crypt: a stone doorway into the ground, with a skull over it
+  buildCrypt(c) {
+    const g = new THREE.Group(), stone = M(0x6a6470), black = new THREE.MeshBasicMaterial({ color: 0x050308 });
+    g.position.set(c.x, LAND_Y, c.z);
+    const box = (w, h, d, m, x, y, z) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); b.position.set(x, y, z); b.castShadow = b.receiveShadow = true; g.add(b); return b; };
+    box(5, 3.4, 3, stone, 0, 1.7, -1.5);
+    box(2, 2.4, 0.1, black, 0, 1.2, 0.02);
+    box(5.4, 0.5, 3.4, stone, 0, 3.6, -1.5);
+    box(0.8, 0.7, 0.7, M(0xe8e4d8), 0, 4.2, -0.4);
+    for (const x of [-0.18, 0.18]) box(0.18, 0.18, 0.05, black, x, 4.3, -0.03);
+    for (const x of [-2.8, 2.8]) box(0.8, 4.4, 0.8, stone, x, 2.2, 0);
+    this.scene.add(g);
+  }
+
+  // A boxing ring on the ground: canvas, corner posts and ropes
+  buildRing(r) {
+    const g = new THREE.Group(), red = M(0xc81e1e), blue = M(0x1e3cc8), white = M(0xf0f0f0);
+    g.position.set(r.x, LAND_Y, r.z);
+    const box = (w, h, d, m, x, y, z) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); b.position.set(x, y, z); b.castShadow = b.receiveShadow = true; g.add(b); return b; };
+    box(10, 0.12, 10, white, 0, 0.06, 0);
+    box(10.4, 0.1, 10.4, M(0x2a2a3a), 0, 0.03, 0);
+    for (const [x, z, m] of [[-5, -5, red], [5, 5, blue], [-5, 5, white], [5, -5, white]]) box(0.3, 1.8, 0.3, m, x, 0.9, z);
+    for (const y of [0.6, 1.1, 1.6]) {
+      box(10, 0.06, 0.06, white, 0, y, -5); box(0.06, 0.06, 10, white, -5, y, 0); box(0.06, 0.06, 10, white, 5, y, 0);
+      for (const x of [-3.5, 3.5]) box(3, 0.06, 0.06, white, x, y, 5);   // a gap in the front ropes to climb in
+    }
+    this.scene.add(g);
   }
 
   label(text) {
@@ -130,6 +179,8 @@ export class WarZoneArt {
         if (d < 40) view.shake = Math.max(view.shake, (e.bomb ? 1 : 0.6) * (1 - d / 40));
       }
     }
+    if (e.type === 'planeHit') dg.burst({ x: e.plane.x, y: e.plane.y, z: e.plane.z }, 0xfff0a0, 5, { speed: 4, up: 1, size: 0.3, grav: 0 });
+    if (e.type === 'planeDown') dg.burst({ x: e.plane.x, y: e.plane.y, z: e.plane.z }, 0xff8020, 30, { speed: 7, up: 3, size: 0.5, life: 1, grav: 2 });
     if (e.type === 'allyDown') dg.burst({ x: e.ally.x, y: LAND_Y + 0.6, z: e.ally.z }, 0x2a5ab0, 12, { speed: 2.5, up: 3 });
     if (e.type === 'zoneSecured') {
       const zn = e.zone;
@@ -173,12 +224,29 @@ export class WarZoneArt {
         c.p.visible = k > 0.4 || c.t < 0.5;
       }
     }
+    // Red Army planes (the Airplanes game's fighter, in red)
+    if (!this.planeParts) this.planeParts = new Map();
+    const live = new Set();
+    for (const p of war.planes) {
+      live.add(p.id);
+      let parts = this.planeParts.get(p.id);
+      if (!parts) {
+        parts = this.ws.sky.buildPlane({ color: 0xc02a2a, team: 1, name: 'RED', craftId: 'plane', craft: { ...this.ws.planeCraft, design: { wings: 'swept', trim: 0x2a2a2a, armor: 0 } } });
+        parts.tag.visible = false;
+        this.planeParts.set(p.id, parts);
+      }
+      parts.root.visible = !p.crashed;
+      parts.root.position.set(p.x, p.y, p.z);
+      parts.root.rotation.set(p.alive ? 0 : 0.5, p.yaw, p.alive ? 0.45 : p.roll);
+      if (!p.alive && !p.crashed && Math.random() < 0.5) this.ws.dg.burst({ x: p.x, y: p.y, z: p.z }, Math.random() < 0.4 ? 0xff7a20 : 0x2a2a2a, 1, { speed: 0.5, up: 1, size: 0.6, life: 1.2, grav: -1 });
+    }
+    for (const [id, parts] of this.planeParts) if (!live.has(id)) { this.scene.remove(parts.root, parts.tag); this.planeParts.delete(id); }
     // Tracers
     const pos = this.tracerLines.geometry.attributes.position, col = this.tracerLines.geometry.attributes.color;
     let n = 0;
     for (const tr of war.tracers) {
       if (n >= 200) break;
-      pos.setXYZ(n * 2, tr.x1, LAND_Y + 1.1, tr.z1); pos.setXYZ(n * 2 + 1, tr.x2, LAND_Y + 1.0, tr.z2);
+      pos.setXYZ(n * 2, tr.x1, tr.y1 ?? LAND_Y + 1.1, tr.z1); pos.setXYZ(n * 2 + 1, tr.x2, tr.y2 ?? LAND_Y + 1.0, tr.z2);
       const c = tr.red ? [1, 0.45, 0.3] : [0.5, 0.8, 1];
       col.setXYZ(n * 2, ...c); col.setXYZ(n * 2 + 1, ...c);
       n++;

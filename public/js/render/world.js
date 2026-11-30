@@ -11,7 +11,7 @@ import { DungeonScene } from './dungeon.js';
 import { SkyScene } from './sky.js';
 import { CRAFTS } from '../game/air.js';
 import { WarZoneArt } from './warzones.js';
-import { ISLANDS, LANDMARKS, TREES, HOUSES, WELLS, LAKES, HOME, LAND_Y, coastR, insideHome, forwardOf, groundAt } from '../game/world.js';
+import { ISLANDS, LANDMARKS, TREES, HOUSES, WELLS, LAKES, HOME, LAND_Y, CONTINENT_R, coastR, insideHome, forwardOf, groundAt } from '../game/world.js';
 
 const v = (x, y, z) => new THREE.Vector3(x, y, z);
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -49,7 +49,7 @@ export class WorldScene {
     this.dg.buildFx();
     // The rifle isn't a Dungeon weapon: draw it here, everything else as usual
     const baseWeapon = DungeonScene.prototype.weaponMesh;
-    this.dg.weaponMesh = (id) => (id === 'rifle' ? this.rifleMesh() : baseWeapon.call(this.dg, id));
+    this.dg.weaponMesh = (id) => (id === 'rifle' ? this.rifleMesh() : id === 'pistol' ? this.pistolMesh() : baseWeapon.call(this.dg, id));
     this.sky = Object.create(SkyScene.prototype);
     this.sky.scene = this.scene;
 
@@ -72,6 +72,7 @@ export class WorldScene {
     this.scene.add(this.bulletMesh);
     world.on((e) => this.effect(e));
     // The war zones' battles (render/warzones.js), bombs, and sniper shots
+    this.planeCraft = CRAFTS.plane;
     this.warArt = world.war ? new WarZoneArt(this) : null;
     this.bombMeshes = new Map();
     this.bombGeo = new THREE.CapsuleGeometry(0.25, 0.8, 4, 8).rotateX(Math.PI / 2);
@@ -167,18 +168,29 @@ export class WorldScene {
       }
       return sh;
     };
-    flat(outline(14), sand, LAND_Y - 0.05);
-    flat(outline(0), grass, LAND_Y);
-    const skirt = new THREE.Mesh(new THREE.CylinderGeometry(1, 1.012, LAND_Y + 0.2, 240, 1, true), sand);
-    // shape the skirt to the coast
-    const pos = skirt.geometry.attributes.position;
-    for (let k = 0; k < pos.count; k++) {
-      const x = pos.getX(k), z = pos.getZ(k), a = Math.atan2(z, x), r = coastR(Math.cos(a), Math.sin(a)) + 14 + (pos.getY(k) < 0 ? 18 : 0);
-      pos.setXYZ(k, Math.cos(a) * r, pos.getY(k), Math.sin(a) * r);
+    // The ground: one even grid of 20 m tiles (big shapes with long thin
+    // triangles don't draw reliably). Land is flat at LAND_Y; past the coast
+    // the grid slopes down under the sea. Sand along the coast, grass inland
+    // (vertex colors tint one grass texture).
+    const size = (CONTINENT_R + 200) * 2, seg = 170;
+    const gg = new THREE.PlaneGeometry(size, size, seg, seg).rotateX(-Math.PI / 2);
+    const gp = gg.attributes.position, colors = new Float32Array(gp.count * 3);
+    const sandC = new THREE.Color(1.35, 1.2, 0.85), grassC = new THREE.Color(1, 1, 1);
+    for (let k = 0; k < gp.count; k++) {
+      const x = gp.getX(k), z = gp.getZ(k), d = Math.hypot(x, z), coast = coastR(x, z);
+      gp.setY(k, d < coast ? LAND_Y : Math.max(-3, LAND_Y - (d - coast) * 0.25));
+      const c = d > coast - 18 ? sandC : grassC;
+      colors[k * 3] = c.r; colors[k * 3 + 1] = c.g; colors[k * 3 + 2] = c.b;
     }
-    skirt.geometry.computeVertexNormals();
-    skirt.position.y = (LAND_Y - 0.2) / 2;
-    s.add(skirt);
+    gg.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    // UVs in meters, so the grass texture keeps its size
+    const uv = gg.attributes.uv;
+    for (let k = 0; k < uv.count; k++) uv.setXY(k, gp.getX(k), -gp.getZ(k));
+    gg.computeVertexNormals();
+    const groundMat = new THREE.MeshStandardMaterial({ map: grassTex, vertexColors: true, roughness: 1 });
+    const ground = new THREE.Mesh(gg, groundMat);
+    ground.receiveShadow = true;
+    s.add(ground);
     // Lakes: water with a sandy shore
     for (const l of LAKES) {
       const shore = new THREE.Mesh(new THREE.CircleGeometry(l.r + 6, 64).rotateX(-Math.PI / 2), sand);
@@ -425,6 +437,15 @@ export class WorldScene {
     const dish = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 0.2, 0.4, 12), M(0xffffff));
     dish.position.set(6.5, 14.6, 3); dish.rotation.x = 0.6; g.add(dish);
     this.radar = dish;
+  }
+
+  // A small dark pistol, held like the rifle (pointing along -y from the hand).
+  pistolMesh() {
+    const grp = new THREE.Group();
+    const metal = WorldScene.mat(0x2a2c30, { metalness: 0.5, roughness: 0.4 }), grip = WorldScene.mat(0x5a3a22);
+    WorldScene.box(grp, 0.07, 0.34, 0.08, metal, 0, -0.2, 0.04);   // barrel and slide
+    WorldScene.box(grp, 0.07, 0.1, 0.16, grip, 0, -0.06, -0.04);   // grip
+    return grp;
   }
 
   rifleMesh() {
@@ -687,6 +708,27 @@ export class WorldScene {
       if (e.giver) fig.head.add(DungeonScene.box(0.5, 0.08, 0.5, WorldScene.mat(0x5a3a1a), 0.43)).position.y = 0.43;   // a hat
       return this.finishFigure(fig, e);
     }
+    if (e.kind === 'duelist' && e.boxer) {
+      // A Red Army boxing champion: bare-chested, red shorts and big red gloves
+      const fig = this.dg.buildHumanoid({ skin: 0xc68642, shirt: 0xc68642, pants: 0xc81e1e, hair: 0x111111 });
+      this.dg.addEyes(fig, 0x101010);
+      const glove = WorldScene.mat(0xd01818);
+      fig.mats.push(glove);
+      fig.hand.add(DungeonScene.box(0.3, 0.3, 0.3, glove, 0.05));
+      fig.offHand.add(DungeonScene.box(0.3, 0.3, 0.3, glove, 0.05));
+      fig.body.add(DungeonScene.box(0.5, 0.1, 0.3, WorldScene.mat(0xffd23f), 0.62));   // a belt
+      return this.finishFigure(fig, e);
+    }
+    if (e.kind === 'duelist' && e.bone) {
+      // The Bone Knight: a skeleton in black armor with a sword
+      const fig = this.dg.buildHumanoid({ skin: 0xe8e4d8, shirt: 0x1a1a22, pants: 0x1a1a22 });
+      this.dg.addEyes(fig, 0xff3030, 0.24, true);
+      fig.head.add(DungeonScene.box(0.46, 0.2, 0.46, WorldScene.mat(0x2a2a30), 0.42));
+      const sword = this.dg.weaponMesh('sword');
+      sword.rotation.x = -0.7;
+      fig.hand.add(sword);
+      return this.finishFigure(fig, e);
+    }
     if (e.kind === 'duelist') {
       // Swordsmen: dark armor, a cape, a helmet with a plume, and a sword
       const boss = e.boss || e.challenger;
@@ -730,20 +772,20 @@ export class WorldScene {
 
   poseFigure(fig, e, dt) {
     this.dg.pose(fig, e, dt);
-    // Walkers stand on the island's flat ground
-    fig.root.position.y += LAND_Y;
+    // Walkers stand on the flat ground (or up a sniper tower)
+    fig.root.position.y += LAND_Y + (e.elev || 0);
     fig.shadow.position.y = LAND_Y + 0.02;
     const t = this.time;
     if (e.kind === 'hero') {
       fig.root.visible = fig.root.visible && !e.inJet;
       fig.shadow.visible = !e.inJet && e.alive;
       // Fists: jab, cross, then a big hook
-      if (e.melee === 'fists' && e.swingT > 0) {
+      if ((e.melee === 'fists' || e.fistMode) && e.swingT > 0) {
         const k = 1 - e.swingT / 0.22;
         const arm = e.combo === 2 ? fig.arms[0] : fig.arms[1];
         if (e.combo === 0) { fig.arms[1].rotation.set(-Math.PI / 2, -0.9 + k * 1.6, 0); fig.body.rotation.y = 0.5 - k; }
         else { arm.rotation.set(-Math.PI / 2, 0, 0); arm.position.z = Math.sin(Math.min(1, k) * Math.PI) * 0.3; }
-      } else if (e.melee === 'fists') {
+      } else if ((e.melee === 'fists' || e.fistMode)) {
         // Guard up
         fig.arms[0].rotation.x = -1.1 + Math.sin(t * 3) * 0.05;
         fig.arms[1].rotation.x = -1.2 + Math.sin(t * 3 + 1) * 0.05;
@@ -901,6 +943,8 @@ export class WorldScene {
       const own = this.jetParts[view.hero.index], j = w.jets[view.hero.index];
       const scoping = view.hero.inJet && j.alive && j.scope;
       if (own) own.root.visible = j.alive && !scoping;
+      const me = this.figures.get(view.hero.id);
+      if (me && view.hero.scope) me.root.visible = false;     // up a tower: don't see your own head
       // The sun's shadow box follows this view's camera
       const c = view.camLook;
       const sx = Math.round(c.x), sz = Math.round(c.z);
@@ -911,6 +955,7 @@ export class WorldScene {
       if (split) gl.setScissor(r.x, H - r.y - r.h, r.w, r.h);
       gl.render(this.scene, view.camera);
       if (own) own.root.visible = j.alive;
+      if (me && view.hero.scope) me.root.visible = true;
     }
     if (split) gl.setScissorTest(false);
     gl.setViewport(0, 0, window.innerWidth, H);
@@ -1046,11 +1091,13 @@ export class WorldScene {
       const a = this.time * 0.08;
       pos = v(Math.cos(a) * 70, 38, Math.sin(a) * 70 + 10);
       look = v(0, 2, 0);
-    } else if (h.inJet && j.alive && j.scope) {
-      // The sniper scope: look out from the vehicle, zoomed in
-      const d = forwardOf(j.scope.yaw, j.scope.pitch);
-      view.camPos.set(j.x, j.y - 0.5, j.z);
-      view.camLook.set(j.x + d.x * 50, j.y - 0.5 + d.y * 50, j.z + d.z * 50);
+    } else if ((h.inJet && j.alive && j.scope) || (!h.inJet && h.scope)) {
+      // The sniper scope: look out from the vehicle (or the tower top), zoomed in
+      const sc = h.inJet ? j.scope : h.scope;
+      const o = h.inJet ? { x: j.x, y: j.y - 0.5, z: j.z } : { x: h.x, y: LAND_Y + h.elev + 1.5, z: h.z };
+      const d = forwardOf(sc.yaw, sc.pitch);
+      view.camPos.set(o.x, o.y, o.z);
+      view.camLook.set(o.x + d.x * 50, o.y + d.y * 50, o.z + d.z * 50);
       cam.position.copy(view.camPos);
       cam.up.set(0, 1, 0);
       cam.lookAt(view.camLook);

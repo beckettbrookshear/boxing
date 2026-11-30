@@ -15,18 +15,23 @@
 //
 // Hooks in world.js: `world.war = new WarZones(world)`, `this.war.update(dt)`
 // in update(), and `if (m.zone) return;` at the top of updateMob().
+//
+// Every zone also has one of the other games in it (there are no separate
+// stations any more): a sniper TOWER (Army), a monster CRYPT (Dungeon), a
+// boxing RING with a Red Army champion (Boxing), or Red Army PLANES overhead
+// (Airplanes). Doing each once earns its badge (world.award).
 
 import { groundAt, ISLANDS, LAKES, LAND_Y } from './world.js';
 
 export const ZONES_DEF = [
-  { id: 'windmill', name: 'Windmill Ridge', x: 250, z: -350, red: 12 },
-  { id: 'muddy', name: 'Muddy Fields', x: -300, z: -150, red: 10 },
-  { id: 'bridge', name: 'Broken Bridge', x: 600, z: 400, red: 12 },
-  { id: 'crater', name: 'Crater Valley', x: -600, z: 650, red: 14 },
-  { id: 'farm', name: 'Old Farm', x: -950, z: -750, red: 12 },
-  { id: 'pinehill', name: 'Pine Hill', x: 1000, z: -700, red: 14 },
-  { id: 'road', name: 'Dusty Road', x: -400, z: 1000, red: 14 },
-  { id: 'shore', name: 'Lakeshore Line', x: 400, z: 1150, red: 16 },
+  { id: 'windmill', name: 'Windmill Ridge', x: 250, z: -350, red: 12, feature: 'tower' },
+  { id: 'muddy', name: 'Muddy Fields', x: -300, z: -150, red: 10, feature: 'ring' },
+  { id: 'bridge', name: 'Broken Bridge', x: 600, z: 400, red: 12, feature: 'air' },
+  { id: 'crater', name: 'Crater Valley', x: -600, z: 650, red: 14, feature: 'crypt' },
+  { id: 'farm', name: 'Old Farm', x: -950, z: -750, red: 12, feature: 'tower' },
+  { id: 'pinehill', name: 'Pine Hill', x: 1000, z: -700, red: 14, feature: 'air' },
+  { id: 'road', name: 'Dusty Road', x: -400, z: 1000, red: 14, feature: 'crypt' },
+  { id: 'shore', name: 'Lakeshore Line', x: 400, z: 1150, red: 16, feature: 'ring' },
 ];
 export const ZONE_R = 42;          // how big a battle is
 const ACTIVE_R = 320;              // comes alive when a player is this close
@@ -42,6 +47,10 @@ const wrap = (a) => { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI)
 // Ally (blue) soldiers: tuned so they hold their own but need your help to win.
 const ALLY = { hp: 45, speed: 2.0, r: 0.4, dmg: 7, acc: 0.22, cd: [1.4, 2.2], windup: 0.5 };
 const RED_ACC = 0.25;              // chance a red shot at a blue soldier hits
+const TOWER_H = 9, TOWER_KILLS = 5;
+const CRYPT_WAVES = [['zombie', 'zombie', 'zombie'], ['skeleton', 'skeleton', 'spider', 'spider'], ['skeleton', 'skeleton', 'knight']];
+const CHAMPIONS = ['Iron Ivan', 'Big Bruno', 'Knuckles Kozlov', 'Red Rocky'];
+const PLANES = 3, PLANE_HP = 40, PLANE_R = 4;
 
 export class WarZones {
   constructor(world) {
@@ -62,6 +71,147 @@ export class WarZones {
         craters: Array.from({ length: 7 }, () => ({ dx: rand(-ZONE_R, ZONE_R) * 0.8, dz: rand(-ZONE_R, ZONE_R) * 0.8, r: rand(1.5, 3.2) })),
       };
     });
+    // Each zone's feature: where it stands (on the blue side's flank, so you
+    // can reach it), and its state
+    this.planes = [];
+    this.zones.forEach((zn, i) => {
+      const flank = this.linePoint(zn, -1, i % 2 ? 26 : -26, 14);
+      if (zn.feature === 'tower') zn.tower = { x: flank.x, z: flank.z, h: TOWER_H, kills: 0, look: { x: zn.dir.x, z: zn.dir.z }, zone: zn };
+      if (zn.feature === 'crypt') zn.crypt = { ...this.linePoint(zn, 1, i % 2 ? 28 : -28, 6), wave: 0, cleared: false, mobs: [] };
+      if (zn.feature === 'ring') zn.ring = { ...flank, won: false, champ: null, name: CHAMPIONS[i % CHAMPIONS.length] };
+      if (zn.feature === 'air') zn.air = { cleared: false, left: PLANES };
+    });
+    // Towers, crypt doors and rings are solid where they stand
+    for (const zn of this.zones) {
+      if (zn.tower) world.solids.push({ x: zn.tower.x, z: zn.tower.z, r: 1.6 });
+      if (zn.crypt) world.solids.push({ x: zn.crypt.x, z: zn.crypt.z - 1.5, r: 2.2 });
+    }
+  }
+
+  // ---------------------------------------------------------------- features
+  towerNear(x, z) {
+    for (const zn of this.zones) if (zn.tower && Math.hypot(zn.tower.x - x, zn.tower.z - z) < 3.4) return zn.tower;
+    return null;
+  }
+
+  towerKill(t) {
+    t.kills++;
+    this.w.emit('towerKill', { kills: t.kills, need: TOWER_KILLS });
+    if (t.kills === TOWER_KILLS) this.w.award('army');
+  }
+
+  // Crypt: when you come close, monsters climb out in waves; clear them all.
+  updateCrypt(zn, dt) {
+    const c = zn.crypt, w = this.w;
+    if (c.cleared) return;
+    const near = w.heroes.some((h) => h.alive && !h.inJet && Math.hypot(h.x - c.x, h.z - c.z) < 30);
+    if (c.mobs.some((m) => m.alive) || !near) return;
+    c.restT = (c.restT || 0) + dt;
+    if (c.wave > 0 && c.restT < 2.5) return;
+    c.restT = 0;
+    if (c.wave >= CRYPT_WAVES.length) { c.cleared = true; w.emit('cryptCleared', { zone: zn }); w.award('dungeon'); return; }
+    c.mobs = CRYPT_WAVES[c.wave].map((kind, i) => {
+      const a = (i / 3) * Math.PI - Math.PI / 2;
+      const x = c.x + Math.cos(a) * 3, z = c.z + 3 + Math.sin(a) * 2;
+      const m = w.spawnMob(kind === 'knight' ? 'duelist' : kind, x, z, null);
+      Object.assign(m, { state: 'chase', leash: 40, crypt: zn.id });
+      if (kind === 'knight') Object.assign(m, { name: 'Bone Knight', hp: 160, maxHp: 160, boss: true, bone: true });
+      return m;
+    });
+    c.wave++;
+    w.emit('cryptWave', { zone: zn, wave: c.wave, waves: CRYPT_WAVES.length });
+  }
+
+  // Ring: a Red Army boxing champion waits in the ring. Fists only!
+  updateRing(zn) {
+    const r = zn.ring, w = this.w;
+    if (r.won) return;
+    if (!r.champ || (!r.champ.alive && r.champ.deadT > 1)) {
+      if (r.champ && !r.champ.alive) { r.won = true; w.emit('champBeaten', { zone: zn, name: r.name }); w.award('boxing'); return; }
+      const m = w.spawnMob('duelist', r.x, r.z, null);
+      Object.assign(m, { name: r.name, boxer: true, hp: 150, maxHp: 150, leash: 18, boss: true, home: { x: r.x, z: r.z } });
+      r.champ = m;
+    }
+    const m = r.champ;
+    if (m.alive && !m.announced && w.heroes.some((h) => !h.inJet && Math.hypot(h.x - r.x, h.z - r.z) < 13)) {
+      m.announced = true;
+      w.emit('challenge', { name: m.name, mob: m, boxing: true });
+    }
+  }
+
+  // Planes: circle the zone, bomb the blue line now and then, and shoot at
+  // players' vehicles that come close.
+  updateAir(zn, dt) {
+    const a = zn.air, w = this.w;
+    if (a.cleared) return;
+    let mine = this.planes.filter((p) => p.zone === zn.id);
+    if (!mine.length && a.left > 0) {
+      for (let i = 0; i < a.left; i++) this.planes.push({ id: w.nextId++, zone: zn.id, ang: (i / a.left) * Math.PI * 2, rad: 55 + i * 12, alt: 45 + i * 10,
+        x: zn.x, y: LAND_Y + 50, z: zn.z, yaw: 0, pitch: 0, roll: 0.5, hp: PLANE_HP, alive: true, fallT: 0, bombT: rand(4, 9), gunT: rand(1, 3) });
+      mine = this.planes.filter((p) => p.zone === zn.id);
+    }
+    for (const p of mine) {
+      if (!p.alive) {
+        // Spinning down in flames
+        p.fallT += dt;
+        p.y -= (8 + p.fallT * 14) * dt; p.roll += 6 * dt; p.ang += 0.25 * dt;
+        p.x = zn.x + Math.cos(p.ang) * p.rad; p.z = zn.z + Math.sin(p.ang) * p.rad;
+        if (p.y <= LAND_Y && !p.crashed) { p.crashed = true; this.explode({ x: p.x, z: p.z }, 6, 40, false, null); }
+        continue;
+      }
+      p.ang += (30 / p.rad) * dt;
+      const nx = zn.x + Math.cos(p.ang) * p.rad, nz = zn.z + Math.sin(p.ang) * p.rad;
+      p.yaw = Math.atan2(nx - p.x, nz - p.z);
+      p.x = nx; p.z = nz; p.y = LAND_Y + p.alt + Math.sin(w.time * 0.7 + p.id) * 4;
+      // Bomb run on the blue line
+      p.bombT -= dt;
+      if (p.bombT <= 0) {
+        p.bombT = rand(6, 11);
+        const tgt = this.blues(zn).find((s) => s.alive);
+        if (tgt) this.explode({ x: tgt.x + rand(-3, 3), z: tgt.z + rand(-3, 3) }, 5, 30, true, null);
+      }
+      // Guns at nearby player vehicles
+      p.gunT -= dt;
+      if (p.gunT <= 0) {
+        p.gunT = rand(1.2, 2.2);
+        w.heroes.forEach((h, i) => {
+          const j = w.jets[i];
+          if (!h.inJet || !j.alive || j.landed) return;
+          const d = Math.hypot(j.x - p.x, j.y - p.y, j.z - p.z);
+          if (d < 90) { this.tracers.push({ x1: p.x, z1: p.z, x2: j.x, z2: j.z, y1: p.y, y2: j.y, t: 0, red: true }); if (Math.random() < 0.45) w.damageJet(j, 8, h); }
+        });
+      }
+    }
+    if (a.left <= 0 && mine.every((p) => !p.alive)) { a.cleared = true; w.emit('skyCleared', { zone: zn }); w.award('air'); }
+  }
+
+  hurtPlane(p, dmg, by) {
+    if (!p.alive) return;
+    p.hp -= dmg;
+    this.w.emit('planeHit', { plane: p });
+    if (p.hp <= 0) {
+      p.alive = false;
+      const zn = this.zones.find((z) => z.id === p.zone);
+      zn.air.left--;
+      this.w.gold += 15;
+      this.w.emit('planeDown', { plane: p, left: zn.air.left, by });
+    }
+  }
+
+  bulletHitsPlane(b) {
+    for (const p of this.planes) {
+      if (p.alive && Math.hypot(p.x - b.x, p.y - b.y, p.z - b.z) < PLANE_R) { this.hurtPlane(p, 12, null); return true; }
+    }
+    return false;
+  }
+
+  planeOnLine(o, d) {
+    for (const p of this.planes) {
+      if (!p.alive) continue;
+      const cx = p.x - o.x, cy = p.y - o.y, cz = p.z - o.z, t = cx * d.x + cy * d.y + cz * d.z;
+      if (t > 0 && Math.hypot(cx - d.x * t, cy - d.y * t, cz - d.z * t) < PLANE_R) return p;
+    }
+    return null;
   }
 
   openLand(x, z) {
@@ -109,6 +259,12 @@ export class WarZones {
     for (const m of this.reds(zn)) { if (m.alive) zn.redLeft++; m.alive = false; m.deadT = 99; }
     this.w.mobs = this.w.mobs.filter((m) => m.zone !== zn.id);
     this.allies = this.allies.filter((a) => a.zone !== zn.id);
+    // Features pause too: a half-done crypt wave starts over, the champion and
+    // the planes wait for you
+    if (zn.crypt && !zn.crypt.cleared) { if (zn.crypt.mobs.some((m) => m.alive)) zn.crypt.wave = Math.max(0, zn.crypt.wave - 1); for (const m of zn.crypt.mobs) m.alive = false; zn.crypt.mobs = []; }
+    if (zn.ring && zn.ring.champ && zn.ring.champ.alive) { zn.ring.champ.alive = false; zn.ring.champ.deadT = 99; zn.ring.champ = null; }
+    this.planes = this.planes.filter((p) => p.zone !== zn.id);   // the ones left come back when you do
+    this.w.mobs = this.w.mobs.filter((m) => m.alive || m.deadT < 1.2);
   }
 
   spawnBlue(zn) {
@@ -148,6 +304,10 @@ export class WarZones {
       const at = { x: zn.x + rand(-ZONE_R, ZONE_R) * 0.8, z: zn.z + rand(-ZONE_R, ZONE_R) * 0.8 };
       if (groundAt(at.x, at.z).kind === 'land' && !w.heroes.some((h) => !h.inJet && Math.hypot(h.x - at.x, h.z - at.z) < 7)) this.explode(at, 3, 25, false);
     }
+    // The zone's feature
+    if (zn.crypt) this.updateCrypt(zn, dt);
+    if (zn.ring) this.updateRing(zn);
+    if (zn.air) this.updateAir(zn, dt);
     // Soldiers fight
     for (const m of this.reds(zn)) this.updateSoldier(m, zn, dt, blues, true);
     for (const a of this.blues(zn)) this.updateSoldier(a, zn, dt, reds, false);

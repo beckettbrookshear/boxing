@@ -655,7 +655,7 @@ const MENUS = {
         right: () => { settings.worldPlayers = 3 - settings.worldPlayers; saveSettings(); syncTitleItems(); } },
       worldCraftItem(() => (settings.worldPlayers === 2 ? 'P1 Starts With' : 'Start With'), 'worldCraft'),
       { show: () => settings.worldPlayers === 2, ...worldCraftItem(() => 'P2 Starts With', 'worldCraft2') },
-      { label: '<small>A giant world at war: help the towns, duel challengers, free the Red Army camps, fly between islands, win the 🥊 ✈️ ⚔️ 🎯 trophies</small>' },
+      { label: '<small>A giant world at war: battles everywhere, towns to help, duels, bombs and sniping. Box, fly, raid crypts and snipe in the war zones for the 🥊 ✈️ ⚔️ 🎯 badges</small>' },
       backItem,
     ],
   },

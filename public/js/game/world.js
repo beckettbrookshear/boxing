@@ -98,14 +98,17 @@ export const WELLS = ISLANDS.filter((i) => i.town).map((i) => ({ x: i.x, z: i.z,
 // Landmarks: step up to the door (the south side, toward the camera) and press
 // Y to play that game. `solid` is the radius you can't walk through.
 const at = (id) => ISLANDS.find((i) => i.id === id);
-export const LANDMARKS = [
-  { kind: 'boxing', island: 'arena', name: 'Boxing Arena', x: at('arena').x, z: at('arena').z, solid: 9, icon: '🥊', goal: 'Beat the champion in the ring' },
-  { kind: 'dungeon', island: 'castle', name: 'Dungeon Castle', x: at('castle').x, z: at('castle').z - 2, solid: 10, icon: '⚔️', goal: 'Fight through the dungeon and beat the Bone King' },
-  { kind: 'army', island: 'fort', name: 'Army Fort', x: at('fort').x, z: at('fort').z - 5, solid: 9, icon: '🎯', goal: 'Climb the sniper tower and stop the red army' },
-  { kind: 'air', island: 'airbase', name: 'Sky Base', x: at('airbase').x + 15, z: at('airbase').z - 38, solid: 7, icon: '✈️', goal: 'Win a dogfight: first to 3 shoot-downs' },
+// No stations: every game's action happens out in the war zones instead (see
+// game/warzones.js). LANDMARKS stays (empty) for the code that still loops over it.
+export const LANDMARKS = [];
+// Badges: one for using each of the other games' skills in a war zone.
+export const BADGES = [
+  { kind: 'boxing', icon: '🥊', name: 'Brawler', goal: 'Beat a Red Army champion in a boxing ring (fists only!)' },
+  { kind: 'air', icon: '✈️', name: 'Ace Pilot', goal: 'Shoot down the Red Army planes over a war zone' },
+  { kind: 'dungeon', icon: '⚔️', name: 'Crypt Raider', goal: 'Clear the monsters out of a crypt in a war zone' },
+  { kind: 'army', icon: '🎯', name: 'Sharpshooter', goal: 'Snipe 5 soldiers from a sniper tower' },
 ];
-for (const l of LANDMARKS) l.door = { x: l.x, z: l.z + l.solid + 1.6 };
-export const TROPHY_KINDS = LANDMARKS.map((l) => l.kind);
+export const TROPHY_KINDS = BADGES.map((b) => b.kind);
 
 // Chests: what you find out in the world
 const CHESTS = [
@@ -142,8 +145,10 @@ export const MOBS = {
   // Sword fighters: challengers, bandits and Red Army officers. They block.
   duelist: { name: 'Swordsman', hp: 90, speed: 3.0, r: 0.4, dmg: 9, reach: 1.7, windup: 0.45, cd: 1.0, gems: 3, duelist: true },
 };
-// Bows from the Dungeon, plus the rifle you earn late in the war
+// The pistol you start with, bows from the Dungeon, plus the rifle you earn
+// late in the war. `infinite`: never runs out of ammo.
 export const RANGED = {
+  pistol: { name: 'Pistol', icon: '🔫', dmg: 12, speed: 60, cd: 0.4, n: 1, spread: 0, pierce: false, infinite: true, desc: 'Your trusty sidearm: unlimited ammo' },
   ...DUNGEON_RANGED,
   rifle: { name: 'Rifle', icon: '💥', dmg: 45, speed: 75, cd: 0.75, n: 1, spread: 0, pierce: true, desc: 'Long range, goes through enemies' },
 };
@@ -352,7 +357,7 @@ export class World {
         id: this.nextId++, kind: 'hero', slot: n > 1 ? i : null, index: i, name: n > 1 ? `P${i + 1}` : 'YOU', color: [0x2f7de0, 0x30b050][i],
         x: SPAWN.x + i * 2, z: SPAWN.z + i, y: LAND_Y, r: HERO_R, face: -Math.PI / 2,
         hp: HERO_HP, maxHp: HERO_HP, alive: true, deadT: 0,
-        melee: 'fists', ranged: null, arrows: 0,
+        melee: 'fists', ranged: 'pistol', arrows: 0,
         attackCD: 0, swingT: 0, combo: 0, shootCD: 0, shootT: 0,
         rollT: 0, rollCD: 0, rollDir: 0, hurtT: 0, safeT: 0, calmT: 99,
         moving: false, walk: 0, kills: 0, dmgDealt: 0, inJet: false, use: null,
@@ -409,8 +414,25 @@ export class World {
     return {
       index: i, craft: (this.crafts || [])[i] || 'jet', x: rw.x - rw.len / 2 + 10 + i * 16, z: rw.z, y: LAND_Y + 1, yaw: rw.yaw, pitch: 0, roll: 0,
       speed: 0, spool: 0, engineOn: false, landed: true, sink: 0, agl: 0, boost: 1, boosting: false,
-      gunCD: 0, alive: true, deadT: 0, vel: { x: 0, y: 0, z: 0 }, warn: null, status: null,
+      gunCD: 0, alive: true, deadT: 0, vel: { x: 0, y: 0, z: 0 }, warn: null, status: null, hp: 100,
     };
+  }
+
+  // Red Army planes shoot at vehicles: enough hits and you go down.
+  damageJet(j, dmg, hero) {
+    if (!j.alive || j.landed) return;
+    j.hp -= dmg;
+    this.emit('jetHit', { hero, dmg });
+    if (j.hp <= 0) { const keep = [this.hero, this.jet]; this.hero = hero; this.jet = j; this.crashJet('shot'); [this.hero, this.jet] = keep; }
+  }
+
+  // A badge for using one of the other games' skills (once each).
+  award(kind) {
+    const first = !this.trophies[kind];
+    this.trophies[kind] = true;
+    if (first) this.gold += 40;
+    this.emit('trophy', { kind, first, count: this.trophyCount });
+    if (!this.allDone && this.trophyCount === TROPHY_KINDS.length) { this.allDone = true; this.emit('allTrophies'); }
   }
 
   fillNest(n) {
@@ -655,6 +677,20 @@ export class World {
     }
     h.calmT += dt;
     if (h.calmT > REGEN_DELAY && h.hp < h.maxHp) h.hp = Math.min(h.maxHp, h.hp + REGEN * dt);
+    // Up a sniper tower: the scope is open, the stick aims, A shoots, Y / B climbs down
+    if (h.tower) {
+      h.snipeCD = (h.snipeCD || 0) - dt;
+      h.scope.yaw = wrap(h.scope.yaw - (s.moveX || 0) * 0.8 * dt);
+      h.scope.pitch = clamp(h.scope.pitch + (s.moveY || 0) * 0.6 * dt, -1.2, 0.3);
+      h.moving = false;
+      if ((s.jab || s.fireHeld) && h.snipeCD <= 0) {
+        h.snipeCD = SNIPE_CD;
+        const r = this.snipeFrom({ x: h.x, y: LAND_Y + h.elev + 1.5, z: h.z }, h.scope, h);
+        if (r.kill && r.kill.zone && this.war) this.war.towerKill(h.tower);
+      }
+      if (s.upper || s.cross) this.climbDown(h);
+      return;
+    }
     h.attackCD -= dt; h.shootCD -= dt; h.rollCD -= dt;
     h.swingT = Math.max(0, h.swingT - dt);
     h.shootT = Math.max(0, h.shootT - dt);
@@ -699,8 +735,14 @@ export class World {
     let nearest = null, nd = 2.6;
     for (const n of this.npcs) { const d = Math.hypot(n.x - h.x, n.z - h.z); if (d < nd) { nd = d; nearest = n; } }
     if (nearest) h.use = { kind: 'talk', npc: nearest, x: nearest.x, z: nearest.z, label: `Talk to ${nearest.name}` };
+    // War-zone sniper towers
+    if (this.war) {
+      const t = this.war.towerNear(h.x, h.z);
+      if (t) h.use = { kind: 'tower', tower: t, x: t.x, z: t.z, label: '🎯 Climb the sniper tower' };
+    }
     if (s.upper && h.use) {
-      if (h.use.kind === 'talk') this.talk(h.use.npc);
+      if (h.use.kind === 'tower') this.climbUp(h, h.use.tower);
+      else if (h.use.kind === 'talk') this.talk(h.use.npc);
       else if (h.use.kind === 'jet') this.board();
       else if (h.use.kind === 'garage') this.swapCraft(gi);
       else this.emit('mission', { kind: h.use.landmark.kind, landmark: h.use.landmark });
@@ -722,7 +764,7 @@ export class World {
 
   respawnHero() {
     const h = this.hero;
-    Object.assign(h, { x: SPAWN.x + h.index * 2, z: SPAWN.z + h.index, alive: true, hp: h.maxHp, deadT: 0, safeT: 2, rollT: 0, inJet: false });
+    Object.assign(h, { tower: null, scope: null, elev: 0, x: SPAWN.x + h.index * 2, z: SPAWN.z + h.index, alive: true, hp: h.maxHp, deadT: 0, safeT: 2, rollT: 0, inJet: false });
     this.emit('respawn', { hero: h });
   }
 
@@ -741,7 +783,9 @@ export class World {
   }
 
   swing(h) {
-    const w = MELEE[h.melee];
+    // Squaring up to a boxing champion: you put your weapon away and punch
+    h.fistMode = this.mobs.some((m) => m.alive && m.boxer && Math.hypot(m.x - h.x, m.z - h.z) < 4);
+    const w = MELEE[h.fistMode ? 'fists' : h.melee];
     h.combo = (h.combo + 1) % 3;
     const big = h.combo === 0;
     h.attackCD = w.cd * (big ? 1.3 : 1);
@@ -757,20 +801,21 @@ export class World {
       this.hurtMob(m, dmg, h, w.push * (big ? 1.5 : 1));
       hit++;
     }
-    this.emit('swing', { hero: h, weapon: h.melee, big, hit });
+    this.emit('swing', { hero: h, weapon: h.fistMode ? 'fists' : h.melee, big, hit });
   }
 
   shoot(h) {
     if (!h.ranged) { h.shootCD = 0.4; this.emit('nope', { why: 'bow' }); return; }
     const w = RANGED[h.ranged];
-    if (h.arrows <= 0) { h.shootCD = 0.3; this.emit('nope', { why: 'arrows' }); return; }
-    h.arrows--;
+    // Out of arrows / rifle ammo: back to your pistol (it never runs out).
+    if (!w.infinite && h.arrows <= 0) { h.shootCD = 0.3; h.ranged = 'pistol'; this.emit('nope', { why: 'arrows' }); return; }
+    if (!w.infinite) h.arrows--;
     h.shootCD = w.cd;
     h.shootT = 0.25;
     this.autoAim(h, 18, 0.5);
     for (let i = 0; i < w.n; i++) {
       const a = h.face + (w.n > 1 ? (i / (w.n - 1) - 0.5) * w.spread * 2 : 0);
-      this.shots.push({ id: this.nextId++, kind: h.ranged === 'crossbow' ? 'bolt' : h.ranged === 'rifle' ? 'bullet' : 'arrow', from: 'hero', owner: h,
+      this.shots.push({ id: this.nextId++, kind: h.ranged === 'crossbow' ? 'bolt' : h.ranged === 'rifle' || h.ranged === 'pistol' ? 'bullet' : 'arrow', from: 'hero', owner: h,
         x: h.x + Math.cos(a) * 0.5, z: h.z + Math.sin(a) * 0.5, vx: Math.cos(a) * w.speed, vz: Math.sin(a) * w.speed,
         dmg: w.dmg, pierce: w.pierce, hitIds: new Set(), life: 1.4 });
     }
@@ -779,6 +824,11 @@ export class World {
 
   hurtMob(m, dmg, by, push = 0) {
     if (!m.alive) return;
+    // A boxing champion only counts punches (fists), like the Boxing game
+    if (m.boxer && !(by && by.kind === 'hero' && (by.melee === 'fists' || by.fistMode) && by.swingT > 0)) {
+      if (!m.fistsT || this.time - m.fistsT > 2) { m.fistsT = this.time; this.emit('fistsOnly', { mob: m, hero: by && by.kind === 'hero' ? by : null }); }
+      return;
+    }
     // A swordsman on guard blocks most of a hit from the front
     if (m.def.duelist && m.state === 'guard' && by && Math.abs(wrap(Math.atan2(by.z - m.z, by.x - m.x) - m.face)) < 1.3) {
       dmg *= 0.25;
@@ -1092,9 +1142,29 @@ export class World {
   // One sniper shot along the scope: the first enemy close to the line of fire
   // is hit hard; otherwise it hits the ground.
   snipe() {
-    const j = this.jet, h = this.hero, sc = j.scope;
+    const j = this.jet;
     j.snipeCD = SNIPE_CD;
-    const o = { x: j.x, y: j.y - 0.5, z: j.z }, d = forwardOf(sc.yaw, sc.pitch);
+    this.snipeFrom({ x: j.x, y: j.y - 0.5, z: j.z }, j.scope, this.hero);
+  }
+
+  climbUp(h, t) {
+    h.tower = t;
+    h.towerFrom = { x: h.x, z: h.z };
+    h.x = t.x; h.z = t.z; h.elev = t.h;
+    h.scope = { yaw: Math.atan2(t.look.x, t.look.z), pitch: -0.18 };
+    this.emit('towerClimb', { hero: h });
+  }
+
+  climbDown(h) {
+    h.tower = null; h.scope = null; h.elev = 0;
+    h.x = h.towerFrom.x; h.z = h.towerFrom.z;
+    this.emit('towerDown', { hero: h });
+  }
+
+  // A sniper shot from `o` along scope `sc`: the first enemy near the line of
+  // fire is hit hard; otherwise it hits the ground. Returns what it hit.
+  snipeFrom(o, sc, h) {
+    const d = forwardOf(sc.yaw, sc.pitch);
     let best = null, bt = SNIPE_RANGE;
     for (const m of this.mobs) {
       if (!m.alive) continue;
@@ -1104,13 +1174,19 @@ export class World {
       const px = cx - d.x * t, py = cy - d.y * t, pz = cz - d.z * t;
       if (Math.hypot(px, py, pz) < m.r + 0.55) { bt = t; best = m; }
     }
-    let to;
-    if (best) { to = { x: best.x, y: LAND_Y + 1, z: best.z }; this.hurtMob(best, SNIPE_DMG, h, 3); }
-    else {
+    let to, kill = null;
+    if (best) {
+      to = { x: best.x, y: LAND_Y + 1, z: best.z };
+      this.hurtMob(best, SNIPE_DMG, h, 3);
+      if (!best.alive) kill = best;
+    } else {
       const t = d.y < -0.01 ? Math.min(SNIPE_RANGE, (o.y - LAND_Y) / -d.y) : SNIPE_RANGE;
       to = { x: o.x + d.x * t, y: o.y + d.y * t, z: o.z + d.z * t };
     }
+    // Planes over a war zone can be sniped too
+    if (!best && this.war) { const p = this.war.planeOnLine(o, d); if (p) { to = { x: p.x, y: p.y, z: p.z }; this.war.hurtPlane(p, SNIPE_DMG * 0.5, h); } }
     this.emit('snipe', { hero: h, from: o, to, hit: !!best });
+    return { hit: best, kill };
   }
 
   // steady: the scope is open (hovering craft hold still instead of cruising)
@@ -1244,6 +1320,7 @@ export class World {
       b.life -= dt;
       b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
       if (b.y < groundAt(b.x, b.z).h) { b.life = 0; this.emit('bulletGround', { at: { x: b.x, y: b.y, z: b.z } }); continue; }
+      if (this.war && this.war.bulletHitsPlane(b)) { b.life = 0; continue; }
       for (const m of this.mobs) {
         if (m.alive && b.y < LAND_Y + 2.5 && Math.hypot(m.x - b.x, m.z - b.z) < m.r + 1) { this.hurtMob(m, 12, null, 2); b.life = 0; break; }
       }
