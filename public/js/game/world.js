@@ -366,7 +366,7 @@ export class World {
         melee: 'fists', ranged: 'sniper', arrows: 0,
         attackCD: 0, swingT: 0, combo: 0, shootCD: 0, shootT: 0,
         rollT: 0, rollCD: 0, rollDir: 0, hurtT: 0, safeT: 0, calmT: 99,
-        moving: false, walk: 0, kills: 0, dmgDealt: 0, inJet: false, inRocket: false, rocketDeck: 0, rocketX: 0, rocketZ: 0, use: null,
+        moving: false, walk: 0, kills: 0, dmgDealt: 0, inJet: false, inRocket: false, cameraMode: 'third', rocketDeck: 0, rocketX: 0, rocketZ: 0, use: null,
       });
       this.jets.push(this.newJet(i));
     }
@@ -643,6 +643,7 @@ export class World {
       this.hero = hero;
       this.jet = this.jets[i];
       const s = this.demo ? {} : this.controls(hero);
+      if (s.camToggle) hero.cameraMode = hero.cameraMode === 'first' ? 'third' : 'first';
       if (hero.inRocket) this.updateRocketInterior(s, dt);
       else if (hero.inJet) this.flyJet(s, dt);
       else this.updateHero(s, dt);
@@ -1061,6 +1062,7 @@ export class World {
     h.rocketX = 0;
     h.rocketZ = -1.45;
     h.elev = 0;
+    h.face = j.yaw;
     h.scope = null;
     h.tower = null;
     h.moving = false;

@@ -1053,10 +1053,13 @@ export class WorldScene {
       this.updateCamera(view, dt);
       // Looking through the scope: hide your own vehicle in your own view
       const own = this.jetParts[view.hero.index], j = w.jets[view.hero.index];
+      const firstPerson = view.hero.cameraMode === 'first';
       const scoping = view.hero.inJet && !view.hero.inRocket && j.alive && j.scope;
-      if (own) own.root.visible = j.alive && !scoping && !view.hero.inRocket;
-      const me = this.figures.get(view.hero.id);
-      if (me && view.hero.scope) me.root.visible = false;     // up a tower: don't see your own head
+      if (own) own.root.visible = j.alive && !scoping && !view.hero.inRocket && !(firstPerson && view.hero.inJet);
+      for (const hero of w.heroes) {
+        const figure = this.figures.get(hero.id);
+        if (figure) figure.root.visible = hero.alive && (!hero.inJet || hero.inRocket) && !(hero.id === view.hero.id && (firstPerson || hero.scope));
+      }
       // The sun's shadow box follows this view's camera
       const c = view.camLook;
       const sx = Math.round(c.x), sz = Math.round(c.z);
@@ -1067,7 +1070,6 @@ export class WorldScene {
       if (split) gl.setScissor(r.x, H - r.y - r.h, r.w, r.h);
       gl.render(this.scene, view.camera);
       if (own) own.root.visible = j.alive && !view.hero.inRocket;
-      if (me && view.hero.scope) me.root.visible = true;
     }
     if (split) gl.setScissorTest(false);
     gl.setViewport(0, 0, window.innerWidth, H);
@@ -1234,6 +1236,7 @@ export class WorldScene {
   // jet: a chase camera. The demo (menu background) circles Home Island.
   updateCamera(view, dt) {
     const w = this.w, h = view.hero, j = w.jets[h.index], cam = view.camera;
+    const firstPerson = h.cameraMode === 'first';
     let pos, look, fov = 50;
     if (w.demo) {
       const a = this.time * 0.08;
@@ -1252,18 +1255,40 @@ export class WorldScene {
       if (Math.abs(cam.fov - 18) > 0.1) { cam.fov = 18; cam.updateProjectionMatrix(); }
       return;
     } else if (h.inRocket && j.alive) {
-      const frontX = Math.sin(j.yaw), frontZ = Math.cos(j.yaw);
-      pos = v(j.x + frontX * 1.5, LAND_Y + h.elev + 10, j.z + frontZ * 1.5);
-      look = v(j.x, LAND_Y + h.elev + 0.2, j.z);
+      if (firstPerson) {
+        const fx = Math.cos(h.face), fz = Math.sin(h.face);
+        pos = v(h.x, LAND_Y + h.elev + 1.45, h.z);
+        look = v(h.x + fx * 16, LAND_Y + h.elev + 1.35, h.z + fz * 16);
+        fov = 74;
+      } else {
+        const frontX = Math.sin(j.yaw), frontZ = Math.cos(j.yaw);
+        pos = v(j.x + frontX * 1.5, LAND_Y + h.elev + 10, j.z + frontZ * 1.5);
+        look = v(j.x, LAND_Y + h.elev + 0.2, j.z);
+      }
     } else if (h.inJet && j.alive) {
-      const f = forwardOf(j.yaw, j.pitch * 0.6);
-      pos = v(j.x - f.x * 16, j.y - f.y * 16 + 5, j.z - f.z * 16);
-      look = v(j.x + f.x * 25, j.y + f.y * 25 + 1.5, j.z + f.z * 25);
-      fov = j.boosting ? 72 : 62;
-      pos.y = Math.max(pos.y, groundAt(pos.x, pos.z).h + 1.5);
+      const f = forwardOf(j.yaw, j.pitch);
+      if (firstPerson) {
+        const eye = j.craft === 'car' ? 0.88 : j.craft === 'heli' ? 0.45 : 0.32;
+        pos = v(j.x + f.x * 0.65, j.y + eye + f.y * 0.5, j.z + f.z * 0.65);
+        look = v(pos.x + f.x * 36, pos.y + f.y * 36, pos.z + f.z * 36);
+        fov = 76;
+      } else {
+        const chase = forwardOf(j.yaw, j.pitch * 0.6);
+        pos = v(j.x - chase.x * 16, j.y - chase.y * 16 + 5, j.z - chase.z * 16);
+        look = v(j.x + chase.x * 25, j.y + chase.y * 25 + 1.5, j.z + chase.z * 25);
+        fov = j.boosting ? 72 : 62;
+        pos.y = Math.max(pos.y, groundAt(pos.x, pos.z).h + 1.5);
+      }
     } else {
-      pos = v(h.x, LAND_Y + 7.5, h.z + 12);
-      look = v(h.x, LAND_Y + 1.2, h.z - 5);
+      if (firstPerson) {
+        const fx = Math.cos(h.face), fz = Math.sin(h.face);
+        pos = v(h.x, LAND_Y + (h.elev || 0) + 1.5, h.z);
+        look = v(h.x + fx * 18, LAND_Y + (h.elev || 0) + 1.4, h.z + fz * 18);
+        fov = 74;
+      } else {
+        pos = v(h.x, LAND_Y + 7.5, h.z + 12);
+        look = v(h.x, LAND_Y + 1.2, h.z - 5);
+      }
     }
     const k = dt > 0 ? 1 - Math.exp(-(h.inJet ? 6 : 5) * dt) : 1;
     if (view.camPos.distanceTo(pos) > 120) { view.camPos.copy(pos); view.camLook.copy(look); }

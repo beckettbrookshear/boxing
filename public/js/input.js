@@ -25,6 +25,7 @@ const BLOCKED_KEYS = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'Arr
 export const KEYMAPS = {
   full: {
     label: '⌨ Keyboard', power: 'U',
+    camToggle: ['KeyC'],
     keys: {
       up: ['KeyW', 'ArrowUp'], down: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'],
       jab: ['KeyJ'], cross: ['KeyK'], hook: ['KeyL'], upper: ['KeyI'],
@@ -33,6 +34,7 @@ export const KEYMAPS = {
   },
   left: {
     label: '⌨ Keyboard left (WASD)', power: 'V',
+    camToggle: ['KeyC'],
     keys: {
       up: ['KeyW'], down: ['KeyS'], left: ['KeyA'], right: ['KeyD'],
       jab: ['KeyF'], cross: ['KeyG'], hook: ['KeyR'], upper: ['KeyT'],
@@ -41,6 +43,7 @@ export const KEYMAPS = {
   },
   right: {
     label: '⌨ Keyboard right (arrows)', power: 'Enter',
+    camToggle: ['KeyN'],
     keys: {
       up: ['ArrowUp'], down: ['ArrowDown'], left: ['ArrowLeft'], right: ['ArrowRight'],
       jab: ['KeyJ'], cross: ['KeyK'], hook: ['KeyL'], upper: ['KeyI'],
@@ -146,6 +149,7 @@ export class Input {
     const held = (codes) => codes.some((c) => this.keys.has(c));
     const hit = (codes) => codes.some((c) => pressed.has(c));
     const s = emptyState();
+    s.camToggle = hit(map.camToggle || []);
     if (held(k.left)) s.moveX = -1;
     if (held(k.right)) s.moveX = 1;
     if (held(k.up)) s.moveY = 1;
