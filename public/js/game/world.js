@@ -145,9 +145,11 @@ export const MOBS = {
   // Sword fighters: challengers, bandits and Red Army officers. They block.
   duelist: { name: 'Swordsman', hp: 90, speed: 3.0, r: 0.4, dmg: 9, reach: 1.7, windup: 0.45, cd: 1.0, gems: 3, duelist: true },
 };
-// The pistol you start with, bows from the Dungeon, plus the rifle you earn
-// late in the war. `infinite`: never runs out of ammo.
+// The sniper rifle you start with, a pistol, bows from the Dungeon, plus the
+// rifle you earn late in the war. `infinite`: never runs out of ammo.
+// aim: how far away auto-aim picks targets (18 if not set).
 export const RANGED = {
+  sniper: { name: 'Sniper Rifle', icon: '🎯', dmg: 60, speed: 150, cd: 1.1, n: 1, spread: 0, pierce: false, infinite: true, aim: 60, desc: 'Your sniper rifle: hits hard from far away, unlimited ammo' },
   pistol: { name: 'Pistol', icon: '🔫', dmg: 12, speed: 60, cd: 0.4, n: 1, spread: 0, pierce: false, infinite: true, desc: 'Your trusty sidearm: unlimited ammo' },
   ...DUNGEON_RANGED,
   rifle: { name: 'Rifle', icon: '💥', dmg: 45, speed: 75, cd: 0.75, n: 1, spread: 0, pierce: true, desc: 'Long range, goes through enemies' },
@@ -357,7 +359,7 @@ export class World {
         id: this.nextId++, kind: 'hero', slot: n > 1 ? i : null, index: i, name: n > 1 ? `P${i + 1}` : 'YOU', color: [0x2f7de0, 0x30b050][i],
         x: SPAWN.x + i * 2, z: SPAWN.z + i, y: LAND_Y, r: HERO_R, face: -Math.PI / 2,
         hp: HERO_HP, maxHp: HERO_HP, alive: true, deadT: 0,
-        melee: 'fists', ranged: 'pistol', arrows: 0,
+        melee: 'fists', ranged: 'sniper', arrows: 0,
         attackCD: 0, swingT: 0, combo: 0, shootCD: 0, shootT: 0,
         rollT: 0, rollCD: 0, rollDir: 0, hurtT: 0, safeT: 0, calmT: 99,
         moving: false, walk: 0, kills: 0, dmgDealt: 0, inJet: false, use: null,
@@ -807,15 +809,15 @@ export class World {
   shoot(h) {
     if (!h.ranged) { h.shootCD = 0.4; this.emit('nope', { why: 'bow' }); return; }
     const w = RANGED[h.ranged];
-    // Out of arrows / rifle ammo: back to your pistol (it never runs out).
-    if (!w.infinite && h.arrows <= 0) { h.shootCD = 0.3; h.ranged = 'pistol'; this.emit('nope', { why: 'arrows' }); return; }
+    // Out of arrows / rifle ammo: back to your sniper rifle (it never runs out).
+    if (!w.infinite && h.arrows <= 0) { h.shootCD = 0.3; h.ranged = 'sniper'; this.emit('nope', { why: 'arrows' }); return; }
     if (!w.infinite) h.arrows--;
     h.shootCD = w.cd;
     h.shootT = 0.25;
-    this.autoAim(h, 18, 0.5);
+    this.autoAim(h, w.aim || 18, 0.5);
     for (let i = 0; i < w.n; i++) {
       const a = h.face + (w.n > 1 ? (i / (w.n - 1) - 0.5) * w.spread * 2 : 0);
-      this.shots.push({ id: this.nextId++, kind: h.ranged === 'crossbow' ? 'bolt' : h.ranged === 'rifle' || h.ranged === 'pistol' ? 'bullet' : 'arrow', from: 'hero', owner: h,
+      this.shots.push({ id: this.nextId++, kind: h.ranged === 'crossbow' ? 'bolt' : ['rifle', 'pistol', 'sniper'].includes(h.ranged) ? 'bullet' : 'arrow', from: 'hero', owner: h,
         x: h.x + Math.cos(a) * 0.5, z: h.z + Math.sin(a) * 0.5, vx: Math.cos(a) * w.speed, vz: Math.sin(a) * w.speed,
         dmg: w.dmg, pierce: w.pierce, hitIds: new Set(), life: 1.4 });
     }
@@ -1074,6 +1076,15 @@ export class World {
     if (j.landed && (s.moveY || 0) > 0.2 && !j.engineOn) { j.engineOn = true; this.emit('engine', { on: true }); }
     j.spool = clamp(j.spool + (j.engineOn ? SPOOL_UP : -SPOOL_DOWN) * dt, 0, 1);
     const C = CRAFT[j.craft];
+    // LB / RB (Q / E): stop. In the air every vehicle hovers in place (even
+    // jets and rockets), on the ground it brakes. Press again to go on.
+    if (s.slipL || s.slipR) {
+      j.hold = !j.hold;
+      if (!j.hold) j.graceT = 3;          // time to speed back up before a stall
+      this.emit('hold', { on: j.hold, hero: h, air: !j.landed });
+    }
+    j.graceT = Math.max(0, (j.graceT || 0) - dt);
+    if (j.hold && j.landed) s = { ...s, moveY: C.hover ? s.moveY : 0, block: false };
     j.bombCD = (j.bombCD || 0) - dt;
     j.snipeCD = (j.snipeCD || 0) - dt;
     if (j.bombs == null) j.bombs = BOMBS;
@@ -1201,8 +1212,13 @@ export class World {
     if (j.agl < FLOOR && below.kind !== 'land' && powered) { pitchIn = Math.max(pitchIn, (FLOOR - j.agl) / 4); j.warn = 'PULL UP'; }
     if (j.y > CEILING) pitchIn = Math.min(pitchIn, -(j.y - CEILING) / 10);
     j.yaw = wrap(j.yaw - turn * C.turn * dt);
-    const stall = C.hover ? 0 : clamp(1 - j.speed / (C.cruise * 0.55), 0, 1);
-    if (C.hover) {
+    // Holding still (LB / RB, or the scope): hover in place, nose level, the
+    // stick turns and climbs or sinks slowly.
+    const hold = (j.hold || steady) && j.spool > 0.5;
+    const stall = C.hover || hold || j.graceT > 0 ? 0 : clamp(1 - j.speed / (C.cruise * 0.55), 0, 1);
+    if (hold) {
+      j.pitch += (0 - j.pitch) * Math.min(1, 3 * dt);
+    } else if (C.hover) {
       // Quadcopter: the stick climbs and sinks; the nose just tips toward it.
       j.pitch += (pitchIn * 0.3 - j.pitch) * (1 - Math.exp(-C.pitch * 2 * dt));
     } else {
@@ -1213,14 +1229,17 @@ export class World {
     j.boosting = !!s.block && j.boost > 0.02 && j.spool > 0.9;
     j.boost = clamp(j.boost + (j.boosting ? -0.4 : 0.18) * dt, 0, 1);
     const f = forwardOf(j.yaw, j.pitch);
-    const target = steady && C.hover ? 0 : j.boosting ? C.boost : C.cruise;
+    const target = hold ? 0 : j.boosting ? C.boost : C.cruise;
     const glide = C.hover ? -j.speed * 0.5 : -GRAVITY * f.y * 1.2 - 0.04 * j.speed;
     j.speed = clamp(j.speed + ((target - j.speed) * 2 * j.spool + glide * (1 - j.spool)) * dt, 0, C.boost * 1.1);
     j.sink += ((1 - j.spool) * (C.hover ? 18 : 2.5 + 9 * stall) - j.sink) * (1 - Math.exp(-(C.hover ? 1.2 : 2) * dt));
-    j.roll += (turn * C.bank - j.roll) * (1 - Math.exp(-5 * dt));
-    j.vel = C.hover
-      ? { x: Math.sin(j.yaw) * j.speed, y: pitchIn * C.climb * j.spool - j.sink, z: Math.cos(j.yaw) * j.speed }
-      : { x: f.x * j.speed, y: f.y * j.speed - j.sink, z: f.z * j.speed };
+    if (hold) { j.speed = Math.max(0, j.speed - (C.hover ? 30 : 20) * dt); j.sink *= 1 - Math.min(1, 4 * dt); }
+    j.roll += ((hold ? turn * 0.2 : turn * C.bank) - j.roll) * (1 - Math.exp(-5 * dt));
+    j.vel = hold
+      ? { x: Math.sin(j.yaw) * j.speed, y: pitchIn * (steady ? 0 : 6) - j.sink, z: Math.cos(j.yaw) * j.speed }
+      : C.hover
+        ? { x: Math.sin(j.yaw) * j.speed, y: pitchIn * C.climb * j.spool - j.sink, z: Math.cos(j.yaw) * j.speed }
+        : { x: f.x * j.speed, y: f.y * j.speed - j.sink, z: f.z * j.speed };
     // Over flat land with power: ease the descent so a low, gentle approach lands
     if (below.kind === 'land' && j.agl < 14 && powered) j.vel.y = Math.max(j.vel.y, -(2.5 + j.agl * 0.6));
     j.x += j.vel.x * dt; j.y += j.vel.y * dt; j.z += j.vel.z * dt;
@@ -1233,7 +1252,8 @@ export class World {
         this.emit('landed');
       } else this.crashJet(g.kind === 'sea' ? 'splash' : 'crash');
     }
-    j.status = j.spool < 0.05 ? (C.hover ? 'ROTORS OFF · falling! (Y / I to restart)' : 'ENGINE OFF · gliding (Y / I to restart)') : j.spool < 1 && j.engineOn ? 'ENGINE STARTING' : null;
+    j.status = j.spool < 0.05 ? (C.hover ? 'ROTORS OFF · falling! (Y / I to restart)' : 'ENGINE OFF · gliding (Y / I to restart)') : j.spool < 1 && j.engineOn ? 'ENGINE STARTING'
+      : j.hold ? 'HOVERING · stick turns / climbs · LB / RB (Q / E) to fly on' : null;
     if (j.spool < 0.05 && stall > 0.3) j.warn = 'STALL';
   }
 
@@ -1252,7 +1272,7 @@ export class World {
       else if (j.spool <= 0.9 && pitchIn > 0.2 && !j.engineOn) { j.engineOn = true; }
       return;
     }
-    const rolling = j.spool > 0.5 && (pitchIn > 0.2 || s.block);
+    const rolling = j.spool > 0.5 && (pitchIn > 0.2 || s.block) && !j.hold;
     if (rolling) {
       j.speed += (C.cruise - j.speed) * 0.9 * dt;
       if (j.speed > C.cruise * 0.6 && pitchIn > 0.2) {
@@ -1270,7 +1290,7 @@ export class World {
     j.agl = 0;
     if (g.kind === 'hill' || (j.speed > 6 && this.blocked(j.x, j.z, 0.5) && this.solids.some((o) => (o.box || o.r > 1) && (o.box ? Math.abs(j.x - o.x) < o.w / 2 && Math.abs(j.z - o.z) < o.d / 2 : Math.hypot(o.x - j.x, o.z - j.z) < o.r)))) { this.crashJet('crash'); return; }
     if (g.kind === 'sea') { j.landed = false; if (j.speed < C.cruise * 0.45) j.sink = 6; this.emit('takeoff'); return; }
-    j.status = rolling ? 'TAKING OFF · keep pulling back' : j.speed < 4 ? 'LANDED · Y / I to get out, pull back to take off' : 'LANDED · braking';
+    j.status = j.hold ? 'STOPPED · LB / RB (Q / E) to go · Y / I to get out' : rolling ? 'TAKING OFF · keep pulling back' : j.speed < 4 ? 'LANDED · Y / I to get out, pull back to take off' : 'LANDED · braking';
   }
 
   // The car: drives on land only. Stick up = go, down = brake, then reverse;
@@ -1284,7 +1304,8 @@ export class World {
     const running = j.spool > 0.3;
     j.boosting = !!s.block && j.boost > 0.02 && go > 0.1 && running;
     j.boost = clamp(j.boost + (j.boosting ? -0.4 : 0.2) * dt, 0, 1);
-    if (running && go > 0.1) j.speed += ((j.boosting ? C.boost : C.cruise) * go - j.speed) * 1.6 * dt;
+    if (j.hold) j.speed *= 1 - Math.min(1, 4 * dt);                                           // stopped (LB / RB)
+    else if (running && go > 0.1) j.speed += ((j.boosting ? C.boost : C.cruise) * go - j.speed) * 1.6 * dt;
     else if (go < -0.1 && j.speed > 0.5) j.speed = Math.max(0, j.speed - 20 * dt);              // brake
     else if (running && go < -0.1) j.speed = Math.max(-6, j.speed - 8 * dt);                     // reverse
     else j.speed *= 1 - Math.min(1, 1.5 * dt);                                                 // coast
@@ -1302,7 +1323,7 @@ export class World {
     j.vel = { x: Math.sin(j.yaw) * j.speed, y: 0, z: Math.cos(j.yaw) * j.speed };
     j.agl = 0;
     j.landed = true;
-    j.status = !running ? 'CAR · stick up to start and drive · Y / I to get out'
+    j.status = j.hold ? 'STOPPED · LB / RB (Q / E) to drive on · Y / I to get out' : !running ? 'CAR · stick up to start and drive · Y / I to get out'
       : Math.abs(j.speed) < 1 ? 'CAR · stick up to drive, down to reverse · Y / I to get out' : null;
   }
 

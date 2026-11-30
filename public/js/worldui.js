@@ -206,8 +206,8 @@ export class WorldUI {
       ? '🎮 Each player: A attack · X shoot · B roll · Y talk / use / fly · ⌨ P1 WASD F G R T · P2 arrows J K L I'
       : h.tower ? '🎯 Sniper tower: stick aim · A shoot · Y / B climb down · ⌨ WASD · J · I'
       : h.inJet
-        ? '🎮 Stick steer (up = climb) · A guns · X bomb · B scope · LT/RT boost · Y engines (landed: get out) · ⌨ WASD · J · L · K · Space · I'
-        : `🎮 A punch / swing · X ${h.ranged === 'rifle' ? 'rifle' : h.ranged === 'pistol' ? 'pistol' : 'bow'} · B roll · Y talk / use · ⌨ WASD · J · L · K · I`);
+        ? '🎮 Stick steer (up = climb) · A guns · X bomb · B scope · LB/RB stop & hover · LT/RT boost · Y engines (landed: get out) · ⌨ WASD · J · L · K · Q/E · Space · I'
+        : `🎮 A punch / swing · X ${h.ranged === 'rifle' ? 'rifle' : h.ranged === 'sniper' ? 'sniper' : h.ranged === 'pistol' ? 'pistol' : 'bow'} · B roll · Y talk / use · ⌨ WASD · J · L · K · I`);
 
     this.drawMap();
 
@@ -334,6 +334,7 @@ export class WorldUI {
         }
         break;
       case 'scope': ui.popup(e.on ? '🎯 SCOPE' : 'SCOPE CLOSED', side); break;
+      case 'hold': ui.popup(e.on ? (e.air ? '⏸ HOVERING' : '⏸ STOPPED') : '▶ GO!', side); break;
       case 'snipe': if (ok) sound.noiseBurst({ freq: 600, q: 0.5, dur: 0.25, gain: 0.35 }); if (e.hit) ui.popup('🎯 HIT!', side); break;
       case 'zoneWake':
         if (!this.seenZones) this.seenZones = new Set();

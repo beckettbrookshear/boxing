@@ -49,7 +49,7 @@ export class WorldScene {
     this.dg.buildFx();
     // The rifle isn't a Dungeon weapon: draw it here, everything else as usual
     const baseWeapon = DungeonScene.prototype.weaponMesh;
-    this.dg.weaponMesh = (id) => (id === 'rifle' ? this.rifleMesh() : id === 'pistol' ? this.pistolMesh() : baseWeapon.call(this.dg, id));
+    this.dg.weaponMesh = (id) => (id === 'rifle' || id === 'sniper' ? this.rifleMesh(id === 'sniper') : id === 'pistol' ? this.pistolMesh() : baseWeapon.call(this.dg, id));
     this.sky = Object.create(SkyScene.prototype);
     this.sky.scene = this.scene;
 
@@ -448,11 +448,13 @@ export class WorldScene {
     return grp;
   }
 
-  rifleMesh() {
+  // sniper: the longer sniper rifle with a bigger scope and an olive stock.
+  rifleMesh(sniper = false) {
     const g = new THREE.Group(), M = WorldScene.mat;
-    WorldScene.box(g, 0.07, 0.95, 0.09, M(0x2a2a2a), 0, -0.45, 0.04);       // barrel and body
-    WorldScene.box(g, 0.1, 0.4, 0.14, M(0x7a4a22), 0, 0.05, 0.02);          // wooden stock
-    WorldScene.box(g, 0.05, 0.12, 0.2, M(0x3a3a3a), 0, -0.4, 0.12);         // scope
+    const len = sniper ? 1.3 : 0.95;
+    WorldScene.box(g, 0.07, len, 0.09, M(0x2a2a2a), 0, -len / 2 + 0.02, 0.04);  // barrel and body
+    WorldScene.box(g, 0.1, 0.4, 0.14, M(sniper ? 0x4a5a3a : 0x7a4a22), 0, 0.05, 0.02); // stock
+    WorldScene.box(g, sniper ? 0.08 : 0.05, sniper ? 0.3 : 0.12, sniper ? 0.08 : 0.2, M(0x3a3a3a), 0, -0.4, sniper ? 0.14 : 0.12); // scope
     return g;
   }
 
