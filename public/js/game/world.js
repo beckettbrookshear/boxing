@@ -219,6 +219,7 @@ export const CRAFT = {
 };
 // What "get in" says for each kind
 const BOARD_VERB = { jet: 'Fly the jet', quad: 'Fly the quadcopter', rocket: 'Fly the rocket', heli: 'Fly the helicopter', car: 'Drive the car' };
+const ROCKET_DECK_HEIGHT = 2.2, ROCKET_ROOM_X = 1.75, ROCKET_ROOM_Z = 2.35;
 const FLOOR = 8, CEILING = 160;
 const SPOOL_UP = 0.6, SPOOL_DOWN = 1.6, GRAVITY = 9.8, LAND_MAX_SINK = 11;
 const BULLET_SPEED = 160, GUN_CD = 0.09;
@@ -365,7 +366,7 @@ export class World {
         melee: 'fists', ranged: 'sniper', arrows: 0,
         attackCD: 0, swingT: 0, combo: 0, shootCD: 0, shootT: 0,
         rollT: 0, rollCD: 0, rollDir: 0, hurtT: 0, safeT: 0, calmT: 99,
-        moving: false, walk: 0, kills: 0, dmgDealt: 0, inJet: false, use: null,
+        moving: false, walk: 0, kills: 0, dmgDealt: 0, inJet: false, inRocket: false, rocketDeck: 0, rocketX: 0, rocketZ: 0, use: null,
       });
       this.jets.push(this.newJet(i));
     }
@@ -642,9 +643,10 @@ export class World {
       this.hero = hero;
       this.jet = this.jets[i];
       const s = this.demo ? {} : this.controls(hero);
-      if (hero.inJet) this.flyJet(s, dt);
+      if (hero.inRocket) this.updateRocketInterior(s, dt);
+      else if (hero.inJet) this.flyJet(s, dt);
       else this.updateHero(s, dt);
-      if (!hero.inJet && this.jet.alive) this.parkedJet(dt);
+      if (!hero.inJet && !hero.inRocket && this.jet.alive) this.parkedJet(dt);
       if (!this.jet.alive) {
         this.jet.deadT += dt;
         if (this.jet.deadT > RESPAWN_TIME) { this.jets[i] = this.jet = this.newJet(i); this.emit('jetBack', { hero }); }
@@ -728,7 +730,11 @@ export class World {
     h.use = null;
     const j = this.jet;
     const verb = BOARD_VERB[j.craft] || 'Fly the jet';
-    if (j.alive && j.landed && Math.abs(j.speed) < 3 && Math.hypot(j.x - h.x, j.z - h.z) < USE_R + 1.5) h.use = { kind: 'jet', x: j.x, z: j.z, label: this.heroes.length > 1 ? `${verb} (${h.name})` : verb };
+    if (j.alive && j.landed && Math.abs(j.speed) < 3 && Math.hypot(j.x - h.x, j.z - h.z) < USE_R + 1.5) {
+      const parkedRocket = j.craft === 'rocket' && Math.abs(j.speed) < 0.75;
+      h.use = { kind: parkedRocket ? 'rocketInterior' : 'jet', x: j.x, z: j.z,
+        label: parkedRocket ? 'Explore the two-deck rocket' : this.heroes.length > 1 ? `${verb} (${h.name})` : verb };
+    }
     // The Vehicle Garage: swap your vehicle for the next kind
     const gi = this.heroes.indexOf(h);
     if (this.garage && Math.hypot(this.garage.x - h.x, this.garage.z - h.z) < USE_R + 0.8) {
@@ -749,6 +755,7 @@ export class World {
     if (s.upper && h.use) {
       if (h.use.kind === 'tower') this.climbUp(h, h.use.tower);
       else if (h.use.kind === 'talk') this.talk(h.use.npc);
+      else if (h.use.kind === 'rocketInterior') this.enterRocketInterior();
       else if (h.use.kind === 'jet') this.board();
       else if (h.use.kind === 'garage') this.swapCraft(gi);
       else this.emit('mission', { kind: h.use.landmark.kind, landmark: h.use.landmark });
@@ -770,7 +777,7 @@ export class World {
 
   respawnHero() {
     const h = this.hero;
-    Object.assign(h, { tower: null, scope: null, elev: 0, x: SPAWN.x + h.index * 2, z: SPAWN.z + h.index, alive: true, hp: h.maxHp, deadT: 0, safeT: 2, rollT: 0, inJet: false });
+    Object.assign(h, { tower: null, scope: null, elev: 0, x: SPAWN.x + h.index * 2, z: SPAWN.z + h.index, alive: true, hp: h.maxHp, deadT: 0, safeT: 2, rollT: 0, inJet: false, inRocket: false });
     this.emit('respawn', { hero: h });
   }
 
@@ -1039,10 +1046,75 @@ export class World {
   // ---------------------------------------------------------------- the jet
   board() {
     const h = this.hero, j = this.jet;
+    h.inRocket = false;
     h.inJet = true;
     h.x = j.x; h.z = j.z;
     j.engineOn = true;
     this.emit('board');
+  }
+
+  enterRocketInterior() {
+    const h = this.hero, j = this.jet;
+    h.inRocket = true;
+    h.inJet = true;
+    h.rocketDeck = 0;
+    h.rocketX = 0;
+    h.rocketZ = -1.45;
+    h.elev = 0;
+    h.scope = null;
+    h.tower = null;
+    h.moving = false;
+    j.engineOn = false;
+    j.spool = 0;
+    this.placeRocketHero(h, j);
+    this.emit('rocketEnter', { hero: h });
+  }
+
+  placeRocketHero(h, j) {
+    const c = Math.cos(j.yaw), s = Math.sin(j.yaw);
+    h.x = j.x + c * h.rocketX + s * h.rocketZ;
+    h.z = j.z - s * h.rocketX + c * h.rocketZ;
+    h.elev = h.rocketDeck * ROCKET_DECK_HEIGHT;
+  }
+
+  updateRocketInterior(s, dt) {
+    const h = this.hero, j = this.jet;
+    const mx = s.moveX || 0, mz = -(s.moveY || 0);
+    const mag = Math.hypot(mx, mz);
+    const ox = h.rocketX, oz = h.rocketZ;
+    if (mag > 0.15) {
+      const scale = mag > 1 ? 1 / mag : 1;
+      h.rocketX = clamp(h.rocketX + mx * scale * 3.5 * dt, -ROCKET_ROOM_X, ROCKET_ROOM_X);
+      h.rocketZ = clamp(h.rocketZ + mz * scale * 3.5 * dt, -ROCKET_ROOM_Z, ROCKET_ROOM_Z);
+      h.face = j.yaw + Math.atan2(-mz, mx);
+    }
+    const moved = Math.hypot(h.rocketX - ox, h.rocketZ - oz);
+    h.moving = moved > 0.01;
+    h.walk += moved * 2.2;
+    this.placeRocketHero(h, j);
+
+    h.use = null;
+    if (Math.hypot(h.rocketX - 1.55, h.rocketZ) < 0.85) {
+      h.use = { kind: 'rocketLadder', x: h.x, z: h.z,
+        label: h.rocketDeck ? 'Climb down to the lower deck' : 'Climb up to the upper deck' };
+    } else if (h.rocketDeck === 0 && h.rocketZ < -1.9 && Math.abs(h.rocketX) < 1.1) {
+      h.use = { kind: 'rocketExit', x: h.x, z: h.z, label: 'Exit through the lower hatch' };
+    } else if (h.rocketDeck === 1 && h.rocketZ > 1.8 && Math.abs(h.rocketX) < 1.1) {
+      h.use = { kind: 'rocketCockpit', x: h.x, z: h.z, label: 'Take the pilot seat' };
+    }
+    if (!s.upper || !h.use) return;
+    if (h.use.kind === 'rocketLadder') h.rocketDeck = 1 - h.rocketDeck;
+    else if (h.use.kind === 'rocketExit') {
+      const c = Math.cos(j.yaw), sn = Math.sin(j.yaw);
+      h.x = j.x - c * 3.2;
+      h.z = j.z + sn * 3.2;
+      h.inRocket = false;
+      h.inJet = false;
+      h.elev = 0;
+      h.use = null;
+      h.face = j.yaw + Math.PI;
+      this.emit('rocketExit', { hero: h });
+    } else if (h.use.kind === 'rocketCockpit') this.board();
   }
 
   getOut() {
@@ -1052,6 +1124,7 @@ export class World {
     const spots = [[Math.sin(side) * 3.5, Math.cos(side) * 3.5], [-Math.sin(side) * 3.5, -Math.cos(side) * 3.5], [-Math.sin(j.yaw) * 5, -Math.cos(j.yaw) * 5], [0, 0]];
     const [dx, dz] = spots.find(([a, b]) => groundAt(j.x + a, j.z + b).kind === 'land' && !this.blocked(j.x + a, j.z + b, h.r)) || [0, 0];
     h.x = j.x + dx; h.z = j.z + dz;
+    h.inRocket = false;
     h.inJet = false;
     j.scope = null;
     h.face = Math.atan2(dz, dx);

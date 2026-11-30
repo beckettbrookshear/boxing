@@ -570,6 +570,8 @@ export class WorldScene {
     if (kind === 'heli' || kind === 'car') {
       const parts = kind === 'heli' ? this.buildHeli(color) : this.buildCar(color);
       parts.kind = kind;
+      parts.interior = this.buildVehicleInterior(kind);
+      parts.root.add(parts.interior);
       parts.root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
       this.scene.add(parts.root);
       return parts;
@@ -581,6 +583,17 @@ export class WorldScene {
     const parts = this.sky.buildPlane(p);
     parts.kind = kind;
     parts.tag.visible = false;
+    parts.interior = this.buildVehicleInterior(kind);
+    parts.root.add(parts.interior);
+    if (kind === 'rocket') {
+      parts.room = this.buildRocketRoom();
+      this.scene.add(parts.room);
+    }
+    if (parts.glass) {
+      parts.glass.transparent = true;
+      parts.glass.opacity = 0.38;
+      parts.glass.depthWrite = false;
+    }
     parts.root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
     // Wheels (down when landed or low)
     const gear = new THREE.Group();
@@ -595,14 +608,99 @@ export class WorldScene {
     return parts;
   }
 
+  buildVehicleInterior(kind) {
+    const interior = new THREE.Group();
+    const leather = WorldScene.mat(0x9a5837), cushion = WorldScene.mat(0xc78652);
+    const wood = WorldScene.mat(0x68452e), brass = WorldScene.mat(0xd8ad68);
+    const lamp = new THREE.MeshBasicMaterial({ color: 0xffc76a });
+    const box = (w, h, d, mat, x, y, z) => WorldScene.box(interior, w, h, d, mat, x, y, z);
+    const seat = (x, y, z, scale = 1) => {
+      box(0.58 * scale, 0.14 * scale, 0.58 * scale, cushion, x, y, z);
+      box(0.58 * scale, 0.66 * scale, 0.14 * scale, leather, x, y + 0.32 * scale, z - 0.22 * scale);
+      box(0.08 * scale, 0.48 * scale, 0.16 * scale, wood, x - 0.34 * scale, y + 0.2 * scale, z - 0.2 * scale);
+      box(0.08 * scale, 0.48 * scale, 0.16 * scale, wood, x + 0.34 * scale, y + 0.2 * scale, z - 0.2 * scale);
+    };
+    if (kind === 'car') {
+      seat(-0.43, 0.4, 0.18, 0.72);
+      seat(0.43, 0.4, 0.18, 0.72);
+      box(1.25, 0.12, 0.28, wood, 0, 0.77, 0.66);
+      box(0.72, 0.28, 0.12, wood, 0, 0.7, 0.5);
+      box(0.48, 0.05, 0.48, leather, 0, 0.38, -0.58);
+      box(0.18, 0.08, 0.18, lamp, 0, 0.9, 0.65);
+    } else if (kind === 'heli') {
+      seat(-0.34, 0.12, 1.15, 0.62);
+      seat(0.34, 0.12, 1.15, 0.62);
+      box(1.05, 0.2, 0.22, wood, 0, 0.62, 1.68);
+      box(0.72, 0.09, 0.18, brass, 0, 0.75, 1.62);
+      box(0.18, 0.12, 0.16, lamp, 0, 0.83, 1.64);
+    } else if (kind === 'quad') {
+      seat(0, 0.34, -0.12, 0.5);
+      box(0.62, 0.12, 0.24, wood, 0, 0.65, 0.48);
+      box(0.42, 0.06, 0.08, brass, 0, 0.74, 0.45);
+      box(0.12, 0.08, 0.12, lamp, 0, 0.8, 0.48);
+    } else if (kind === 'rocket') {
+      seat(0, 0.45, 1.68, 0.42);
+      box(0.42, 0.12, 0.12, wood, 0, 0.72, 2.08);
+      box(0.28, 0.06, 0.05, brass, 0, 0.81, 2.05);
+      box(0.08, 0.08, 0.06, lamp, 0, 0.88, 2.04);
+    } else {
+      seat(0, -0.04, 1.45, 0.78);
+      box(0.78, 0.18, 0.24, wood, 0, 0.12, 2.18);
+      box(0.56, 0.07, 0.08, brass, 0, 0.24, 2.14);
+      box(0.12, 0.1, 0.08, lamp, 0, 0.31, 2.12);
+    }
+    return interior;
+  }
+
+  buildRocketRoom() {
+    const room = new THREE.Group();
+    const wall = WorldScene.mat(0x687a80), trim = WorldScene.mat(0xd8ad68);
+    const floor = WorldScene.mat(0x68452e), cushion = WorldScene.mat(0xc78652);
+    const upholstery = WorldScene.mat(0x9a5837), panel = WorldScene.mat(0x28383d);
+    const upperFloor = new THREE.MeshStandardMaterial({ color: 0x9fc8c0, roughness: 0.65, transparent: true, opacity: 0.42, depthWrite: false });
+    const glow = new THREE.MeshBasicMaterial({ color: 0xffc76a });
+    const box = (w, h, d, mat, x, y, z) => WorldScene.box(room, w, h, d, mat, x, y, z);
+    const deck = (y, mat) => {
+      box(5.1, 0.14, 5.5, mat, 0, y, 0);
+      for (const x of [-2.15, 2.15]) {
+        box(0.16, 2.05, 5.5, wall, x, y + 1.08, 0);
+        box(0.2, 0.14, 5.7, trim, x, y + 2.08, 0);
+      }
+      for (const x of [-1.65, 1.65]) box(1.7, 2.05, 0.14, wall, x, y + 1.08, -2.72);
+      box(0.12, 0.45, 5.5, trim, -2.55, y + 0.24, 0);
+      box(0.12, 0.45, 5.5, trim, 2.55, y + 0.24, 0);
+    };
+    deck(-1.0, floor);
+    deck(1.2, upperFloor);
+    for (const x of [1.32, 1.78]) {
+      box(0.1, 2.25, 0.1, trim, x, 0.13, 0);
+      for (let y = -0.86; y < 1.3; y += 0.36) box(0.56, 0.08, 0.1, trim, 1.55, y, 0);
+    }
+    // Lower deck: a bunk, a small table, and warm cabin lighting.
+    box(1.05, 0.18, 1.7, panel, -1.35, -0.78, -0.25);
+    box(0.96, 0.14, 1.45, cushion, -1.35, -0.62, -0.25);
+    box(0.82, 0.08, 0.42, upholstery, -1.35, -0.51, 0.2);
+    box(0.92, 0.14, 0.92, floor, 0.45, -0.78, -0.45);
+    box(0.08, 0.36, 0.08, trim, 0.45, -0.52, -0.45);
+    box(0.2, 0.2, 0.2, glow, -1.65, 0.18, 1.9);
+    // Upper deck: flight controls and a padded pilot's chair.
+    box(1.45, 0.18, 0.42, panel, 0, 1.56, 2.05);
+    box(1.28, 0.08, 0.12, trim, 0, 1.68, 1.81);
+    for (const x of [-0.38, 0, 0.38]) box(0.16, 0.1, 0.08, glow, x, 1.7, 1.98);
+    box(0.72, 0.14, 0.7, cushion, 0, 1.43, 0.95);
+    box(0.72, 0.72, 0.16, upholstery, 0, 1.83, 0.62);
+    return room;
+  }
+
   // Helicopter (nose +z): a rounded cabin, tail boom, a big main rotor on a
   // mast, a small tail rotor, and skids.
   buildHeli(color) {
     const root = new THREE.Group();
     root.rotation.order = 'YXZ';
     const body = WorldScene.mat(color), white = WorldScene.mat(0xf2f2f2), dark = WorldScene.mat(0x222428);
-    const glass = new THREE.MeshStandardMaterial({ color: 0x9fd8ff, roughness: 0.1, metalness: 0.6 });
-    const cabin = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12).scale(1.05, 0.95, 1.6), body);
+    const glass = new THREE.MeshStandardMaterial({ color: 0x9fd8ff, roughness: 0.1, metalness: 0.2, transparent: true, opacity: 0.38, depthWrite: false });
+    const cabinMat = new THREE.MeshStandardMaterial({ color, roughness: 0.45, transparent: true });
+    const cabin = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12).scale(1.05, 0.95, 1.6), cabinMat);
     root.add(cabin);
     const nose = new THREE.Mesh(new THREE.SphereGeometry(0.8, 14, 10).scale(0.95, 0.75, 0.9), glass);
     nose.position.set(0, 0.15, 1.1);
@@ -625,7 +723,7 @@ export class WorldScene {
       WorldScene.box(root, 0.1, 0.1, 2.8, dark, x, -1.08, 0.1);
       for (const z of [-0.7, 0.8]) WorldScene.box(root, 0.07, 0.35, 0.07, dark, x * 0.85, -0.9, z);
     }
-    return { root, body, rotors: [rotor], tailRotor: tail };
+    return { root, body, cabin, rotors: [rotor], tailRotor: tail };
   }
 
   // Car (nose +z): body, cabin with windows, four wheels, lights.
@@ -633,9 +731,12 @@ export class WorldScene {
     const root = new THREE.Group();
     root.rotation.order = 'YXZ';
     const body = WorldScene.mat(color), dark = WorldScene.mat(0x1a1a1a), trim = WorldScene.mat(0xd8dce2);
-    const glass = new THREE.MeshStandardMaterial({ color: 0x9fd8ff, roughness: 0.1, metalness: 0.6 });
+    const roofMat = new THREE.MeshStandardMaterial({ color, roughness: 0.45, transparent: true });
+    const glass = new THREE.MeshStandardMaterial({ color: 0x9fd8ff, roughness: 0.1, metalness: 0.2, transparent: true, opacity: 0.38, depthWrite: false });
     WorldScene.box(root, 1.9, 0.6, 4.0, body, 0, 0.2, 0);                       // body
-    WorldScene.box(root, 1.7, 0.55, 2.0, body, 0, 0.77, -0.25);                 // roof / cabin
+    const roof = WorldScene.box(root, 1.72, 0.14, 2.0, roofMat, 0, 1.04, -0.25);
+    for (const x of [-0.82, 0.82]) for (const z of [-1.22, 0.72])
+      WorldScene.box(root, 0.12, 0.52, 0.12, body, x, 0.78, z);                 // window pillars
     WorldScene.box(root, 1.6, 0.42, 0.06, glass, 0, 0.78, 0.77);               // windshield
     WorldScene.box(root, 1.6, 0.4, 0.06, glass, 0, 0.78, -1.27);               // rear window
     for (const x of [-0.86, 0.86]) WorldScene.box(root, 0.04, 0.38, 1.6, glass, x, 0.8, -0.25);   // side windows
@@ -656,7 +757,7 @@ export class WorldScene {
       root.add(w);
       wheels.push(w);
     }
-    return { root, body, wheels };
+    return { root, body, wheels, cabinRoof: roof };
   }
 
   // The Vehicle Garage beside the home runway: a glowing pad under a little
@@ -780,11 +881,11 @@ export class WorldScene {
     this.dg.pose(fig, e, dt);
     // Walkers stand on the flat ground (or up a sniper tower)
     fig.root.position.y += LAND_Y + (e.elev || 0);
-    fig.shadow.position.y = LAND_Y + 0.02;
+    fig.shadow.position.y = LAND_Y + (e.elev || 0) + 0.02;
     const t = this.time;
     if (e.kind === 'hero') {
-      fig.root.visible = fig.root.visible && !e.inJet;
-      fig.shadow.visible = !e.inJet && e.alive;
+      fig.root.visible = fig.root.visible && (!e.inJet || e.inRocket);
+      fig.shadow.visible = (!e.inJet || e.inRocket) && e.alive;
       // Fists: jab, cross, then a big hook
       if ((e.melee === 'fists' || e.fistMode) && e.swingT > 0) {
         const k = 1 - e.swingT / 0.22;
@@ -952,8 +1053,8 @@ export class WorldScene {
       this.updateCamera(view, dt);
       // Looking through the scope: hide your own vehicle in your own view
       const own = this.jetParts[view.hero.index], j = w.jets[view.hero.index];
-      const scoping = view.hero.inJet && j.alive && j.scope;
-      if (own) own.root.visible = j.alive && !scoping;
+      const scoping = view.hero.inJet && !view.hero.inRocket && j.alive && j.scope;
+      if (own) own.root.visible = j.alive && !scoping && !view.hero.inRocket;
       const me = this.figures.get(view.hero.id);
       if (me && view.hero.scope) me.root.visible = false;     // up a tower: don't see your own head
       // The sun's shadow box follows this view's camera
@@ -965,7 +1066,7 @@ export class WorldScene {
       gl.setViewport(r.x, H - r.y - r.h, r.w, r.h);
       if (split) gl.setScissor(r.x, H - r.y - r.h, r.w, r.h);
       gl.render(this.scene, view.camera);
-      if (own) own.root.visible = j.alive;
+      if (own) own.root.visible = j.alive && !view.hero.inRocket;
       if (me && view.hero.scope) me.root.visible = true;
     }
     if (split) gl.setScissorTest(false);
@@ -1020,6 +1121,10 @@ export class WorldScene {
       if (this.jetParts[i].kind !== j.craft) {
         const old = this.jetParts[i];
         this.scene.remove(old.root);
+        if (old.room) {
+          this.scene.remove(old.room);
+          old.room.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+        }
         if (old.tag) this.scene.remove(old.tag);
         old.root.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
         this.jetParts[i] = this.buildJet(i);
@@ -1035,10 +1140,27 @@ export class WorldScene {
   }
 
   drawOneJet(j, p) {
-    p.root.visible = j.alive;
+    const hero = this.w.heroes[j.index];
+    const inside = j.craft === 'rocket' && hero.inRocket;
+    p.root.visible = j.alive && !inside;
+    if (p.room) {
+      p.room.visible = j.alive && inside;
+      p.room.position.set(j.x, j.y, j.z);
+      p.room.rotation.set(-j.pitch, j.yaw, j.roll);
+    }
     if (!j.alive) return;
     p.root.position.set(j.x, j.y, j.z);
     p.root.rotation.set(-j.pitch, j.yaw, j.roll);
+    const stationary = Math.abs(j.speed) < 0.75;
+    if (p.interior) p.interior.visible = stationary;
+    if (p.cabin) {
+      p.cabin.material.opacity = stationary ? 0.28 : 1;
+      p.cabin.material.depthWrite = !stationary;
+    }
+    if (p.cabinRoof) {
+      p.cabinRoof.material.opacity = stationary ? 0.3 : 1;
+      p.cabinRoof.material.depthWrite = !stationary;
+    }
     if (p.wheels) p.wheels.forEach((w) => { w.rotation.x += j.speed / 0.45 * (1 / 60); });
     if (p.tailRotor) p.tailRotor.rotation.x += 1.1 * j.spool;
     if (p.flame) {
@@ -1117,7 +1239,7 @@ export class WorldScene {
       const a = this.time * 0.08;
       pos = v(Math.cos(a) * 70, 38, Math.sin(a) * 70 + 10);
       look = v(0, 2, 0);
-    } else if ((h.inJet && j.alive && j.scope) || (!h.inJet && h.scope)) {
+    } else if ((!h.inRocket && h.inJet && j.alive && j.scope) || (!h.inJet && h.scope)) {
       // The sniper scope: look out from the vehicle (or the tower top), zoomed in
       const sc = h.inJet ? j.scope : h.scope;
       const o = h.inJet ? { x: j.x, y: j.y - 0.5, z: j.z } : { x: h.x, y: LAND_Y + h.elev + 1.5, z: h.z };
@@ -1129,6 +1251,10 @@ export class WorldScene {
       cam.lookAt(view.camLook);
       if (Math.abs(cam.fov - 18) > 0.1) { cam.fov = 18; cam.updateProjectionMatrix(); }
       return;
+    } else if (h.inRocket && j.alive) {
+      const frontX = Math.sin(j.yaw), frontZ = Math.cos(j.yaw);
+      pos = v(j.x + frontX * 1.5, LAND_Y + h.elev + 10, j.z + frontZ * 1.5);
+      look = v(j.x, LAND_Y + h.elev + 0.2, j.z);
     } else if (h.inJet && j.alive) {
       const f = forwardOf(j.yaw, j.pitch * 0.6);
       pos = v(j.x - f.x * 16, j.y - f.y * 16 + 5, j.z - f.z * 16);

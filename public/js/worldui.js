@@ -181,22 +181,23 @@ export class WorldUI {
       this.set($('.melee'), k + 'm', `${m.icon} ${m.name}`);
       this.set($('.ranged'), k + 'r', r ? `${r.icon} ${r.name} ${r.infinite ? '∞' : '×' + h.arrows}` : '🏹 No bow yet');
       const fly = $('.fly'), st = $('.state');
-      fly.classList.toggle('hidden', !h.inJet);
+      const flying = h.inJet && !h.inRocket;
+      fly.classList.toggle('hidden', !flying);
       const bombs = j.craft === 'car' ? '' : ` · 💣 ${j.bombs ?? 8}`;
       const missile = j.craft === 'car' ? '' : j.missileCD > 0 ? ` · 🚀 ${j.missileCD.toFixed(1)}s` : ` · 🚀 ${!j.landed && !j.scope && w.missileTarget(j) ? 'LOCK' : 'READY'}`;
-      if (h.inJet) this.set(fly, k + 'fly', `✈️ Height ${Math.max(0, Math.round(j.agl))} m · Speed ${Math.round(j.speed * 3.6)} km/h · ${j.spool > 0.05 ? '🔥' : '💤'} Engines: Y${bombs}${missile}`);
-      $('.scope').classList.toggle('hidden', !((h.inJet && j.alive && j.scope) || (!h.inJet && h.scope)));
-      st.classList.toggle('hidden', !h.inJet || !j.status);
-      if (h.inJet && j.status) this.set(st, k + 'st', j.status);
+      if (flying) this.set(fly, k + 'fly', `✈️ Height ${Math.max(0, Math.round(j.agl))} m · Speed ${Math.round(j.speed * 3.6)} km/h · ${j.spool > 0.05 ? '🔥' : '💤'} Engines: Y${bombs}${missile}`);
+      $('.scope').classList.toggle('hidden', !((flying && j.alive && j.scope) || (!h.inJet && h.scope)));
+      st.classList.toggle('hidden', !flying || !j.status);
+      if (flying && j.status) this.set(st, k + 'st', j.status);
       const down = $('.down');
       down.classList.toggle('hidden', h.alive);
       if (!h.alive) this.set(down, k + 'down', `Knocked out · back home in ${Math.max(0, 3 - h.deadT).toFixed(1)}s`);
       const warn = $('.warn');
-      warn.classList.toggle('hidden', !h.inJet || !j.warn);
-      if (h.inJet && j.warn) this.set(warn, k + 'warn', j.warn);
+      warn.classList.toggle('hidden', !flying || !j.warn);
+      if (flying && j.warn) this.set(warn, k + 'warn', j.warn);
       // "Press Y" prompt
       const pr = $('.prompt');
-      const use = h.alive && !h.inJet ? h.use : null;
+      const use = h.alive && (!h.inJet || h.inRocket) ? h.use : null;
       const p = use && sc.project({ x: use.x, y: 4.5, z: use.z }, view);
       pr.classList.toggle('hidden', !use || p.behind);
       if (use && !p.behind) {
@@ -209,6 +210,7 @@ export class WorldUI {
     const h = h0;
     this.set(this.q('.help'), 'help', w.heroes.length > 1
       ? '🎮 On foot: A attack · X shoot · B roll · Y use · Aircraft: A guns · X bomb · B scope · RS missile · ⌨ Missile U, or V / Enter on split keyboard'
+      : h.inRocket ? '🚀 Rocket interior: move with the stick / WASD · Y climb, exit, or take the controls'
       : h.tower ? '🎯 Sniper tower: stick aim · A shoot · Y / B climb down · ⌨ WASD · J · I'
       : h.inJet
         ? `🎮 Stick steer (up = climb) · A guns · X bomb · B scope${w.jets[0].craft === 'car' ? '' : ' · RS missile'} · LB/RB stop & hover · LT/RT boost · Y engines (landed: get out) · ⌨ WASD · J · L · K${w.jets[0].craft === 'car' ? '' : ' · U'} · Q/E · Space · I`

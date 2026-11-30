@@ -125,7 +125,7 @@ export class SkyScene {
     const dark = new THREE.MeshStandardMaterial({ color: 0x222428, roughness: 0.6 });
     const glass = new THREE.MeshStandardMaterial({ color: 0x9fd8ff, roughness: 0.1, metalness: 0.6 });
     const add = (geo, mat, x, y, z, parent = root) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); parent.add(m); return m; };
-    const parts = { root, body };
+    const parts = { root, body, glass };
     const mats = { body, white, dark, glass };
     const wings = design ? design.wings : 'straight';
     // Nose points +z
@@ -149,7 +149,9 @@ export class SkyScene {
   // Quadcopter: a flat body on an X of arms, a spinning rotor at each corner.
   buildQuad(add, parts, { body, white, dark, glass }) {
     add(new THREE.BoxGeometry(1.7, 0.6, 1.9), body, 0, 0, 0);                 // body
-    add(new THREE.BoxGeometry(1.2, 0.3, 1.3), white, 0, 0.42, -0.1);          // lid
+    const canopy = add(new THREE.SphereGeometry(0.75, 12, 8), glass, 0, 0.5, -0.1);
+    canopy.scale.set(0.9, 0.55, 1.05);
+    add(new THREE.BoxGeometry(1.2, 0.12, 1.3), white, 0, 0.42, -0.1);         // canopy rim
     add(new THREE.BoxGeometry(0.7, 0.45, 0.35), glass, 0, -0.05, 1.05);       // camera / gun pod
     for (const a of [Math.PI / 4, -Math.PI / 4]) {                            // arms
       const arm = add(new THREE.BoxGeometry(0.3, 0.22, 5.2), dark, 0, 0.1, 0);
