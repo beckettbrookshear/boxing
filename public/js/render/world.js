@@ -654,29 +654,34 @@ export class WorldScene {
 
   buildRocketRoom() {
     const room = new THREE.Group();
+    const lowerDeck = new THREE.Group(), upperDeck = new THREE.Group(), ladder = new THREE.Group();
+    room.add(lowerDeck, upperDeck, ladder);
+    let bucket = lowerDeck;
     const wall = WorldScene.mat(0x687a80), trim = WorldScene.mat(0xd8ad68);
     const floor = WorldScene.mat(0x68452e), cushion = WorldScene.mat(0xc78652);
     const upholstery = WorldScene.mat(0x9a5837), panel = WorldScene.mat(0x28383d);
     const upperFloor = new THREE.MeshStandardMaterial({ color: 0x9fc8c0, roughness: 0.65, transparent: true, opacity: 0.42, depthWrite: false });
     const glow = new THREE.MeshBasicMaterial({ color: 0xffc76a });
-    const box = (w, h, d, mat, x, y, z) => WorldScene.box(room, w, h, d, mat, x, y, z);
-    const deck = (y, mat) => {
+    const box = (w, h, d, mat, x, y, z) => WorldScene.box(bucket, w, h, d, mat, x, y, z);
+    const deck = (y, mat, target) => {
+      bucket = target;
       box(5.1, 0.14, 5.5, mat, 0, y, 0);
       for (const x of [-2.15, 2.15]) {
-        box(0.16, 2.05, 5.5, wall, x, y + 1.08, 0);
-        box(0.2, 0.14, 5.7, trim, x, y + 2.08, 0);
+        for (const z of [-2.55, 2.55]) box(0.16, 1.9, 0.16, wall, x, y + 1.0, z);
       }
       for (const x of [-1.65, 1.65]) box(1.7, 2.05, 0.14, wall, x, y + 1.08, -2.72);
       box(0.12, 0.45, 5.5, trim, -2.55, y + 0.24, 0);
       box(0.12, 0.45, 5.5, trim, 2.55, y + 0.24, 0);
     };
-    deck(-1.0, floor);
-    deck(1.2, upperFloor);
+    deck(-1.0, floor, lowerDeck);
+    deck(1.2, upperFloor, upperDeck);
+    bucket = ladder;
     for (const x of [1.32, 1.78]) {
       box(0.1, 2.25, 0.1, trim, x, 0.13, 0);
       for (let y = -0.86; y < 1.3; y += 0.36) box(0.56, 0.08, 0.1, trim, 1.55, y, 0);
     }
     // Lower deck: a bunk, a small table, and warm cabin lighting.
+    bucket = lowerDeck;
     box(1.05, 0.18, 1.7, panel, -1.35, -0.78, -0.25);
     box(0.96, 0.14, 1.45, cushion, -1.35, -0.62, -0.25);
     box(0.82, 0.08, 0.42, upholstery, -1.35, -0.51, 0.2);
@@ -684,11 +689,15 @@ export class WorldScene {
     box(0.08, 0.36, 0.08, trim, 0.45, -0.52, -0.45);
     box(0.2, 0.2, 0.2, glow, -1.65, 0.18, 1.9);
     // Upper deck: flight controls and a padded pilot's chair.
+    bucket = upperDeck;
     box(1.45, 0.18, 0.42, panel, 0, 1.56, 2.05);
     box(1.28, 0.08, 0.12, trim, 0, 1.68, 1.81);
     for (const x of [-0.38, 0, 0.38]) box(0.16, 0.1, 0.08, glow, x, 1.7, 1.98);
     box(0.72, 0.14, 0.7, cushion, 0, 1.43, 0.95);
     box(0.72, 0.72, 0.16, upholstery, 0, 1.83, 0.62);
+    room.lowerDeck = lowerDeck;
+    room.upperDeck = upperDeck;
+    room.ladder = ladder;
     return room;
   }
 
@@ -1147,6 +1156,8 @@ export class WorldScene {
     p.root.visible = j.alive && !inside;
     if (p.room) {
       p.room.visible = j.alive && inside;
+      p.room.lowerDeck.visible = hero.rocketDeck === 0;
+      p.room.upperDeck.visible = hero.rocketDeck === 1;
       p.room.position.set(j.x, j.y, j.z);
       p.room.rotation.set(-j.pitch, j.yaw, j.roll);
     }
@@ -1261,9 +1272,9 @@ export class WorldScene {
         look = v(h.x + fx * 16, LAND_Y + h.elev + 1.35, h.z + fz * 16);
         fov = 74;
       } else {
-        const frontX = Math.sin(j.yaw), frontZ = Math.cos(j.yaw);
-        pos = v(j.x + frontX * 1.5, LAND_Y + h.elev + 10, j.z + frontZ * 1.5);
-        look = v(j.x, LAND_Y + h.elev + 0.2, j.z);
+        const sideX = Math.cos(j.yaw), sideZ = -Math.sin(j.yaw);
+        pos = v(j.x + sideX * 9, LAND_Y + h.elev + 4, j.z + sideZ * 9);
+        look = v(j.x, LAND_Y + h.elev + 0.5, j.z);
       }
     } else if (h.inJet && j.alive) {
       const f = forwardOf(j.yaw, j.pitch);
