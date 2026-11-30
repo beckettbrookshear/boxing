@@ -11,7 +11,9 @@ import { DungeonScene } from './dungeon.js';
 import { SkyScene } from './sky.js';
 import { CRAFTS } from '../game/air.js';
 import { WarZoneArt } from './warzones.js';
-import { ISLANDS, LANDMARKS, TREES, HOUSES, WELLS, LAKES, HOME, LAND_Y, CONTINENT_R, coastR, insideHome, forwardOf, groundAt } from '../game/world.js';
+import { CitizenArt } from './citizen.js';
+import { ISLANDS, LANDMARKS, TREES, HOUSES, WELLS, LAKES, HOME, LAND_Y, CONTINENT_R, CAMP_DUNGEONS, campDoor, coastR, insideHome, forwardOf, groundAt } from '../game/world.js';
+import { LEVELS } from '../game/dungeon.js';
 
 const v = (x, y, z) => new THREE.Vector3(x, y, z);
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -76,6 +78,7 @@ export class WorldScene {
     // The war zones' battles (render/warzones.js), bombs, and sniper shots
     this.planeCraft = CRAFTS.plane;
     this.warArt = world.war ? new WarZoneArt(this) : null;
+    this.citizenArt = world.citizen ? new CitizenArt(this) : null;   // peacetime (render/citizen.js)
     this.bombMeshes = new Map();
     this.bombGeo = new THREE.CapsuleGeometry(0.25, 0.8, 4, 8).rotateX(Math.PI / 2);
     this.bombMat = new THREE.MeshStandardMaterial({ color: 0x3a3a3a, roughness: 0.5, metalness: 0.4 });
@@ -515,9 +518,42 @@ export class WorldScene {
 
   // Red Army camps: tents, sandbags, watchtowers, and a flag that turns blue
   // when you free the camp.
+  // The dungeon under each Red Army camp: a stone archway over steps going down
+  // into the dark, with a skull, red torches and the dungeon's name.
+  buildCampDungeons() {
+    const M = WorldScene.mat, B = WorldScene.box;
+    for (const [id, lv] of Object.entries(CAMP_DUNGEONS)) {
+      const d = campDoor(id), level = LEVELS[lv];
+      const g = new THREE.Group();
+      g.position.set(d.x, LAND_Y, d.z - 3);
+      const stone = M(0x5a5460), dark = new THREE.MeshBasicMaterial({ color: 0x050308 });
+      B(g, 6, 4.2, 4, stone, 0, 2.1, -1);                 // the block over the stairs
+      B(g, 2.6, 3, 0.1, dark, 0, 1.5, 1.02);              // the doorway
+      for (let k = 0; k < 4; k++) B(g, 2.4, 0.12, 0.5, M(0x3a3640), 0, 0.06 - k * 0.0, 1.3 + k * 0.5 - 0.3).position.y = 0.05;
+      B(g, 6.6, 0.6, 4.6, stone, 0, 4.5, -1);
+      B(g, 0.9, 0.8, 0.8, M(0xe8e4d8), 0, 5.2, 1.0);      // skull
+      for (const x of [-0.2, 0.2]) B(g, 0.2, 0.2, 0.05, dark, x, 5.3, 1.42);
+      for (const x of [-3.4, 3.4]) {
+        B(g, 0.9, 5, 0.9, stone, x, 2.5, 0.8);
+        B(g, 0.15, 0.6, 0.15, M(0x5a3a1a), x, 3.6, 1.35);
+        B(g, 0.25, 0.3, 0.25, M(level.theme.light, { emissive: level.theme.light }), x, 4.0, 1.4);
+      }
+      g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+      this.scene.add(g);
+      const sign = new THREE.Sprite(new THREE.SpriteMaterial({ map: canvasTexture(512, 128, (c) => {
+        c.fillStyle = 'rgba(40,0,0,0.7)'; c.beginPath(); c.roundRect(8, 8, 496, 112, 24); c.fill();
+        c.fillStyle = '#fff'; c.font = 'bold 46px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(`💀 ${level.name}`, 256, 66);
+      }), transparent: true, depthWrite: false }));
+      sign.position.set(d.x, LAND_Y + 8, d.z - 3);
+      sign.scale.set(12, 3, 1);
+      this.scene.add(sign);
+    }
+  }
+
   buildCamps() {
     const M = WorldScene.mat, B = WorldScene.box;
     this.campFlags = {};
+    this.buildCampDungeons();
     for (const is of ISLANDS.filter((i) => i.camp)) {
       const g = new THREE.Group();
       g.position.set(is.x, LAND_Y, is.z);
@@ -1104,6 +1140,7 @@ export class WorldScene {
     this.drawMissiles(dt);
     this.dg.drawParticles(dt);
     if (this.warArt) this.warArt.render(dt);
+    if (this.citizenArt) this.citizenArt.render(dt);
     this.drawBombs(dt);
 
     const gl = this.gl, H = window.innerHeight, split = this.views.length > 1;
@@ -1267,6 +1304,8 @@ export class WorldScene {
             new THREE.MeshBasicMaterial({ color: 0x80ff80, transparent: true, opacity: 0.25, depthWrite: false, side: THREE.DoubleSide }));
           beam.position.y = 7;
           m.add(beam);
+        } else if (it.type === 'job' && this.citizenArt) {
+          this.citizenArt.itemMesh(m, it);
         } else if (it.type === 'food') {
           WorldScene.box(m, 0.3, 0.3, 0.3, WorldScene.mat(0xd02a2a), 0, 0, 0);
           WorldScene.box(m, 0.1, 0.12, 0.04, WorldScene.mat(0x40a030), 0.04, 0.2, 0);

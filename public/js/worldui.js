@@ -9,6 +9,8 @@ const CSS = `
 #wd-hud { position: fixed; inset: 0; pointer-events: none; font-weight: 800; text-shadow: 0 2px 0 #000; }
 #wd-hud .top { position: absolute; left: 4%; top: var(--safe-y, 4vh); font-size: clamp(14px, 1.7vw, 26px); }
 #wd-hud .top .place { font-style: italic; font-weight: 900; font-size: clamp(16px, 2vw, 30px); }
+#wd-hud .top .citizen { margin-top: 0.4vh; max-width: 46vw; color: #ffe9a0; text-shadow: 0 2px 0 #000; }
+#wd-hud .top .citizen .task { color: #fff; font-size: 0.9em; }
 #wd-hud .trophies { margin-top: 0.5vh; display: flex; gap: 0.35em; font-size: clamp(18px, 2.4vw, 34px); }
 #wd-hud .trophies span { background: #0008; border: 2px solid #fff3; border-radius: 10px; padding: 0.05em 0.25em; opacity: 0.4; filter: grayscale(1); }
 #wd-hud .trophies span.won { opacity: 1; filter: none; border-color: #ffd23f; box-shadow: 0 0 10px #ffd23f88; }
@@ -102,7 +104,7 @@ export class WorldUI {
     this.nums = [];
     this.hud.innerHTML = `
       <div class="top"><div class="place"></div><div class="trophies">${BADGES.map((b) => `<span data-k="${b.kind}" title="${esc(b.goal)}">${b.icon}</span>`).join('')}</div>
-        <div class="stats"></div><div class="zone hidden"></div><div class="quests"></div></div>
+        <div class="stats"></div><div class="citizen hidden"></div><div class="zone hidden"></div><div class="quests"></div></div>
       <div class="boss hidden"><div class="name"></div><div class="bar"><div class="fill"></div></div></div>
       <div class="talk hidden"></div>
       ${world.heroes.map((h, i) => `<div class="player" data-i="${i}">
@@ -141,6 +143,10 @@ export class WorldUI {
     const hours = ((w.clock ?? 0.5) * 24) % 24, hh = Math.floor(hours), mm = Math.floor((hours - hh) * 6) * 10;
     const tod = `${w.isNight ? '🌙' : '☀️'} ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}${w.isNight ? ' Night' : ''}`;
     this.set(this.q('.stats'), 'stats', `${tod} &nbsp; 🪙 ${w.gold} &nbsp; 🚩 Camps freed ${freed} / ${CAMP_IDS.length}${zones}${w.carrying ? ' &nbsp; 📦' : ''}${w.warWon ? ' &nbsp; 🎉 War won!' : ''}`);
+    // Peacetime (game/citizen.js): your goal, your jobs, and what to do next
+    const cz = w.citizen, czEl = this.q('.citizen');
+    czEl.classList.toggle('hidden', !(cz && cz.active));
+    if (cz && cz.active) this.set(czEl, 'citizen', `🕊️ ${esc(cz.statusLine)}<div class="task">➡️ ${esc(cz.taskLine)}</div>`);
     // The battle you're in (or flying over)
     const zn = w.war && w.war.zoneAt(px, pz);
     const zEl = this.q('.zone');
@@ -328,7 +334,12 @@ export class WorldUI {
       case 'heroHit': this.number(e.at, '-' + e.dmg, 'hurt', 3.8, e.hero.index); if (ok) sound.punch(0.7); input.rumble(0.6, 0.6, 140, e.hero.slot); break;
       case 'kill': if (ok) sound.tone({ freq: 220, endFreq: 90, dur: 0.18, gain: 0.08, type: 'square' }); break;
       case 'roll': if (ok) sound.whoosh(); break;
-      case 'nope': ui.popup(e.why === 'bow' ? 'NO BOW YET: FIND A CHEST!' : e.why === 'bombs' ? 'NO BOMBS: LAND TO RELOAD' : 'NO ARROWS!', side, 'counter'); break;
+      case 'nope': ui.popup(e.why === 'bow' ? 'NO BOW YET: FIND A CHEST!' : e.why === 'bombs' ? 'NO BOMBS: LAND TO RELOAD' : e.why === 'sleepDanger' ? 'YOU CAN\'T SLEEP: MONSTERS NEARBY!' : e.why === 'hatch' ? 'LAND BEFORE OPENING THE HATCH' : 'NO ARROWS!', side, 'counter'); break;
+      case 'slept':
+        if (e.night) ui.flash('☀️ GOOD MORNING', 'You slept through the night. Everyone is fully healed.', 2400);
+        else ui.popup('🛏️ RESTED: +HEALTH', side);
+        if (ok) sound.tone({ freq: 392, endFreq: 784, dur: 0.8, gain: 0.07, type: 'sine' });
+        break;
       case 'bombDrop': if (ok) sound.tone({ freq: 900, endFreq: 200, dur: 0.6, gain: 0.06, type: 'sine' }); break;
       case 'missile':
         if (ok) sound.whoosh();
@@ -385,6 +396,11 @@ export class WorldUI {
         if (ok) { sound.bell(1); sound.cheer(1); }
         break;
       }
+      case 'citizenMsg':
+        if (e.big) ui.flash(e.title, e.sub, 3200, 'fight');
+        else { ui.popup(e.title, side); if (e.sub) this.say('', e.sub); }
+        if (ok) sound.tone({ freq: 523, endFreq: 784, dur: 0.35, gain: 0.07, type: 'triangle' });
+        break;
       case 'nightfall': ui.flash('🌙 NIGHT FALLS', 'More monsters are roaming. Stay close to town!', 2400); if (ok) sound.tone({ freq: 330, endFreq: 165, dur: 1.2, gain: 0.08, type: 'sine' }); break;
       case 'daybreak': ui.flash('☀️ DAYBREAK', 'The night monsters wander off', 2000); if (ok) sound.tone({ freq: 330, endFreq: 660, dur: 0.9, gain: 0.08, type: 'sine' }); break;
       case 'challenge': ui.flash(`${e.boxing ? '🥊' : '⚔️'} ${e.name.toUpperCase()}`, e.boxing ? 'challenges you to a BOXING match: fists only!' : 'challenges you to a duel!', 2200, 'fight'); if (ok) sound.bell(1); break;
@@ -401,7 +417,7 @@ export class WorldUI {
       case 'blocked': if (ok) sound.block(); break;
       case 'duelWindup': if (ok) sound.whoosh(); break;
       case 'liberated':
-        ui.flash(`🚩 ${e.island.name.toUpperCase()} IS FREE!`, `${e.count} of ${CAMP_IDS.length} Red Army camps freed`, 2800, 'fight');
+        ui.flash(`🚩 ${e.island.name.toUpperCase()} IS FREE!`, `${e.relic ? `You took their ${e.relic.icon} ${e.relic.name}! ` : ''}${e.count} of ${CAMP_IDS.length} Red Army camps freed`, 3200, 'fight');
         if (ok) { sound.bell(2); sound.cheer(2); }
         break;
       case 'warWon':
@@ -430,7 +446,7 @@ export class WorldUI {
         if (ok) { sound.bell(2); sound.cheer(1.5); }
         break;
       }
-      case 'missionLost': ui.flash('NOT THIS TIME', 'Try the landmark again whenever you like', 2200); break;
+      case 'missionLost': ui.flash('NOT THIS TIME', e.camp ? 'The dungeon beat you. Go back down when you\'re ready!' : 'Try again whenever you like', 2400); break;
       case 'allTrophies':
         setTimeout(() => ui.flash('🏆 ALL FOUR TROPHIES! 🏆', 'You conquered the whole world!', 4000, 'fight'), 2800);
         if (ok) setTimeout(() => { sound.bell(3); sound.cheer(3); }, 2800);

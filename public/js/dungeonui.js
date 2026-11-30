@@ -235,7 +235,7 @@ export class DungeonUI {
         if (e.item.type === 'food') ui.popup('+ FOOD', side(e.hero));
         break;
       case 'roomStart':
-        ui.flash(e.room.name.toUpperCase(), e.room.boss ? 'Defeat the Bone King!' : 'The gates are shut — clear the room!', 1600, 'fight');
+        ui.flash(e.room.name.toUpperCase(), e.room.boss ? 'Defeat the Bone King!' : e.room.relic ? `Clear the room to reach the ${g.level.relic.icon} ${g.level.relic.name}!` : 'The gates are shut — clear the room!', 1600, 'fight');
         if (ok) sound.bell(1);
         break;
       case 'wave': if (e.wave > 0) ui.popup(`WAVE ${e.wave + 1} OF ${e.waves}`, 2, 'counter'); break;
@@ -247,7 +247,8 @@ export class DungeonUI {
         ui.popup(g.heroes.length > 1 ? `${e.hero.name} KNOCKED OUT!` : 'KNOCKED OUT!', side(e.hero), 'counter');
         input.rumble(1, 1, 400, slotOf(e.hero));
         break;
-      case 'win': ui.flash('VICTORY!', 'The Bone King is beaten!', 2600, 'fight'); if (ok) { sound.bell(3); sound.cheer(2); } break;
+      case 'win': ui.flash('VICTORY!', g.level && g.level.relic ? `You have the ${g.level.relic.icon} ${g.level.relic.name}!` : 'The Bone King is beaten!', 2600, 'fight'); if (ok) { sound.bell(3); sound.cheer(2); } break;
+      case 'relicShown': ui.flash(`${e.relic.icon} THE ${e.relic.name.toUpperCase()}!`, 'Grab it from the pedestal!', 2000, 'fight'); if (ok) sound.powerReady(); break;
       case 'lose': ui.flash('DEFEATED', 'Out of lives', 2600, ''); if (ok) sound.bell(2); break;
       default: break;
     }
@@ -259,7 +260,7 @@ export class DungeonUI {
     title.textContent = r.won ? 'VICTORY!' : 'DEFEATED';
     title.className = 'title ' + (r.won ? 'win' : 'lose');
     this.resultEl.querySelector('.method').textContent = r.won
-      ? `You beat the Bone King in ${fmt(r.time)}!`
+      ? (r.relic ? `You took the ${r.relic.icon} ${r.relic.name} in ${fmt(r.time)}!` : `You beat the Bone King in ${fmt(r.time)}!`)
       : `You cleared ${r.rooms - 1} of ${g.rooms.length - 1} rooms · ${fmt(r.time)}`;
     const rows = g.heroes.map((h) => `<tr><td><span style="color:${hex(h.color)}">■</span> ${esc(h.name)}</td><td>${h.kills}</td><td>${h.dmgDealt}</td><td>${MELEE[h.melee].icon} ${RANGED[h.ranged].icon}</td></tr>`);
     this.resultEl.querySelector('.stats').innerHTML = '<tr><th>Hero</th><th>Defeated</th><th>Damage</th><th>Gear</th></tr>' + rows.join('')

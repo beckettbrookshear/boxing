@@ -64,6 +64,11 @@ export const LAKES = [
   { name: 'Duck Pond', x: -350, z: -500, r: 90 },
 ];
 export const CAMP_IDS = ISLANDS.filter((i) => i.camp).map((i) => i.id);
+// To beat a camp's army you must go down into the dungeon under it and take
+// what they're guarding (game/dungeon.js LEVELS). Its door is on the camp's
+// south side. Killing the soldiers isn't enough: they keep coming back.
+export const CAMP_DUNGEONS = { redpoint: 'ice', ironcliff: 'lava', redbase: 'maze' };
+export const campDoor = (id) => { const is = ISLANDS.find((i) => i.id === id); return { x: is.x, z: is.z + is.r * 0.45 }; };
 
 // Your home: a little house on Home Field. You start inside; walk out the door
 // (south side). Its walls are solid boxes.
@@ -181,7 +186,7 @@ const CHATTER = [
   'If you see a swordsman walking toward you, get ready. They love a duel!',
   'Land gently on flat ground. Hills and lakes are no good for landing!',
   'They say the Bone King lives under Castle Hill.',
-  'Free the camps and the Red Army will have to give up!',
+  'You can\'t beat a Red Army camp by fighting alone. Go down into the dungeon under it and take what they guard!',
   'It\'s a long walk anywhere. Take your jet, that\'s what it\'s for!',
   'Hold A to keep swinging. Roll with B to dodge!',
   'The champion at Champion Park has never lost a boxing match.',
@@ -205,6 +210,12 @@ const RESPAWN_TIME = 3, MOB_RESPAWN = 45;
 // 0.5 noon, 0.75 sunset, 0 / 1 midnight. Monsters wander the open country
 // around each player: a few by day, many more at night.
 const DAY_LENGTH = 360;
+const WAKE_CLOCK = 0.27;                     // sleeping through the night wakes you at 06:30
+const REST_HEAL = 40;                        // a daytime rest in bed
+// Beds: the one in your home (see HOME and render/world.js buildHome), and the
+// rocket's lower-deck bunk (rocket cabin coordinates).
+const HOME_BED = { x: HOME.x - HOME.w / 2 + 1.2, z: HOME.z - HOME.d / 2 + 1.6 };
+const ROCKET_BUNK = { x: -1.35, z: -0.25 };
 const START_CLOCK = 0.32;                    // a fresh game starts in the morning
 const ROAM_CAP = { day: 3, night: 11 };      // wandering monsters near each player
 const ROAM_DAY = ['spider', 'zombie'];
@@ -342,6 +353,7 @@ export class World {
     this.bombs = [];
     this.missiles = [];
     this.war = null;        // the war zones (game/warzones.js), added by whoever starts the game
+    this.citizen = null;    // peacetime businesses and jobs (game/citizen.js), added the same way
     this.items = [];
     this.blasts = [];       // (unused here; the dungeon renderer's warning circles)
     this.chests = CHESTS.map((c) => ({ ...c, id: this.nextId++, open: false }));
@@ -512,10 +524,10 @@ export class World {
       let move = 0, dir = n.wanderA;
       const near = !h.inJet && h.alive && Math.hypot(h.x - n.x, h.z - n.z) < 4;
       if (near) n.face = Math.atan2(h.z - n.z, h.x - n.x);                 // look at you
-      else if (!n.giver) {
+      else if (!n.giver && !n.stay) {
         if (n.wanderT <= 0) { n.wanderT = rand(2, 5); n.wanderA = Math.random() * 6.28; n.wanderGo = Math.random() < 0.6; }
         if (n.wanderGo) { move = 1.1; if (Math.hypot(n.x - n.home.x, n.z - n.home.z) > 7) dir = Math.atan2(n.home.z - n.z, n.home.x - n.x); n.face = dir; }
-      } else n.face = Math.PI / 2;
+      } else if (n.giver) n.face = Math.PI / 2;
       const ox = n.x, oz = n.z;
       if (move) this.walkTo(n, n.x + Math.cos(dir) * move * dt, n.z + Math.sin(dir) * move * dt);
       n.moving = Math.hypot(n.x - ox, n.z - oz) > 0.002;
@@ -532,6 +544,7 @@ export class World {
   get activeQuests() { return this.quests.filter((q) => q.status === 'active'); }
 
   talk(n) {
+    if (n.biz && this.citizen) { this.citizen.talk(n); return; }   // a business owner (peacetime)
     const say = (text) => this.emit('talk', { name: n.name, text, giver: n.giver });
     if (!n.giver) {
       const town = ISLANDS.find((i) => i.id === n.town);
@@ -673,6 +686,7 @@ export class World {
     this.mobs = this.mobs.filter((m) => !m.gone && (m.alive || m.deadT < 1.2));
     this.updateNests(dt);
     this.updateNpcs(dt);
+    if (this.citizen) this.citizen.update(dt);   // peacetime: businesses and jobs (game/citizen.js)
     this.updateQuests();
     this.updateChallengers(dt);
     this.updateShots(dt);
@@ -767,8 +781,23 @@ export class World {
       const t = this.war.towerNear(h.x, h.z);
       if (t) h.use = { kind: 'tower', tower: t, x: t.x, z: t.z, label: '🎯 Climb the sniper tower' };
     }
+    // Your bed at home
+    if (Math.hypot(HOME_BED.x - h.x, HOME_BED.z - h.z) < 1.7) {
+      h.use = { kind: 'sleep', x: HOME_BED.x, z: HOME_BED.z, label: this.isNight || this.sunHeight < 0.12 ? '🛏️ Sleep until morning' : '🛏️ Rest in bed' };
+    }
+    // Peacetime shop counters (game/citizen.js)
+    if (this.citizen) this.citizen.use(h);
+    // The dungeon under each Red Army camp
+    for (const id of CAMP_IDS) {
+      const d = campDoor(id);
+      if (this.liberated[id] || Math.hypot(d.x - h.x, d.z - h.z) > USE_R) continue;
+      h.use = { kind: 'campDungeon', camp: id, level: CAMP_DUNGEONS[id], x: d.x, z: d.z, label: '💀 Go down into the dungeon: take what this army guards to defeat it' };
+    }
     if (s.upper && h.use) {
-      if (h.use.kind === 'tower') this.climbUp(h, h.use.tower);
+      if (h.use.kind === 'sleep') this.sleep(h);
+      else if (h.use.kind === 'citizen') this.citizen.act(h, h.use);
+      else if (h.use.kind === 'campDungeon') this.emit('mission', { kind: 'dungeon', level: h.use.level, camp: h.use.camp });
+      else if (h.use.kind === 'tower') this.climbUp(h, h.use.tower);
       else if (h.use.kind === 'talk') this.talk(h.use.npc);
       else if (h.use.kind === 'rocketInterior') this.enterRocketInterior();
       else if (h.use.kind === 'jet') this.board();
@@ -1009,9 +1038,10 @@ export class World {
   get isNight() { return this.sunHeight < -0.05; }
 
   updateDayNight(dt) {
-    const wasNight = this.isNight;
+    const wasNight = this.lastNight ?? this.isNight;
     this.clock = (this.clock + dt / DAY_LENGTH) % 1;
     if (this.isNight !== wasNight) this.emit(this.isNight ? 'nightfall' : 'daybreak');
+    this.lastNight = this.isNight;
     if (this.demo) return;
     this.roamT -= dt;
     if (this.roamT > 0) return;
@@ -1048,17 +1078,30 @@ export class World {
     }
   }
 
+  // Lie down in a bed. At night (or in the evening) you sleep until morning:
+  // everyone wakes up healed and the night monsters have wandered off. By day
+  // you just rest a little. Not while monsters are after you.
+  sleep(h) {
+    const danger = this.mobs.some((m) => m.alive && m.state !== 'idle' && Math.hypot(m.x - h.x, m.z - h.z) < 14);
+    if (danger) { this.emit('nope', { why: 'sleepDanger', hero: h }); return; }
+    if (this.isNight || this.sunHeight < 0.12) {
+      this.clock = WAKE_CLOCK;
+      this.lastNight = false;
+      for (const x of this.heroes) if (x.alive) x.hp = x.maxHp;
+      for (const m of this.mobs) if (m.roamer && m.night) m.gone = true;
+      this.roamT = 4;
+      this.emit('slept', { hero: h, night: true });
+    } else {
+      h.hp = Math.min(h.maxHp, h.hp + REST_HEAL);
+      this.emit('slept', { hero: h, night: false });
+    }
+  }
+
   updateNests(dt) {
     for (const n of this.nests) {
       if (n.mobs.some((m) => m.alive)) { n.deadT = 0; continue; }
-      if (n.camp) {
-        if (!this.liberated[n.island]) {
-          this.liberated[n.island] = true;
-          this.emit('liberated', { island: ISLANDS.find((i) => i.id === n.island), count: CAMP_IDS.filter((c) => this.liberated[c]).length });
-          if (CAMP_IDS.every((c) => this.liberated[c])) this.winWar();
-        }
-        continue;
-      }
+      // A freed camp stays empty; an unbeaten one refills like any nest
+      if (n.camp && this.liberated[n.island]) continue;
       n.deadT += dt;
       const watched = this.heroes.some((h) => !h.inJet && (groundAt(h.x, h.z).island || {}).id === n.island);
       if (n.deadT > MOB_RESPAWN && !watched) { n.deadT = 0; this.fillNest(n); }
@@ -1127,17 +1170,24 @@ export class World {
     h.scope = null;
     h.tower = null;
     h.moving = false;
-    j.engineOn = false;
-    j.spool = 0;
+    // Parked: the engines stop. Hovering in the air: they keep it there (the
+    // rocket isn't moved while you're in the cabin) and it's still hovering
+    // when you take the pilot seat again.
+    h.rocketAir = !j.landed;
+    if (j.landed) { j.engineOn = false; j.spool = 0; }
+    else { h.rocketDeck = 1; h.rocketX = 0; h.rocketZ = 1.2; j.hold = true; }
     this.placeRocketHero(h, j);
-    this.emit('rocketEnter', { hero: h });
+    this.emit('rocketEnter', { hero: h, air: h.rocketAir });
   }
 
   placeRocketHero(h, j) {
     const c = Math.cos(j.yaw), s = Math.sin(j.yaw);
     h.x = j.x + c * h.rocketX + s * h.rocketZ;
     h.z = j.z - s * h.rocketX + c * h.rocketZ;
-    h.elev = h.rocketDeck * ROCKET_DECK_HEIGHT;
+    // Height above the ground: the rocket's own height (it may be hovering
+    // high up) plus the deck you're on.
+    const base = Math.max(0, j.y - LAND_Y - CRAFT[j.craft].gear);
+    h.elev = base + h.rocketDeck * ROCKET_DECK_HEIGHT;
   }
 
   updateRocketInterior(s, dt) {
@@ -1160,13 +1210,18 @@ export class World {
     if (Math.hypot(h.rocketX - 1.55, h.rocketZ) < 0.85) {
       h.use = { kind: 'rocketLadder', x: h.x, z: h.z,
         label: h.rocketDeck ? 'Climb down to the lower deck' : 'Climb up to the upper deck' };
+    } else if (h.rocketDeck === 0 && Math.hypot(h.rocketX - ROCKET_BUNK.x, h.rocketZ - ROCKET_BUNK.z) < 0.9) {
+      h.use = { kind: 'sleep', x: h.x, z: h.z, label: this.isNight || this.sunHeight < 0.12 ? '🛏️ Sleep in the bunk until morning' : '🛏️ Rest in the bunk' };
     } else if (h.rocketDeck === 0 && h.rocketZ < -1.9 && Math.abs(h.rocketX) < 1.1) {
-      h.use = { kind: 'rocketExit', x: h.x, z: h.z, label: 'Exit through the lower hatch' };
+      h.use = j.landed ? { kind: 'rocketExit', x: h.x, z: h.z, label: 'Exit through the lower hatch' }
+        : { kind: 'hatchShut', x: h.x, z: h.z, label: '🔒 The hatch stays shut in the air: land first' };
     } else if (h.rocketDeck === 1 && h.rocketZ > 1.8 && Math.abs(h.rocketX) < 1.1) {
       h.use = { kind: 'rocketCockpit', x: h.x, z: h.z, label: 'Take the pilot seat' };
     }
     if (!s.upper || !h.use) return;
     if (h.use.kind === 'rocketLadder') h.rocketDeck = 1 - h.rocketDeck;
+    else if (h.use.kind === 'sleep') this.sleep(h);
+    else if (h.use.kind === 'hatchShut') this.emit('nope', { why: 'hatch', hero: h });
     else if (h.use.kind === 'rocketExit') {
       const c = Math.cos(j.yaw), sn = Math.sin(j.yaw);
       h.x = j.x - c * 3.2;
@@ -1209,6 +1264,8 @@ export class World {
     j.gunCD -= dt;
     if (s.upper) {
       if (j.landed && Math.abs(j.speed) < 4) { this.getOut(); return; }
+      // Hovering in the rocket (LB / RB): leave the pilot seat and walk around the cabin
+      if (!j.landed && j.craft === 'rocket' && j.hold && Math.abs(j.speed) < 3) { this.enterRocketInterior(); return; }
       j.engineOn = !j.engineOn;
       this.emit('engine', { on: j.engineOn });
     }
@@ -1458,7 +1515,7 @@ export class World {
       } else this.crashJet(g.kind === 'sea' ? 'splash' : 'crash');
     }
     j.status = j.spool < 0.05 ? (C.hover ? 'ROTORS OFF · falling! (Y / I to restart)' : 'ENGINE OFF · gliding (Y / I to restart)') : j.spool < 1 && j.engineOn ? 'ENGINE STARTING'
-      : j.hold ? 'HOVERING · stick turns / climbs · LB / RB (Q / E) to fly on' : null;
+      : j.hold ? (j.craft === 'rocket' && Math.abs(j.speed) < 3 ? 'HOVERING · Y / I: walk around the cabin · LB / RB (Q / E) to fly on' : 'HOVERING · stick turns / climbs · LB / RB (Q / E) to fly on') : null;
     if (j.spool < 0.05 && stall > 0.3) j.warn = 'STALL';
   }
 
@@ -1565,7 +1622,24 @@ export class World {
   // ---------------------------------------------------------------- missions
   // Called when a landmark's game ends. Win: a trophy. Either way you're back
   // at the landmark's door.
-  missionDone(kind, won) {
+  // A camp's army is beaten: its soldiers give up and the camp is free.
+  liberateCamp(id, relic) {
+    if (this.liberated[id]) return;
+    this.liberated[id] = true;
+    for (const n of this.nests) if (n.island === id) for (const m of n.mobs) if (m.alive) { m.alive = false; m.deadT = 0; m.surrender = true; }
+    this.emit('liberated', { island: ISLANDS.find((i) => i.id === id), relic, count: CAMP_IDS.filter((c) => this.liberated[c]).length });
+    if (CAMP_IDS.every((c) => this.liberated[c])) this.winWar();
+  }
+
+  missionDone(kind, won, info = {}) {
+    // Back from the dungeon under a camp: bring out its object and the army is beaten
+    if (info.camp) {
+      const d = campDoor(info.camp);
+      this.heroes.forEach((h, i) => { h.x = d.x + i * 1.5; h.z = d.z + 2; h.face = Math.PI / 2; h.alive = true; h.hp = h.maxHp; h.safeT = 3; h.inJet = false; });
+      if (won) this.liberateCamp(info.camp, info.relic);
+      else this.emit('missionLost', { kind, camp: info.camp });
+      return;
+    }
     const l = LANDMARKS.find((x) => x.kind === kind);
     this.heroes.forEach((h, i) => {
       if (l) { h.x = l.door.x + i * 1.5; h.z = l.door.z + 1; h.face = Math.PI / 2; }

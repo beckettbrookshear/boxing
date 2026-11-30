@@ -346,6 +346,17 @@ war zones. Skirmishes continue to receive reinforcements while players are nearb
   In two-keyboard split screen, missiles use **V** for player 1 and **Enter** for player 2
   (with one controller and one keyboard, the keyboard uses **U**).
 
+- **Peacetime (after you win the war):** the three Red Army camps become new cities (Liberty
+  Harbor, Cliffside City, Peace City) and 12 businesses open across all six towns. Your new goal:
+  - **Help every business:** owners with a ❗ ask a favor: deliver something to another town,
+    collect things scattered around the town, or chase off pests. A yellow beam marks where to go.
+  - **Get a job:** after you've helped a business, talk to the owner again to work a paid shift
+    (Baker, Farmhand, Fishmonger, Mail Carrier, Gym Trainer, Medic Runner, Dock Worker, Delivery
+    Driver, Miner, Security Guard, Taxi Driver, Builder). Your jobs show at the top left.
+  - **Spend your gold** at the 🛒 shop counters: meals (full health), a gym membership
+    (+25 max health), and a rifle or rifle ammo at the gunsmith.
+  The rules are in `public/js/game/citizen.js`, drawn by `render/citizen.js`.
+
 The world's rules are in `public/js/game/world.js` (vehicles: `CRAFT`), drawn by `render/world.js`.
 
 ## Project layout

@@ -35,6 +35,38 @@ function seeded(seed) {
   return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 
+// ---------------------------------------------------------------- 3D models
+// Mobs drawn with downloaded, animated models instead of blocks (public/models/,
+// CC0 packs from assets-src/). height: how tall it stands (m); width: how wide,
+// as a multiple of the mob's body radius; tint: recolor everything but the eyes;
+// crown: the Bone King's gold crown. Mobs not listed keep their block figures.
+const MOB_MODELS = {
+  skeleton: { file: 'skeleton.glb', height: 1.7, tint: 0xe8dfc8 },
+  boneking: { file: 'skeleton.glb', height: 1.7 * 2.1, tint: 0xf2ecdc, crown: true },
+  slime:    { file: 'slime.glb', width: 2.3 },
+  slimelet: { file: 'slime.glb', width: 2.3 },
+};
+// file -> { scene, clips, size, minY } once loaded. clone: SkeletonUtils.clone.
+const models = { files: new Map(), clone: null, started: false };
+function loadModels() {
+  if (models.started) return;
+  models.started = true;
+  // Loaded on demand, so a page without the "three" import map (or offline
+  // without the files) just keeps the block figures.
+  Promise.all([import('../../vendor/addons/loaders/GLTFLoader.js'), import('../../vendor/addons/utils/SkeletonUtils.js')])
+    .then(([{ GLTFLoader }, { clone }]) => {
+      models.clone = clone;
+      const loader = new GLTFLoader();
+      for (const file of new Set(Object.values(MOB_MODELS).map((m) => m.file))) {
+        loader.load(new URL(`../../models/monsters/${file}`, import.meta.url).href, (g) => {
+          const box = new THREE.Box3().setFromObject(g.scene);
+          models.files.set(file, { scene: g.scene, clips: g.animations, size: box.getSize(new THREE.Vector3()), minY: box.min.y });
+        }, undefined, (err) => console.warn(`Couldn't load ${file}; using block figures`, err));
+      }
+    })
+    .catch((err) => console.warn('3D models unavailable; using block figures', err));
+}
+
 export class DungeonScene {
   constructor(tier, game) {
     this.tier = tier;
@@ -42,8 +74,10 @@ export class DungeonScene {
     this.g = game;
     this.time = 0;
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x0e0c14);
-    this.scene.fog = new THREE.Fog(0x0e0c14, 18, 34);
+    // Each dungeon level has its own look (game/dungeon.js LEVELS theme)
+    this.theme = game.theme || { floor: [1, 0.97, 0.92], corridor: [0.62, 0.6, 0.58], wall: [0.85, 0.82, 0.9], bg: 0x0e0c14, light: 0xffa040, hero: 0xffd8a0 };
+    this.scene.background = new THREE.Color(this.theme.bg);
+    this.scene.fog = new THREE.Fog(this.theme.bg, 18, 34);
     this.camera = new THREE.PerspectiveCamera(45, 1, 0.5, 120);
     this.camTarget = v(0, 0, 0);
     this.shake = 0;
@@ -59,6 +93,10 @@ export class DungeonScene {
     const h = game.heroes[0];
     this.camTarget.set(h.x, 0, h.z);
     game.on((e) => this.effect(e));
+    // Mobs with a 3D model (MOB_MODELS) use it once loaded. Only the Dungeon
+    // itself sets this: Mega Mix borrows the block-figure methods and keeps them.
+    this.useModels = true;
+    loadModels();
   }
 
   dispose() {
@@ -84,7 +122,7 @@ export class DungeonScene {
     s.add(moon, moon.target);
     this.moon = moon;
     // A warm light that travels with the heroes
-    this.heroLight = new THREE.PointLight(0xffd8a0, 30, 14, 1.6);
+    this.heroLight = new THREE.PointLight(this.theme.hero, 30, 14, 1.6);
     s.add(this.heroLight);
 
     const floorTex = pixelTexture((c, n) => {
@@ -125,8 +163,8 @@ export class DungeonScene {
       for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) if ((dx || dz) && !g.floor(x + dx, z + dz)) walls += dx && dz ? 0.5 : 1;
       const k = rand(0.82, 1.05) * Math.max(0.55, 1 - walls * 0.12);
       if (room && room.boss) col.setRGB(0.75 * k, 0.62 * k, 0.78 * k);
-      else if (!room) col.setRGB(0.62 * k, 0.6 * k, 0.58 * k); // corridors are darker
-      else col.setRGB(k, k * 0.97, k * 0.92);
+      else if (!room) col.setRGB(...this.theme.corridor.map((c) => c * k)); // corridors are darker
+      else col.setRGB(...this.theme.floor.map((c) => c * k));
       floorMesh.setColorAt(i, col);
     });
     floorMesh.receiveShadow = true;
@@ -137,7 +175,7 @@ export class DungeonScene {
       m4.makeScale(1, hgt, 1).setPosition(x + 0.5, hgt / 2, z + 0.5);
       wallMesh.setMatrixAt(i, m4);
       const k = rand(0.75, 1);
-      wallMesh.setColorAt(i, col.setRGB(k * 0.85, k * 0.82, k * 0.9));
+      wallMesh.setColorAt(i, col.setRGB(...this.theme.wall.map((c) => c * k)));
       m4.makeTranslation(x + 0.5, hgt + 0.06, z + 0.5);
       capMesh.setMatrixAt(i, m4);
     });
@@ -172,7 +210,7 @@ export class DungeonScene {
 
     // Torches on the back walls of each room, and one light per room
     const stick = new THREE.MeshLambertMaterial({ color: 0x5a3a1a });
-    const flameMat = new THREE.MeshBasicMaterial({ color: 0xffb030 });
+    const flameMat = new THREE.MeshBasicMaterial({ color: this.theme.light === 0xffa040 ? 0xffb030 : this.theme.light });
     this.flames = [];
     for (const r of g.rooms) {
       const spots = [r.x + 2, r.x + r.w - 3];
@@ -183,14 +221,14 @@ export class DungeonScene {
         t.rotation.x = 0.35;
         const f = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.2, 0.18), flameMat);
         f.position.set(x + 0.5, 1.82, r.z + 0.16);
-        const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glowTexture(), color: 0xffa040, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending }));
+        const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glowTexture(), color: this.theme.light, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending }));
         glow.position.copy(f.position);
         glow.scale.setScalar(1.3);
         f.userData.glow = glow;
         s.add(t, f, glow);
         this.flames.push(f);
       }
-      const light = new THREE.PointLight(r.boss ? 0xc070ff : 0xffa040, r.boss ? 45 : 24, Math.max(r.w, r.h) * 0.9, 1.4);
+      const light = new THREE.PointLight(r.boss ? 0xc070ff : r.relic ? (this.g.level.relic ? this.g.level.relic.color : this.theme.light) : this.theme.light, r.boss ? 45 : 24, Math.max(r.w, r.h) * 0.9, 1.4);
       light.position.set(r.x + r.w / 2, 3.2, r.z + r.h / 3);
       s.add(light);
       r.light = light;
@@ -699,6 +737,144 @@ export class DungeonScene {
     return fig;
   }
 
+  removeFigure(fig) {
+    this.scene.remove(fig.root, fig.shadow);
+    fig.shadow.geometry.dispose();
+    if (fig.model) {
+      // Model figures share their meshes' geometry with the loaded model; only
+      // their own materials and animations go.
+      fig.mixer.stopAllAction();
+      for (const m of fig.mats) m.dispose();
+    } else {
+      fig.root.traverse((o) => o.geometry && o.geometry.dispose());
+    }
+  }
+
+  modelReady(e) {
+    const spec = MOB_MODELS[e.kind];
+    return !!(spec && models.clone && models.files.has(spec.file));
+  }
+
+  // A mob drawn with its 3D model (see MOB_MODELS), or null if it isn't loaded.
+  modelFigure(e) {
+    if (!this.modelReady(e)) return null;
+    const spec = MOB_MODELS[e.kind];
+    const src = models.files.get(spec.file);
+    const obj = models.clone(src.scene);
+    const k = spec.height ? spec.height / src.size.y : (e.r * spec.width) / Math.max(src.size.x, src.size.z);
+    obj.scale.multiplyScalar(k);
+    obj.position.y = -src.minY * k;
+    const mats = [];
+    obj.traverse((o) => {
+      if (!o.isMesh) return;
+      o.castShadow = true;
+      o.frustumCulled = false; // skinned meshes: the bounds don't follow the animation
+      const own = [].concat(o.material).map((m) => {
+        const c = m.clone();
+        if (spec.tint && !/eye/i.test(c.name)) c.color.setHex(spec.tint);
+        mats.push(c);
+        return c;
+      });
+      o.material = own.length === 1 ? own[0] : own;
+    });
+    const root = new THREE.Group(), body = new THREE.Group();
+    body.add(obj);
+    root.add(body);
+    root.rotation.order = 'YXZ';
+    // Animations by name: each model names its clips a little differently.
+    const mixer = new THREE.AnimationMixer(obj);
+    const find = (...words) => src.clips.find((c) => words.some((w) => c.name.toLowerCase().includes(w)));
+    const actions = {};
+    for (const [key, words] of Object.entries({ idle: ['idle'], move: ['running', 'walk'], attack: ['attack'], death: ['death'], spawn: ['spawn'] })) {
+      const clip = find(...words);
+      if (!clip) continue;
+      actions[key] = mixer.clipAction(clip);
+      if (key !== 'idle' && key !== 'move') { actions[key].setLoop(THREE.LoopOnce); actions[key].clampWhenFinished = true; }
+    }
+    const fig = { root, body, mats, legs: [], arms: [], model: true, mixer, actions, cur: null, curState: null, kind: e.kind, height: spec.height || src.size.y * k };
+    if (spec.crown) {
+      // A gold crown that rides on the skull (on the head bone, so it follows the animation)
+      const gold = new THREE.MeshLambertMaterial({ color: 0xe0b020 });
+      const gem = new THREE.MeshBasicMaterial({ color: 0xc060ff });
+      mats.push(gold);
+      const crown = new THREE.Group();
+      crown.add(DungeonScene.box(0.42, 0.1, 0.42, gold, 0));
+      for (const [x, z] of [[-0.16, 0.16], [0.16, 0.16], [-0.16, -0.16], [0.16, -0.16], [0, 0.19]]) { const p = DungeonScene.box(0.07, 0.14, 0.07, gold, 0.1); p.position.x = x; p.position.z = z; crown.add(p); }
+      crown.add(DungeonScene.box(0.1, 0.1, 0.04, gem, 0.02)).position.z = 0.22;
+      let head = null;
+      obj.traverse((o) => { if (!head && o.isBone && /head/i.test(o.name)) head = o; });
+      root.updateMatrixWorld(true);
+      if (head) {
+        const s = head.getWorldScale(new THREE.Vector3()).y || 1;
+        crown.scale.setScalar(2.1 / s);       // crown sized for the boss's head
+        crown.position.y = (0.42 * 2.1) / s; // up onto the top of the skull
+        head.add(crown);
+      } else {
+        crown.scale.setScalar(2.1);
+        crown.position.y = fig.height + 0.05;
+        body.add(crown);
+      }
+    }
+    // Soft contact shadow under the feet, like the block figures
+    const sh = new THREE.Mesh(new THREE.CircleGeometry(e.r * 1.1, 16).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false }));
+    sh.position.y = 0.015;
+    fig.shadow = sh;
+    this.scene.add(sh, root);
+    return fig;
+  }
+
+  // Play one of a model figure's animations (crossfading from the last one).
+  // speed: playback rate. restart: play it again from the start.
+  playModel(fig, key, speed = 1, restart = false) {
+    const a = fig.actions[key] || fig.actions.idle;
+    if (!a) return;
+    a.timeScale = speed;
+    if (fig.cur === a && !restart) return;
+    a.reset().play();
+    if (fig.cur && fig.cur !== a) a.crossFadeFrom(fig.cur, 0.15, false);
+    fig.cur = a;
+  }
+
+  // Like pose(), for model figures: place, turn, flash when hurt, and pick the
+  // animation for what the mob is doing.
+  poseModel(fig, e, dt) {
+    fig.root.position.set(e.x, 0, e.z);
+    fig.shadow.position.set(e.x, 0.015, e.z);
+    let d = Math.PI / 2 - e.face - fig.root.rotation.y;
+    while (d > Math.PI) d -= Math.PI * 2;
+    while (d < -Math.PI) d += Math.PI * 2;
+    fig.root.rotation.y += d * Math.min(1, dt * 18);
+    const flash = e.hurtT > 0 ? 0.6 : 0;
+    for (const m of fig.mats) if (m.emissive) m.emissive.setRGB(flash, flash * 0.3, flash * 0.3);
+    fig.root.visible = true;
+    fig.shadow.visible = true;
+
+    const changed = fig.curState !== e.state || fig.wasAlive !== e.alive;
+    fig.curState = e.state;
+    fig.wasAlive = e.alive;
+    const clipLen = (key) => (fig.actions[key] ? fig.actions[key].getClip().duration : 1);
+    if (!e.alive) {
+      this.playModel(fig, 'death', 1);
+      fig.root.position.y = -Math.max(0, e.deadT - 0.9) * 1.2; // then sink into the floor
+      fig.shadow.visible = e.deadT < 1;
+    } else if (e.state === 'spawn') {
+      const k = Math.min(1, Math.max(0, (e.stateT - Math.max(0, e.spawnDelay || 0)) / 0.9));
+      if (k <= 0) { fig.root.visible = false; fig.shadow.visible = false; }
+      if (fig.actions.spawn) this.playModel(fig, 'spawn', k > 0 ? clipLen('spawn') / 0.9 : 0, changed);
+      else { fig.root.position.y = -(1 - k) * 1.6 * (e.def.boss ? 2 : 1); this.playModel(fig, 'idle'); }
+    } else if (['windup', 'lunge', 'slam', 'volley', 'summon'].includes(e.state)) {
+      // The attack plays over the wind-up, so the blow lands when the hit does.
+      const time = e.def.windup * (e.phase2 ? 0.7 : 1) || 0.6;
+      this.playModel(fig, 'attack', Math.min(3, Math.max(0.5, clipLen('attack') / time)), changed);
+    } else if (e.moving) {
+      this.playModel(fig, 'move', Math.max(0.6, (e.def.speed || 2) / 2));
+    } else {
+      this.playModel(fig, 'idle');
+    }
+    fig.mixer.update(dt);
+  }
+
   buildSpider() {
     const root = new THREE.Group(), body = new THREE.Group();
     root.add(body);
@@ -900,13 +1076,19 @@ export class DungeonScene {
     for (const e of [...g.heroes, ...g.mobs]) {
       seen.add(e.id);
       let fig = this.figures.get(e.id);
-      if (!fig) { fig = this.buildFigure(e); this.figures.set(e.id, fig); }
-      this.pose(fig, e, dt);
+      // A block stand-in whose model has finished loading: swap it in.
+      if (fig && fig.placeholder && this.modelReady(e)) { this.removeFigure(fig); fig = null; }
+      if (!fig) {
+        fig = (this.useModels && this.modelFigure(e)) || this.buildFigure(e);
+        if (this.useModels && !fig.model && MOB_MODELS[e.kind]) fig.placeholder = true;
+        this.figures.set(e.id, fig);
+      }
+      if (fig.model) this.poseModel(fig, e, dt);
+      else this.pose(fig, e, dt);
     }
     for (const [id, fig] of this.figures) {
       if (seen.has(id)) continue;
-      this.scene.remove(fig.root, fig.shadow);
-      fig.root.traverse((o) => o.geometry && o.geometry.dispose());
+      this.removeFigure(fig);
       this.figures.delete(id);
     }
 
@@ -1218,6 +1400,34 @@ export class DungeonScene {
       ring.position.y = 0.03;
       grp.add(ring);
       grp.userData.gear = it.gear;
+    } else if (it.type === 'relic') {
+      // The dungeon's object, floating over a stone pedestal in a beam of light
+      const relic = this.g.level.relic || { id: 'crystal', color: 0xffffff };
+      const ped = new THREE.Mesh(new THREE.BoxGeometry(1, 0.9, 1), new THREE.MeshLambertMaterial({ color: 0x6a6470 }));
+      ped.position.y = 0.45;
+      grp.add(ped);
+      const holder = new THREE.Group();
+      holder.position.y = 1.5;
+      const glowMat = new THREE.MeshBasicMaterial({ color: relic.color });
+      if (relic.id === 'crystal') {
+        const c = new THREE.Mesh(new THREE.OctahedronGeometry(0.35), new THREE.MeshLambertMaterial({ color: relic.color, emissive: 0x2a6080, transparent: true, opacity: 0.9 }));
+        c.scale.y = 1.6; holder.add(c);
+      } else if (relic.id === 'heart') {
+        const c = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), new THREE.MeshLambertMaterial({ color: 0x5a5a62 }));
+        c.rotation.set(0.6, 0.6, 0); holder.add(c);
+        const core = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), glowMat); core.rotation.copy(c.rotation); core.scale.setScalar(1.25); holder.add(core);
+      } else {
+        const scroll = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.7, 10).rotateZ(Math.PI / 2), new THREE.MeshLambertMaterial({ color: relic.color }));
+        holder.add(scroll);
+        const seal = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.14), new THREE.MeshLambertMaterial({ color: 0xc02020 }));
+        seal.position.z = 0.12; holder.add(seal);
+      }
+      grp.add(holder);
+      grp.userData.spin = holder;
+      const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 5, 16, 1, true),
+        new THREE.MeshBasicMaterial({ color: relic.color, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide }));
+      beam.position.y = 2.5;
+      grp.add(beam);
     } else if (it.type === 'gem') {
       const m = new THREE.Mesh(new THREE.OctahedronGeometry(0.16), new THREE.MeshLambertMaterial({ color: 0x30e0c8, emissive: 0x0a5048 }));
       m.position.y = 0.35; m.scale.y = 1.4;

@@ -12,12 +12,15 @@
      ?demo=1         a CPU hero plays by itself
      ?ff=40          fast-forward this many seconds of game time first (with demo=1)
      ?god=1          heroes can't be hurt
+     ?level=ice      a Mega Mix camp dungeon (ice / lava / maze; crypt is the normal one)
      ?close=0.5      camera closer (for checking models) -->
 <canvas id="game"></canvas>
 <div id="banner"></div>
 <div id="subbanner"></div>
 <div id="popups"></div>
 <div id="pad-status"></div>
+<!-- The model loaders (vendor/addons) import "three" by name -->
+<script type="importmap">{ "imports": { "three": "../vendor/three.module.js" } }</script>
 <script type="module">
 import * as THREE from '../vendor/three.module.js';
 import { Input } from '../js/input.js';
@@ -44,7 +47,7 @@ const dui = new DungeonUI({ ui, sound, input, actions: { resume: () => go('dunge
 function go(s) { screen = s; ui.show({ dungeon: 'none', dungeonPause: 'dg-pause', dungeonResult: 'dg-result' }[s]); dui.show(s); }
 function start() {
   if (scene) scene.dispose();
-  game = new DungeonGame({ players: +(q.get('players') || 1), input, demo: q.get('demo') === '1' });
+  game = new DungeonGame({ players: +(q.get('players') || 1), input, demo: q.get('demo') === '1', level: q.get('level') || 'crypt' });
   if (q.get('god')) for (const h of game.heroes) Object.defineProperty(h, 'safeT', { get: () => 1, set() {} });
   game.on((e, g) => dui.onEvent(e, g));
   scene = new DungeonScene({ renderer: gl }, game);

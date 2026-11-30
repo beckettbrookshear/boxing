@@ -1,0 +1,25 @@
+<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;overflow:hidden}</style></head><body><canvas id=game></canvas>
+<script type="importmap">{ "imports": { "three": "../vendor/three.module.js" } }</script>
+<script type=module>
+import * as THREE from '../vendor/three.module.js';
+import { DungeonGame } from '../js/game/dungeon.js';
+import { DungeonScene } from '../js/render/dungeon.js';
+const q = new URLSearchParams(location.search);
+const gl = new THREE.WebGLRenderer({ canvas: document.getElementById('game'), antialias: true });
+gl.setSize(innerWidth, innerHeight); gl.shadowMap.enabled = true;
+const g = new DungeonGame({ demo: false });
+const sc = new DungeonScene({ renderer: gl }, g);
+sc.camScale = 0.45;
+for (let i = 0; i < 300 && !sc.modelReady({ kind: 'slime' }); i++) await new Promise((r) => setTimeout(r, 100));
+const h = g.heroes[0];
+const state = q.get('state') || 'chase';
+const ents = [['skeleton', -1.6, 0.35], ['slime', 0, 0.6], ['slimelet', 1.0, 0.33], ['boneking', 3.2, 1.1]].map(([kind, dx, r], i) => ({
+  id: 9000 + i, kind, r, x: h.x + dx, z: h.z - 1.2, face: Math.PI / 2, alive: state !== 'dead', deadT: 0.5, hurtT: 0, state, stateT: 0.3,
+  moving: state === 'chase', walk: 0, def: { windup: 0.6, speed: 2 } }));
+h.z += 1.5;
+g.mobs.push(...ents);
+let t = 0;
+function frame() { requestAnimationFrame(frame); for (const e of ents) { e.stateT += 1/60; if (!e.alive) e.deadT = Math.min(0.6, e.deadT + 1/60); } sc.render(1 / 60); }
+for (let i = 0; i < +(q.get('pre') || 20); i++) sc.render(1 / 60);
+frame();
+</script></body></html>

@@ -1,0 +1,2 @@
+skeleton.glb, slime.glb: from "Animated Monster Pack" by Quaternius (quaternius.com),
+CC0 1.0 (public domain). Converted from FBX with tools/fbx2glb.html.

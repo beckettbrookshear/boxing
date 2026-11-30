@@ -40,8 +40,13 @@ const BLUE_ON_FIELD = 5, RED_ON_FIELD = 6;
 const BLUE_EVERY = 9, RED_EVERY = 6;   // seconds between reinforcements
 const SHOT_RANGE = 26;
 const REWARD = 50;
-const SKIRMISH_GRID = 160, SKIRMISH_ACTIVE = 165, SKIRMISH_SLEEP = 240;
-const SKIRMISH_BLUE = 2, SKIRMISH_RED = 2;
+// Roaming fights all over the countryside (on a grid, only near players):
+// most spots are a Red Army patrol, some are a skirmish with blue soldiers.
+// None near your home base or inside towns.
+const SKIRMISH_GRID = 85, SKIRMISH_ACTIVE = 180, SKIRMISH_SLEEP = 255;
+const SKIRMISH_BLUE = 3, SKIRMISH_RED = 6, PATROL_RED = 7;
+const SKIRMISH_SCAN = 2;           // grid cells around each player to fill
+const HOME_SAFE = 260;             // no Red Army this close to Home Field
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const wrap = (a) => { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; };
@@ -260,16 +265,20 @@ export class WarZones {
     }
     for (const hero of heroes) {
       const gx = Math.round(hero.x / SKIRMISH_GRID), gz = Math.round(hero.z / SKIRMISH_GRID);
-      for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -SKIRMISH_SCAN; dx <= SKIRMISH_SCAN; dx++) for (let dz = -SKIRMISH_SCAN; dz <= SKIRMISH_SCAN; dz++) {
         const x = (gx + dx) * SKIRMISH_GRID, z = (gz + dz) * SKIRMISH_GRID;
         const id = `skirmish:${gx + dx}:${gz + dz}`;
         if (this.skirmishes.has(id) || Math.hypot(hero.x - x, hero.z - z) > SKIRMISH_ACTIVE) continue;
         if (groundAt(x, z).kind !== 'land' || this.zones.some((zone) => Math.hypot(zone.x - x, zone.z - z) < ZONE_R + 55)) continue;
+        if (Math.hypot(x, z) < HOME_SAFE || ISLANDS.some((is) => is.town && Math.hypot(is.x - x, is.z - z) < is.r + 30)) continue;
+        // The same spot is always the same kind (a patrol or a skirmish)
+        const patrol = Math.abs(((gx + dx) * 73856093) ^ ((gz + dz) * 19349663)) % 10 < 6;
+        const red = patrol ? PATROL_RED : SKIRMISH_RED, blue = patrol ? 0 : SKIRMISH_BLUE;
         const angle = Math.atan2(z || 1, x || 1);
-        const skirmish = { id, x, z, dir: { x: Math.cos(angle), z: Math.sin(angle) }, active: true, redLeft: SKIRMISH_RED, redT: 0, blueT: 0, control: 0 };
+        const skirmish = { id, x, z, dir: { x: Math.cos(angle), z: Math.sin(angle) }, active: true, redLeft: red, redT: 0, blueT: 0, control: 0, patrol, red, blue };
         this.skirmishes.set(id, skirmish);
-        for (let i = 0; i < SKIRMISH_BLUE; i++) this.spawnBlue(skirmish);
-        for (let i = 0; i < SKIRMISH_RED; i++) this.spawnRed(skirmish);
+        for (let i = 0; i < blue; i++) this.spawnBlue(skirmish);
+        for (let i = 0; i < red; i++) this.spawnRed(skirmish);
       }
     }
   }
@@ -279,12 +288,12 @@ export class WarZones {
     const blues = this.blues(skirmish).filter((soldier) => soldier.alive);
     skirmish.redT += dt;
     skirmish.blueT += dt;
-    if (skirmish.redT > RED_EVERY && reds.length < SKIRMISH_RED) {
+    if (skirmish.redT > RED_EVERY * 2 && reds.length < (skirmish.red || SKIRMISH_RED)) {
       skirmish.redT = 0;
       skirmish.redLeft = 1;
       this.spawnRed(skirmish);
     }
-    if (skirmish.blueT > BLUE_EVERY && blues.length < SKIRMISH_BLUE) {
+    if (skirmish.blueT > BLUE_EVERY && blues.length < (skirmish.blue ?? SKIRMISH_BLUE)) {
       skirmish.blueT = 0;
       this.spawnBlue(skirmish);
     }

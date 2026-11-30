@@ -75,6 +75,62 @@ const LOOT = [
 export const MAP_W = 84;
 export const MAP_H = 54;
 
+// Levels. 'crypt' is the Dungeon game's own level (the Bone King). The others
+// are the Red Army's dungeons in Mega Mix, one under each camp: each looks and
+// plays differently, and at the end of each (once its last room is clear) is
+// an object on a pedestal. Pick it up and the dungeon is won.
+//   theme: floor / wall tints, darkness (fog + background), light colors.
+export const LEVELS = {
+  crypt: { name: 'The Dungeon', rooms: ROOMS, corridors: CORRIDORS, loot: LOOT,
+    theme: { floor: [1, 0.97, 0.92], corridor: [0.62, 0.6, 0.58], wall: [0.85, 0.82, 0.9], bg: 0x0e0c14, light: 0xffa040, hero: 0xffd8a0 } },
+  ice: { name: 'The Frozen Vault', relic: { id: 'crystal', name: 'Frost Crystal', icon: '❄️', color: 0x80e0ff },
+    rooms: [
+      { name: 'Vault Doors', x: 2, z: 2, w: 10, h: 10, waves: [], start: true },
+      { name: 'Icicle Hall', x: 18, z: 1, w: 16, h: 12, pillars: [[22, 5], [29, 5]], waves: [['skeleton', 'skeleton', 'spider'], ['skeleton', 'spider', 'spider', 'skeleton']] },
+      { name: 'Frozen Lake', x: 16, z: 20, w: 20, h: 14, pillars: [[20, 24], [31, 24], [20, 29], [31, 29]], chest: [34, 32, 'spear'],
+        waves: [['slime', 'slime', 'skeleton'], ['spider', 'spider', 'slime', 'skeleton', 'skeleton']] },
+      { name: 'Glacier Gallery', x: 44, z: 18, w: 14, h: 18, chest: [56, 19, 'crossbow'],
+        waves: [['skeleton', 'skeleton', 'skeleton', 'spider'], ['slime', 'slime', 'spider', 'spider', 'skeleton']] },
+      { name: 'The Crystal Vault', x: 42, z: 42, w: 20, h: 11, pillars: [[46, 45], [56, 45]], relic: true,
+        waves: [['skeleton', 'skeleton', 'spider', 'spider', 'slime'], ['skeleton', 'skeleton', 'skeleton', 'spider', 'spider', 'slime']] },
+    ],
+    corridors: [{ x: 12, z: 5, w: 6, h: 3 }, { x: 24, z: 13, w: 3, h: 7 }, { x: 36, z: 25, w: 8, h: 3 }, { x: 49, z: 36, w: 3, h: 6 }],
+    loot: [[8, 9, 'daggers']],
+    theme: { floor: [0.78, 0.92, 1.12], corridor: [0.55, 0.66, 0.82], wall: [0.62, 0.78, 1.0], bg: 0x0a1a2a, light: 0x80c8ff, hero: 0xd8f0ff } },
+  lava: { name: 'The Lava Forge', relic: { id: 'heart', name: 'Iron Heart', icon: '🔥', color: 0xff6020 },
+    rooms: [
+      { name: 'Forge Gate', x: 36, z: 44, w: 12, h: 8, waves: [], start: true },
+      { name: 'Ember Hall', x: 17, z: 40, w: 14, h: 12, waves: [['zombie', 'zombie', 'blastbug'], ['zombie', 'blastbug', 'blastbug', 'zombie']] },
+      { name: 'The Smelter', x: 14, z: 16, w: 16, h: 15, pillars: [[18, 20], [25, 20], [18, 26], [25, 26]], chest: [15, 17, 'hammer'],
+        waves: [['slime', 'slime', 'zombie', 'blastbug'], ['blastbug', 'blastbug', 'slime', 'zombie', 'zombie']] },
+      { name: 'Anvil Chamber', x: 40, z: 14, w: 16, h: 14, chest: [54, 15, 'axe'],
+        waves: [['zombie', 'zombie', 'zombie', 'spider', 'blastbug'], ['slime', 'slime', 'blastbug', 'zombie', 'zombie', 'spider']] },
+      { name: 'The Heart of the Forge', x: 64, z: 10, w: 18, h: 22, pillars: [[68, 14], [77, 14], [68, 27], [77, 27]], relic: true,
+        waves: [['zombie', 'zombie', 'blastbug', 'blastbug', 'slime'], ['zombie', 'zombie', 'zombie', 'blastbug', 'slime', 'slime', 'spider']] },
+    ],
+    corridors: [{ x: 31, z: 46, w: 5, h: 3 }, { x: 22, z: 31, w: 3, h: 9 }, { x: 30, z: 21, w: 10, h: 3 }, { x: 56, z: 19, w: 8, h: 3 }],
+    loot: [[44, 50, 'triple']],
+    theme: { floor: [1.15, 0.72, 0.55], corridor: [0.75, 0.42, 0.32], wall: [0.62, 0.42, 0.38], bg: 0x1a0804, light: 0xff5a1a, hero: 0xffb070 } },
+  maze: { name: 'The Shadow Maze', relic: { id: 'plans', name: "General's Battle Plans", icon: '📜', color: 0xf0e0a0 },
+    rooms: [
+      { name: 'Maze Entrance', x: 2, z: 22, w: 8, h: 8, waves: [], start: true },
+      { name: 'Whispering Room', x: 14, z: 22, w: 8, h: 8, waves: [['spider', 'spider', 'spider']] },
+      { name: 'Dark Corner', x: 14, z: 34, w: 8, h: 8, waves: [['skeleton', 'skeleton', 'blastbug']] },
+      { name: 'Mirror Room', x: 26, z: 34, w: 8, h: 8, chest: [32, 40, 'triple'], waves: [['spider', 'skeleton', 'spider', 'skeleton']] },
+      { name: 'Echo Hall', x: 26, z: 22, w: 8, h: 8, waves: [['blastbug', 'blastbug', 'spider', 'spider']] },
+      { name: 'Shadow Hall', x: 26, z: 10, w: 8, h: 8, waves: [['skeleton', 'skeleton', 'skeleton', 'spider']] },
+      { name: 'Twisting Room', x: 38, z: 10, w: 8, h: 8, waves: [['spider', 'spider', 'blastbug', 'skeleton', 'skeleton']] },
+      { name: 'Long Gallery', x: 36, z: 24, w: 14, h: 8, chest: [48, 30, 'spear'],
+        waves: [['skeleton', 'skeleton', 'spider', 'spider', 'blastbug'], ['skeleton', 'skeleton', 'skeleton', 'spider']] },
+      { name: "The General's Room", x: 56, z: 18, w: 20, h: 20, pillars: [[60, 22], [70, 22], [60, 32], [70, 32]], relic: true,
+        waves: [['skeleton', 'skeleton', 'spider', 'spider', 'blastbug', 'blastbug'], ['skeleton', 'skeleton', 'skeleton', 'spider', 'spider', 'blastbug', 'slime']] },
+    ],
+    corridors: [{ x: 10, z: 25, w: 4, h: 2 }, { x: 17, z: 30, w: 2, h: 4 }, { x: 22, z: 37, w: 4, h: 2 }, { x: 29, z: 30, w: 2, h: 4 },
+      { x: 29, z: 18, w: 2, h: 4 }, { x: 34, z: 13, w: 4, h: 2 }, { x: 41, z: 18, w: 2, h: 6 }, { x: 50, z: 27, w: 6, h: 2 }],
+    loot: [[6, 28, 'axe']],
+    theme: { floor: [0.6, 0.5, 0.75], corridor: [0.5, 0.42, 0.66], wall: [0.45, 0.38, 0.6], bg: 0x05030a, light: 0x9a50ff, hero: 0xc8a8ff } },
+};
+
 const HERO_R = 0.38;
 const HERO_HP = 100;
 const HERO_SPEED = 4.6;
@@ -93,7 +149,11 @@ const angDiff = (a, b) => { let d = a - b; while (d > Math.PI) d -= Math.PI * 2;
 export class DungeonGame {
   // players: 1 or 2. input: the shared Input (state for 1 player, players[] for 2).
   // demo: no humans; a CPU hero wanders and fights (for menu backgrounds).
-  constructor({ players = 1, input = null, demo = false } = {}) {
+  // level: which dungeon (see LEVELS; 'crypt' is the Dungeon game's own).
+  constructor({ players = 1, input = null, demo = false, level = 'crypt' } = {}) {
+    this.level = LEVELS[level] || LEVELS.crypt;
+    this.levelId = LEVELS[level] ? level : 'crypt';
+    this.theme = this.level.theme;
     this.input = input;
     this.demo = demo;
     this.listeners = [];
@@ -112,7 +172,7 @@ export class DungeonGame {
     this.chests = [];
     this.blasts = [];     // ground warnings (boss slam, bug fuse) for the renderer
     for (const r of this.rooms) if (r.chest) this.chests.push({ id: this.nextId++, x: r.chest[0] + 0.5, z: r.chest[1] + 0.5, gear: r.chest[2], open: false, openT: 0 });
-    for (const [x, z, gear] of LOOT) this.dropItem('gear', x + 0.5, z + 0.5, gear);
+    for (const [x, z, gear] of this.level.loot) this.dropItem('gear', x + 0.5, z + 0.5, gear);
 
     const start = this.rooms[0];
     const n = demo ? 1 : players;
@@ -142,9 +202,9 @@ export class DungeonGame {
   buildMap() {
     const g = new Uint8Array(MAP_W * MAP_H); // 0 wall, 1 floor
     const fill = (x, z, w, h, v) => { for (let j = z; j < z + h; j++) for (let i = x; i < x + w; i++) g[j * MAP_W + i] = v; };
-    this.rooms = ROOMS.map((r, i) => ({ ...r, index: i, cleared: !!r.start || !r.waves.length, active: false, wave: -1, gates: [] }));
+    this.rooms = this.level.rooms.map((r, i) => ({ ...r, index: i, cleared: !!r.start || !r.waves.length, active: false, wave: -1, gates: [] }));
     for (const r of this.rooms) fill(r.x, r.z, r.w, r.h, 1);
-    for (const c of CORRIDORS) fill(c.x, c.z, c.w, c.h, 1);
+    for (const c of this.level.corridors) fill(c.x, c.z, c.w, c.h, 1);
     for (const r of this.rooms) for (const [x, z] of r.pillars || []) fill(x, z, 2, 2, 0);
     this.grid = g;
     // Gates: corridor tiles touching a room's edge.
@@ -271,7 +331,7 @@ export class DungeonGame {
   finish(won) {
     if (this.phase !== 'play') return;
     this.phase = won ? 'won' : 'lost';
-    this.result = { won, time: this.time, kills: this.kills, gems: this.gems, rooms: this.rooms.filter((r) => r.cleared).length };
+    this.result = { won, time: this.time, kills: this.kills, gems: this.gems, rooms: this.rooms.filter((r) => r.cleared).length, relic: won ? this.level.relic || null : null, level: this.levelId };
     this.emit(won ? 'win' : 'lose', { result: this.result });
   }
 
@@ -514,6 +574,8 @@ export class DungeonGame {
           // A treat for clearing a room
           for (const h of this.heroes) if (h.alive) h.hp = Math.min(h.maxHp, h.hp + 20);
           if (r.boss) this.finish(true);
+          // A relic room: the object appears on its pedestal in the middle
+          if (r.relic) { this.dropItem('relic', r.x + r.w / 2, r.z + r.h / 2); this.emit('relicShown', { relic: this.level.relic }); }
         }
       }
       return;
@@ -798,6 +860,7 @@ export class DungeonGame {
           if (it.type === 'arrows') h.arrows += it.n;
           if (it.type === 'food') h.hp = Math.min(h.maxHp, h.hp + 25);
           this.emit('collect', { hero: h, item: it });
+          if (it.type === 'relic') { this.emit('relic', { hero: h, relic: this.level.relic }); this.finish(true); }
           break;
         }
       }
@@ -824,7 +887,7 @@ export class DungeonGame {
         return s;
       }
       const prev = this.rooms[next.index - 1];
-      const cor = CORRIDORS[next.index - 1];
+      const cor = this.level.corridors[next.index - 1];
       const here = this.roomAt(Math.floor(h.x), Math.floor(h.z));
       const cx = cor.x + cor.w / 2, cz = cor.z + cor.h / 2;
       if (here === prev && Math.hypot(cx - h.x, cz - h.z) > 1.5) { tx = cx; tz = cz; }

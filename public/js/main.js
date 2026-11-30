@@ -19,6 +19,7 @@ import { World, CRAFT_IDS as WORLD_CRAFTS } from './game/world.js';
 import { WorldScene } from './render/world.js';
 import { WorldUI } from './worldui.js';
 import { WarZones } from './game/warzones.js';
+import { Citizen } from './game/citizen.js';
 import { ArmyGame, GUNS, GUN_IDS } from './game/army.js';
 import { ArmyScene } from './render/army.js';
 import { ArmyUI } from './armyui.js';
@@ -479,13 +480,15 @@ function startDungeon() {
   app.match = null;
   const players = app.mission ? app.world.heroes.length : settings.dgPlayers;
   app.mode = players === 2 ? '1v1' : '1vCPU'; // who plays on what (input slots)
-  const game = new DungeonGame({ players, input });
+  const level = app.mission && app.missionInfo && app.missionInfo.level || 'crypt';
+  const game = new DungeonGame({ players, input, level });
   game.on((e, g) => dungeonUI.onEvent(e, g));
   setDungeon(game);
   dungeonUI.start(game, app.dscene);
   app.resultT = 3;
   goto('dungeon');
-  ui.flash('THE DUNGEON', 'Clear every room and beat the Bone King!', 2400, 'fight');
+  if (game.level.relic) ui.flash(game.level.name.toUpperCase(), `Fight to the end and take the ${game.level.relic.icon} ${game.level.relic.name}!`, 2600, 'fight');
+  else ui.flash('THE DUNGEON', 'Clear every room and beat the Bone King!', 2400, 'fight');
 }
 
 // Background for the Dungeon menu: a CPU hero fighting through the rooms.
@@ -565,9 +568,10 @@ function startWorld() {
   app.mode = settings.worldPlayers === 2 ? '1v1' : '1vCPU';   // who plays on what (input slots)
   const world = new World({ input, players: settings.worldPlayers, crafts: [settings.worldCraft, settings.worldCraft2] });
   world.war = new WarZones(world);   // the battles all over the countryside
+  world.citizen = new Citizen(world);   // peacetime once the war is won: businesses and jobs
   world.on((e, w) => {
     worldUI.onEvent(e, w);
-    if (e.type === 'mission') startMission(e.kind);
+    if (e.type === 'mission') startMission(e.kind, e);
   });
   setWorld(world);
   worldUI.start(world, app.wscene);
@@ -578,8 +582,10 @@ function startWorld() {
 // Background for the Mega Mix menu: the camera circles Home Island.
 function worldDemo() { setWorld(new World({ demo: true })); }
 
-function startMission(kind) {
+// info: extra details from the world (a camp dungeon has `level` and `camp`)
+function startMission(kind, info = {}) {
   app.mission = kind;
+  app.missionInfo = info;
   setWorldScene(false);
   if (kind === 'boxing') startFight();
   else if (kind === 'air') startAir();
@@ -588,8 +594,11 @@ function startMission(kind) {
 }
 
 function endMission(won) {
-  const kind = app.mission;
+  const kind = app.mission, info = app.missionInfo || {};
+  // What you brought out of a camp's dungeon (its object), if anything
+  if (app.dungeon && app.dungeon.result) info.relic = app.dungeon.result.relic;
   app.mission = null;
+  app.missionInfo = null;
   ui.clearBanner();
   setAir(null);
   setDungeon(null);
@@ -599,7 +608,7 @@ function endMission(won) {
   setWorldScene(true);
   worldUI.start(app.world, app.wscene);
   goto('world');
-  app.world.missionDone(kind, won);
+  app.world.missionDone(kind, won, info);
 }
 
 // ================================================================== MENUS

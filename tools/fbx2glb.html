@@ -1,0 +1,54 @@
+<!doctype html>
+<!--
+  Converts FBX models (e.g. the Quaternius packs in assets-src/) to GLB, the
+  format the game loads. Run from the project root:
+    python3 -m http.server 8098
+  then open (or use headless Chrome with --dump-dom):
+    http://localhost:8098/tools/fbx2glb.html?f=assets-src/path/A.fbx&f=assets-src/path/B.fbx
+  Each result is printed as base64 in <pre class="glb" data-name="A">; the
+  tools/fbx2glb.py script turns them into .glb files. A summary of each model
+  (size, meshes, animations) is printed in <pre id="info">.
+-->
+<html><head><meta charset="utf-8">
+<script type="importmap">{ "imports": { "three": "/public/vendor/three.module.js" } }</script>
+</head><body><pre id="info"></pre><div id="out"></div>
+<script type="module">
+import * as THREE from 'three';
+import { FBXLoader } from './three-addons/loaders/FBXLoader.js';
+import { GLTFExporter } from './three-addons/exporters/GLTFExporter.js';
+
+const info = [];
+const out = document.getElementById('out');
+const files = new URLSearchParams(location.search).getAll('f');
+const loader = new FBXLoader();
+const exporter = new GLTFExporter();
+
+function b64(buf) {
+  const bytes = new Uint8Array(buf);
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+for (const f of files) {
+  const name = f.split('/').pop().replace(/\.fbx$/i, '');
+  try {
+    const obj = await loader.loadAsync('/' + f.split('/').map(encodeURIComponent).join('/'));
+    const box = new THREE.Box3().setFromObject(obj);
+    const size = box.getSize(new THREE.Vector3());
+    let meshes = 0;
+    const mats = new Set();
+    obj.traverse((o) => { if (o.isMesh) { meshes++; for (const m of [].concat(o.material)) mats.add(`${m.name}:${m.color ? m.color.getHexString() : '-'}${m.map ? '+map' : ''}`); } });
+    const glb = await exporter.parseAsync(obj, { binary: true, animations: obj.animations });
+    info.push(`${name}: size ${size.toArray().map((v) => v.toFixed(2)).join(' x ')} min.y ${box.min.y.toFixed(2)} | meshes ${meshes} | mats ${[...mats].join(', ')} | anims ${obj.animations.map((a) => `${a.name}(${a.duration.toFixed(2)}s)`).join(', ')} | ${glb.byteLength} bytes`);
+    const pre = document.createElement('pre');
+    pre.className = 'glb';
+    pre.dataset.name = name;
+    pre.textContent = b64(glb);
+    out.appendChild(pre);
+  } catch (e) {
+    info.push(`${name}: ERROR ${e && e.stack || e}`);
+  }
+}
+document.getElementById('info').textContent = info.join('\n') + '\nDONE';
+</script></body></html>
