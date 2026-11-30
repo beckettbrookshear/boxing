@@ -332,6 +332,9 @@ war zones. Skirmishes continue to receive reinforcements while players are nearb
 - **Your sniper rifle:** every hero starts with a 🎯 Sniper Rifle (X / L to shoot) with unlimited
   ammo. Bows from chests and the rifle you earn use ammo; when it runs out you're back on the
   sniper rifle.
+- **Day and night:** a full day takes 6 minutes (the clock is at the top left). Monsters wander
+  the open countryside around you: a few by day, many more at night, when the sky darkens and the
+  stars come out. At daybreak the night monsters wander off. Towns and your home stay clear.
 - **Get in / out:** walk up to your vehicle and press **Y / I**. Stop (or land) and press it again
   to get out.
 - **Vehicle Garage:** the glowing yellow pad under the 🔧 GARAGE sign beside the home runway. Stand

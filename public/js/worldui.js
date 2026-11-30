@@ -137,7 +137,10 @@ export class WorldUI {
     for (const el of this.hud.querySelectorAll('.trophies span')) el.classList.toggle('won', !!w.trophies[el.dataset.k]);
     const freed = CAMP_IDS.filter((c) => w.liberated[c]).length;
     const zones = w.war ? ` &nbsp; ⚔️ Zones ${w.war.securedCount} / ${w.war.zones.length}` : '';
-    this.set(this.q('.stats'), 'stats', `🪙 ${w.gold} &nbsp; 🚩 Camps freed ${freed} / ${CAMP_IDS.length}${zones}${w.carrying ? ' &nbsp; 📦' : ''}${w.warWon ? ' &nbsp; 🎉 War won!' : ''}`);
+    // The time of day: a 24-hour clock from the world's 0..1 clock
+    const hours = ((w.clock ?? 0.5) * 24) % 24, hh = Math.floor(hours), mm = Math.floor((hours - hh) * 6) * 10;
+    const tod = `${w.isNight ? '🌙' : '☀️'} ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}${w.isNight ? ' Night' : ''}`;
+    this.set(this.q('.stats'), 'stats', `${tod} &nbsp; 🪙 ${w.gold} &nbsp; 🚩 Camps freed ${freed} / ${CAMP_IDS.length}${zones}${w.carrying ? ' &nbsp; 📦' : ''}${w.warWon ? ' &nbsp; 🎉 War won!' : ''}`);
     // The battle you're in (or flying over)
     const zn = w.war && w.war.zoneAt(px, pz);
     const zEl = this.q('.zone');
@@ -382,6 +385,8 @@ export class WorldUI {
         if (ok) { sound.bell(1); sound.cheer(1); }
         break;
       }
+      case 'nightfall': ui.flash('🌙 NIGHT FALLS', 'More monsters are roaming. Stay close to town!', 2400); if (ok) sound.tone({ freq: 330, endFreq: 165, dur: 1.2, gain: 0.08, type: 'sine' }); break;
+      case 'daybreak': ui.flash('☀️ DAYBREAK', 'The night monsters wander off', 2000); if (ok) sound.tone({ freq: 330, endFreq: 660, dur: 0.9, gain: 0.08, type: 'sine' }); break;
       case 'challenge': ui.flash(`${e.boxing ? '🥊' : '⚔️'} ${e.name.toUpperCase()}`, e.boxing ? 'challenges you to a BOXING match: fists only!' : 'challenges you to a duel!', 2200, 'fight'); if (ok) sound.bell(1); break;
       case 'fistsOnly': ui.popup('🥊 FISTS ONLY! Walk up and punch!', e.hero ? e.hero.index : 0, 'counter'); break;
       case 'champBeaten': ui.popup(`🥊 ${e.name.toUpperCase()} IS DOWN!`, side); if (ok) sound.cheer(1.5); break;

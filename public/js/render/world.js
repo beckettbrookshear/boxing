@@ -16,6 +16,8 @@ import { ISLANDS, LANDMARKS, TREES, HOUSES, WELLS, LAKES, HOME, LAND_Y, CONTINEN
 const v = (x, y, z) => new THREE.Vector3(x, y, z);
 const rand = (a, b) => a + Math.random() * (b - a);
 const SKY = 0x8ec4f0;
+const NIGHT_SKY = 0x0c1430, DUSK_SKY = 0xf09a60;   // night, and the orange of sunrise / sunset
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 function canvasTexture(w, h, draw) {
   const c = document.createElement('canvas');
@@ -102,7 +104,9 @@ export class WorldScene {
   // ---------------------------------------------------------------- world
   buildLight() {
     const s = this.scene;
-    s.add(new THREE.HemisphereLight(0xdff0ff, 0x4a6a3a, 1.3));
+    this.hemi = new THREE.HemisphereLight(0xdff0ff, 0x4a6a3a, 1.3);
+    s.add(this.hemi);
+    this.buildStars();
     const sun = new THREE.DirectionalLight(0xfff0d8, 2.2);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
@@ -658,6 +662,7 @@ export class WorldScene {
     room.add(lowerDeck, upperDeck, ladder);
     let bucket = lowerDeck;
     const wall = WorldScene.mat(0x687a80), trim = WorldScene.mat(0xd8ad68);
+    const cutawayWall = new THREE.MeshStandardMaterial({ color: 0x82999b, roughness: 0.72, transparent: true, opacity: 0.24, depthWrite: false, side: THREE.DoubleSide });
     const floor = WorldScene.mat(0x68452e), cushion = WorldScene.mat(0xc78652);
     const upholstery = WorldScene.mat(0x9a5837), panel = WorldScene.mat(0x28383d);
     const upperFloor = new THREE.MeshStandardMaterial({ color: 0x9fc8c0, roughness: 0.65, transparent: true, opacity: 0.42, depthWrite: false });
@@ -666,12 +671,16 @@ export class WorldScene {
     const deck = (y, mat, target) => {
       bucket = target;
       box(5.1, 0.14, 5.5, mat, 0, y, 0);
-      for (const x of [-2.15, 2.15]) {
-        for (const z of [-2.55, 2.55]) box(0.16, 1.9, 0.16, wall, x, y + 1.0, z);
+      box(0.16, 2.05, 5.5, wall, -2.55, y + 1.08, 0);
+      box(0.16, 2.05, 5.5, cutawayWall, 2.55, y + 1.08, 0);
+      for (const z of [-2.72, 2.72]) {
+        for (const x of [-1.65, 1.65]) box(1.7, 2.05, 0.14, wall, x, y + 1.08, z);
       }
-      for (const x of [-1.65, 1.65]) box(1.7, 2.05, 0.14, wall, x, y + 1.08, -2.72);
       box(0.12, 0.45, 5.5, trim, -2.55, y + 0.24, 0);
       box(0.12, 0.45, 5.5, trim, 2.55, y + 0.24, 0);
+      for (const z of [-2.72, 2.72]) {
+        box(0.12, 0.14, 3.3, trim, 0, y + 2.12, z);
+      }
     };
     deck(-1.0, floor, lowerDeck);
     deck(1.2, upperFloor, upperDeck);
@@ -999,11 +1008,52 @@ export class WorldScene {
     });
   }
 
+  // Stars for the night sky: points on a big dome that only show after dark.
+  buildStars() {
+    const n = 700, pos = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, up = 0.08 + Math.random() * 0.92;
+      const r = 900, c = Math.sqrt(1 - up * up);
+      pos.set([Math.cos(a) * c * r, up * r, Math.sin(a) * c * r], i * 3);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    this.stars = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xffffff, size: 2, sizeAttenuation: false, transparent: true, opacity: 0, fog: false, depthWrite: false }));
+    this.stars.frustumCulled = false;
+    this.scene.add(this.stars);
+  }
+
+  // Sky, fog and light follow the world's clock (game/world.js daylight).
+  updateDayNight() {
+    const w = this.w;
+    const day = w.daylight ?? 1, sunH = w.sunHeight ?? 1;
+    const dusk = clamp(1 - Math.abs(sunH) / 0.3, 0, 1) * (sunH > -0.2 ? 1 : 0);   // near sunrise / sunset
+    const sky = this.skyColor || (this.skyColor = new THREE.Color());
+    sky.setHex(NIGHT_SKY).lerp(this.daySky || (this.daySky = new THREE.Color(SKY)), day);
+    sky.lerp(this.duskSky || (this.duskSky = new THREE.Color(DUSK_SKY)), dusk * 0.45);
+    this.scene.background.copy(sky);
+    this.scene.fog.color.copy(sky);
+    // Shorter view at night
+    this.scene.fog.near = 120 + 100 * day;
+    this.scene.fog.far = 420 + 340 * day;
+    this.sun.intensity = 0.25 + 1.95 * day;
+    this.sun.color.setHex(day > 0.3 ? 0xfff0d8 : 0xa8b8ff).lerp(this.duskSun || (this.duskSun = new THREE.Color(0xffb070)), dusk * 0.6);
+    this.hemi.intensity = 0.4 + 0.9 * day;
+    this.hemi.color.setHex(day > 0.3 ? 0xdff0ff : 0x6a7ab8);
+    if (this.stars) {
+      this.stars.material.opacity = clamp(1 - day * 1.6, 0, 1);
+      this.stars.visible = this.stars.material.opacity > 0.01;
+      const cam = this.views && this.views[0] && this.views[0].camera;
+      if (cam) this.stars.position.set(cam.position.x, 0, cam.position.z);
+    }
+  }
+
   render(dt) {
     this.time += dt;
     this.dg.time = this.time;
     const w = this.w, t = this.time;
     this.layout();
+    this.updateDayNight();
     this.seaTex.offset.x += dt * 0.004;
     if (this.radar) this.radar.rotation.y += dt * 1.5;
 

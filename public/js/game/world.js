@@ -200,6 +200,17 @@ const HERO_SPEED = 5.2, HERO_R = 0.38, HERO_HP = 100;
 const ROLL_TIME = 0.35, ROLL_SPEED = 11, ROLL_CD = 0.8;
 const REGEN_DELAY = 5, REGEN = 5;          // health back per second when out of a fight
 const RESPAWN_TIME = 3, MOB_RESPAWN = 45;
+
+// Day and night. `clock` runs 0..1 over DAY_LENGTH seconds: 0.25 sunrise,
+// 0.5 noon, 0.75 sunset, 0 / 1 midnight. Monsters wander the open country
+// around each player: a few by day, many more at night.
+const DAY_LENGTH = 360;
+const START_CLOCK = 0.32;                    // a fresh game starts in the morning
+const ROAM_CAP = { day: 3, night: 11 };      // wandering monsters near each player
+const ROAM_DAY = ['spider', 'zombie'];
+const ROAM_NIGHT = ['zombie', 'zombie', 'skeleton', 'skeleton', 'spider'];
+const ROAM_NEAR = 34, ROAM_FAR = 70;        // they turn up this far from you (m)...
+const ROAM_GONE = 150;                       // ...and wander off once you're this far away
 const USE_R = 3.2;                          // how close to a door or the jet to use it
 
 // What you fly (or drive). Each player has one vehicle at a time; the Vehicle
@@ -320,6 +331,8 @@ export class World {
     this.demo = demo;
     this.listeners = [];
     this.time = 0;
+    this.clock = START_CLOCK;
+    this.roamT = 2;
     this.nextId = 1;
     this.trophies = {};
     this.allDone = false;
@@ -656,7 +669,8 @@ export class World {
     this.hero = this.heroes[0];
     this.jet = this.jets[0];
     for (const m of this.mobs) this.updateMob(m, dt);
-    this.mobs = this.mobs.filter((m) => m.alive || m.deadT < 1.2);
+    this.updateDayNight(dt);
+    this.mobs = this.mobs.filter((m) => !m.gone && (m.alive || m.deadT < 1.2));
     this.updateNests(dt);
     this.updateNpcs(dt);
     this.updateQuests();
@@ -987,6 +1001,53 @@ export class World {
 
   // A nest's monsters come back once they're all gone and you're elsewhere.
   // A camp's soldiers don't: beat them all and the camp is free.
+  // ---------------------------------------------------------------- day and night
+  // How high the sun is: 1 at noon, 0 at sunrise / sunset, -1 at midnight.
+  get sunHeight() { return Math.sin(2 * Math.PI * (this.clock - 0.25)); }
+  // 0 (dark night) .. 1 (full day), with a short dusk and dawn.
+  get daylight() { return clamp((this.sunHeight + 0.15) / 0.45, 0, 1); }
+  get isNight() { return this.sunHeight < -0.05; }
+
+  updateDayNight(dt) {
+    const wasNight = this.isNight;
+    this.clock = (this.clock + dt / DAY_LENGTH) % 1;
+    if (this.isNight !== wasNight) this.emit(this.isNight ? 'nightfall' : 'daybreak');
+    if (this.demo) return;
+    this.roamT -= dt;
+    if (this.roamT > 0) return;
+    this.roamT = this.isNight ? rand(1.2, 2.5) : rand(3, 6);
+    const cap = this.isNight ? ROAM_CAP.night : ROAM_CAP.day;
+    const pos = (h) => (h.inJet ? this.jets[h.index] : h);
+    const people = this.heroes.filter((h) => h.alive);
+    // Wander off: far from everyone, or a night monster still out after
+    // daybreak that isn't chasing anyone.
+    for (const m of this.mobs) {
+      if (!m.roamer || !m.alive) continue;
+      const d = Math.min(...people.map((h) => Math.hypot(pos(h).x - m.x, pos(h).z - m.z)), Infinity);
+      if (d > ROAM_GONE || (!this.isNight && m.night && d > 30 && m.state === 'idle')) m.gone = true;
+    }
+    // New ones turn up around whoever is on foot (not while flying, and not
+    // in towns or at home).
+    for (const h of people) {
+      if (h.inJet) continue;
+      const near = this.mobs.filter((m) => m.roamer && m.alive && !m.gone && Math.hypot(m.x - h.x, m.z - h.z) < ROAM_FAR + 20).length;
+      if (near >= cap) continue;
+      for (let tries = 0; tries < 12; tries++) {
+        const a = Math.random() * Math.PI * 2, d = rand(ROAM_NEAR, ROAM_FAR);
+        const x = h.x + Math.cos(a) * d, z = h.z + Math.sin(a) * d;
+        const g = groundAt(x, z);
+        if (g.kind !== 'land' || (g.island && g.island.town) || this.blocked(x, z, 1)) continue;
+        if (Math.hypot(x - HOME.x, z - HOME.z) < 45) continue;
+        if (this.heroes.some((o) => o.alive && Math.hypot(o.x - x, o.z - z) < ROAM_NEAR - 4)) continue;
+        const kinds = this.isNight ? ROAM_NIGHT : ROAM_DAY;
+        const m = this.spawnMob(kinds[Math.floor(Math.random() * kinds.length)], x, z, null);
+        m.roamer = true;
+        m.night = this.isNight;
+        break;
+      }
+    }
+  }
+
   updateNests(dt) {
     for (const n of this.nests) {
       if (n.mobs.some((m) => m.alive)) { n.deadT = 0; continue; }
