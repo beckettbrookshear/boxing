@@ -50,6 +50,10 @@ const CSS = `
 #wd-hud .zone { margin-top: 0.5vh; font-size: clamp(13px, 1.5vw, 22px); color: #ff9070; }
 #wd-hud .zone.won { color: #80b0ff; }
 #wd-hud .help { position: absolute; left: 50%; bottom: 1.6vh; transform: translateX(-50%); font-size: clamp(11px, 1.2vw, 17px); opacity: 0.85; white-space: nowrap; }
+@media (max-width: 700px) {
+  #wd-hud .help { width: 92%; white-space: normal; text-align: center; line-height: 1.2; }
+  #wd-hud .player .card, #wd-hud .map { bottom: calc(5vh + 3em); }
+}
 `;
 
 const hex = (n) => '#' + n.toString(16).padStart(6, '0');
@@ -179,7 +183,8 @@ export class WorldUI {
       const fly = $('.fly'), st = $('.state');
       fly.classList.toggle('hidden', !h.inJet);
       const bombs = j.craft === 'car' ? '' : ` · 💣 ${j.bombs ?? 8}`;
-      if (h.inJet) this.set(fly, k + 'fly', `✈️ Height ${Math.max(0, Math.round(j.agl))} m · Speed ${Math.round(j.speed * 3.6)} km/h · ${j.spool > 0.05 ? '🔥' : '💤'} Engines: Y${bombs}`);
+      const missile = j.craft === 'car' ? '' : j.missileCD > 0 ? ` · 🚀 ${j.missileCD.toFixed(1)}s` : ` · 🚀 ${!j.landed && !j.scope && w.missileTarget(j) ? 'LOCK' : 'READY'}`;
+      if (h.inJet) this.set(fly, k + 'fly', `✈️ Height ${Math.max(0, Math.round(j.agl))} m · Speed ${Math.round(j.speed * 3.6)} km/h · ${j.spool > 0.05 ? '🔥' : '💤'} Engines: Y${bombs}${missile}`);
       $('.scope').classList.toggle('hidden', !((h.inJet && j.alive && j.scope) || (!h.inJet && h.scope)));
       st.classList.toggle('hidden', !h.inJet || !j.status);
       if (h.inJet && j.status) this.set(st, k + 'st', j.status);
@@ -203,10 +208,10 @@ export class WorldUI {
     });
     const h = h0;
     this.set(this.q('.help'), 'help', w.heroes.length > 1
-      ? '🎮 Each player: A attack · X shoot · B roll · Y talk / use / fly · ⌨ P1 WASD F G R T · P2 arrows J K L I'
+      ? '🎮 On foot: A attack · X shoot · B roll · Y use · Aircraft: A guns · X bomb · B scope · RS missile · ⌨ Missile U, or V / Enter on split keyboard'
       : h.tower ? '🎯 Sniper tower: stick aim · A shoot · Y / B climb down · ⌨ WASD · J · I'
       : h.inJet
-        ? '🎮 Stick steer (up = climb) · A guns · X bomb · B scope · LB/RB stop & hover · LT/RT boost · Y engines (landed: get out) · ⌨ WASD · J · L · K · Q/E · Space · I'
+        ? `🎮 Stick steer (up = climb) · A guns · X bomb · B scope${w.jets[0].craft === 'car' ? '' : ' · RS missile'} · LB/RB stop & hover · LT/RT boost · Y engines (landed: get out) · ⌨ WASD · J · L · K${w.jets[0].craft === 'car' ? '' : ' · U'} · Q/E · Space · I`
         : `🎮 A punch / swing · X ${h.ranged === 'rifle' ? 'rifle' : h.ranged === 'sniper' ? 'sniper' : h.ranged === 'pistol' ? 'pistol' : 'bow'} · B roll · Y talk / use · ⌨ WASD · J · L · K · I`);
 
     this.drawMap();
@@ -320,6 +325,14 @@ export class WorldUI {
       case 'roll': if (ok) sound.whoosh(); break;
       case 'nope': ui.popup(e.why === 'bow' ? 'NO BOW YET: FIND A CHEST!' : e.why === 'bombs' ? 'NO BOMBS: LAND TO RELOAD' : 'NO ARROWS!', side, 'counter'); break;
       case 'bombDrop': if (ok) sound.tone({ freq: 900, endFreq: 200, dur: 0.6, gain: 0.06, type: 'sine' }); break;
+      case 'missile':
+        if (ok) sound.whoosh();
+        ui.popup(e.target ? 'MISSILE LOCKED!' : 'MISSILE!', side, 'counter');
+        break;
+      case 'missileBoom':
+        if (ok) sound.noiseBurst({ freq: 110, q: 0.4, dur: 0.5, gain: 0.4, type: 'lowpass' });
+        if (e.hit) input.rumble(0.5, 0.4, 150, e.hero.slot);
+        break;
       case 'warBoom':
         if (ok) {
           const d = Math.min(...w.heroes.map((h) => Math.hypot(h.x - e.at.x, h.z - e.at.z)));

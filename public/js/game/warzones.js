@@ -40,6 +40,8 @@ const BLUE_ON_FIELD = 5, RED_ON_FIELD = 6;
 const BLUE_EVERY = 9, RED_EVERY = 6;   // seconds between reinforcements
 const SHOT_RANGE = 26;
 const REWARD = 50;
+const SKIRMISH_GRID = 160, SKIRMISH_ACTIVE = 165, SKIRMISH_SLEEP = 240;
+const SKIRMISH_BLUE = 2, SKIRMISH_RED = 2;
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const wrap = (a) => { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; };
@@ -57,6 +59,8 @@ export class WarZones {
     this.w = world;
     this.allies = [];
     this.tracers = [];             // short-lived shot lines, for the renderer
+    this.skirmishes = new Map();
+    this.skirmishScan = 0;
     // Put each zone on open land (nudge it off lakes / towns if needed) and
     // pick the front: red attacks from the side facing away from Home Field.
     this.zones = ZONES_DEF.map((d) => {
@@ -230,14 +234,63 @@ export class WarZones {
 
   update(dt) {
     const w = this.w;
+    this.skirmishScan -= dt;
+    if (this.skirmishScan <= 0) {
+      this.skirmishScan = 1;
+      this.updateSkirmishes();
+    }
     for (const zn of this.zones) {
       const near = Math.min(...w.heroes.map((h) => Math.hypot(h.x - zn.x, h.z - zn.z)));
       if (!zn.active && near < ACTIVE_R) this.wake(zn);
       else if (zn.active && near > SLEEP_R) this.sleep(zn);
       if (zn.active) this.updateZone(zn, dt);
     }
+    for (const skirmish of this.skirmishes.values()) this.updateSkirmish(skirmish, dt);
     for (const t of this.tracers) t.t += dt;
     this.tracers = this.tracers.filter((t) => t.t < 0.12);
+  }
+
+  updateSkirmishes() {
+    const heroes = this.w.heroes.filter((hero) => hero.alive);
+    for (const [id, skirmish] of this.skirmishes) {
+      if (heroes.every((hero) => Math.hypot(hero.x - skirmish.x, hero.z - skirmish.z) > SKIRMISH_SLEEP)) {
+        this.sleep(skirmish);
+        this.skirmishes.delete(id);
+      }
+    }
+    for (const hero of heroes) {
+      const gx = Math.round(hero.x / SKIRMISH_GRID), gz = Math.round(hero.z / SKIRMISH_GRID);
+      for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+        const x = (gx + dx) * SKIRMISH_GRID, z = (gz + dz) * SKIRMISH_GRID;
+        const id = `skirmish:${gx + dx}:${gz + dz}`;
+        if (this.skirmishes.has(id) || Math.hypot(hero.x - x, hero.z - z) > SKIRMISH_ACTIVE) continue;
+        if (groundAt(x, z).kind !== 'land' || this.zones.some((zone) => Math.hypot(zone.x - x, zone.z - z) < ZONE_R + 55)) continue;
+        const angle = Math.atan2(z || 1, x || 1);
+        const skirmish = { id, x, z, dir: { x: Math.cos(angle), z: Math.sin(angle) }, active: true, redLeft: SKIRMISH_RED, redT: 0, blueT: 0, control: 0 };
+        this.skirmishes.set(id, skirmish);
+        for (let i = 0; i < SKIRMISH_BLUE; i++) this.spawnBlue(skirmish);
+        for (let i = 0; i < SKIRMISH_RED; i++) this.spawnRed(skirmish);
+      }
+    }
+  }
+
+  updateSkirmish(skirmish, dt) {
+    const reds = this.reds(skirmish).filter((soldier) => soldier.alive);
+    const blues = this.blues(skirmish).filter((soldier) => soldier.alive);
+    skirmish.redT += dt;
+    skirmish.blueT += dt;
+    if (skirmish.redT > RED_EVERY && reds.length < SKIRMISH_RED) {
+      skirmish.redT = 0;
+      skirmish.redLeft = 1;
+      this.spawnRed(skirmish);
+    }
+    if (skirmish.blueT > BLUE_EVERY && blues.length < SKIRMISH_BLUE) {
+      skirmish.blueT = 0;
+      this.spawnBlue(skirmish);
+    }
+    for (const soldier of this.reds(skirmish)) this.updateSoldier(soldier, skirmish, dt, blues, true);
+    for (const soldier of this.blues(skirmish)) this.updateSoldier(soldier, skirmish, dt, reds, false);
+    this.allies = this.allies.filter((ally) => ally.alive || ally.deadT < 1.5);
   }
 
   reds(zn) { return this.w.mobs.filter((m) => m.zone === zn.id); }

@@ -16,6 +16,7 @@
 //            B / K dodge roll · Y / I use (talk, get in the jet, enter a landmark)
 //   Flying:  stick / WASD steer (up = climb) · A / J guns · LT RT / Space boost
 //            X / L drop a bomb · B / K sniper scope (stick aims, A shoots, B closes)
+//            RS / U missile (split keyboard: V / Enter)
 //            Y / I engines off / on; once landed and stopped, Y / I gets out
 
 import { MOBS as DUNGEON_MOBS, MELEE as DUNGEON_MELEE, RANGED as DUNGEON_RANGED } from './dungeon.js';
@@ -224,6 +225,7 @@ const BULLET_SPEED = 160, GUN_CD = 0.09;
 // Bombs: how many each vehicle carries (they reload on the ground), how fast
 // they fall, and the blast. The scope's sniper shot.
 const BOMBS = 8, BOMB_CD = 0.6, BOMB_G = 22, BOMB_R = 7, BOMB_DMG = 90;
+const MISSILE_SPEED = 78, MISSILE_TURN = 1.9, MISSILE_LIFE = 6, MISSILE_CD = 5, MISSILE_DMG = 34;
 const SNIPE_CD = 0.9, SNIPE_DMG = 90, SNIPE_RANGE = 420;
 
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -324,6 +326,7 @@ export class World {
     this.shots = [];
     this.bullets = [];
     this.bombs = [];
+    this.missiles = [];
     this.war = null;        // the war zones (game/warzones.js), added by whoever starts the game
     this.items = [];
     this.blasts = [];       // (unused here; the dungeon renderer's warning circles)
@@ -416,7 +419,7 @@ export class World {
     return {
       index: i, craft: (this.crafts || [])[i] || 'jet', x: rw.x - rw.len / 2 + 10 + i * 16, z: rw.z, y: LAND_Y + 1, yaw: rw.yaw, pitch: 0, roll: 0,
       speed: 0, spool: 0, engineOn: false, landed: true, sink: 0, agl: 0, boost: 1, boosting: false,
-      gunCD: 0, alive: true, deadT: 0, vel: { x: 0, y: 0, z: 0 }, warn: null, status: null, hp: 100,
+      gunCD: 0, missileCD: 2, alive: true, deadT: 0, vel: { x: 0, y: 0, z: 0 }, warn: null, status: null, hp: 100,
     };
   }
 
@@ -659,6 +662,7 @@ export class World {
     this.updateBullets(dt);
     this.updateItems(dt);
     this.updateBombs(dt);
+    this.updateMissiles(dt);
     if (this.war) this.war.update(dt);
   }
 
@@ -1086,6 +1090,7 @@ export class World {
     j.graceT = Math.max(0, (j.graceT || 0) - dt);
     if (j.hold && j.landed) s = { ...s, moveY: C.hover ? s.moveY : 0, block: false };
     j.bombCD = (j.bombCD || 0) - dt;
+    j.missileCD = Math.max(0, j.missileCD - dt);
     j.snipeCD = (j.snipeCD || 0) - dt;
     if (j.bombs == null) j.bombs = BOMBS;
     // Bombs reload while you're on the ground
@@ -1106,11 +1111,75 @@ export class World {
       return;
     }
     if (s.hook && !j.landed && !C.ground && j.bombCD <= 0) this.dropBomb();
+    if (s.power && !j.landed && !C.ground && j.missileCD <= 0) this.fireMissile();
     if (s.fireHeld && j.gunCD <= 0 && (!j.landed || C.ground)) this.fireGun();
     if (j.landed) this.jetGround(s, dt); else this.jetAir(s, dt);
   }
 
   // ---------------------------------------------------------------- bombs and the scope
+  missileTarget(j) {
+    const f = forwardOf(j.yaw, j.pitch);
+    let best = null, bestScore = Infinity;
+    for (const plane of this.war?.planes || []) {
+      if (!plane.alive) continue;
+      const dx = plane.x - j.x, dy = plane.y - j.y, dz = plane.z - j.z;
+      const distance = Math.hypot(dx, dy, dz);
+      if (distance < 1 || distance > 260) continue;
+      const angle = Math.acos(clamp((dx * f.x + dy * f.y + dz * f.z) / distance, -1, 1));
+      if (angle > 0.55) continue;
+      const score = angle * 3 + distance / 260;
+      if (score < bestScore) { bestScore = score; best = plane; }
+    }
+    return best;
+  }
+
+  fireMissile() {
+    const j = this.jet, f = forwardOf(j.yaw, j.pitch), target = this.missileTarget(j);
+    j.missileCD = MISSILE_CD;
+    this.missiles.push({ id: this.nextId++, owner: this.hero, target, life: MISSILE_LIFE,
+      pos: { x: j.x + f.x * 3, y: j.y - 0.8, z: j.z + f.z * 3 },
+      dir: { ...f }, speed: Math.max(j.speed + 10, 50) });
+    this.emit('missile', { hero: this.hero, target });
+  }
+
+  updateMissiles(dt) {
+    const keep = [];
+    for (const missile of this.missiles) {
+      missile.life -= dt;
+      const target = missile.target;
+      if (target && target.alive && this.war?.planes.includes(target)) {
+        const dx = target.x - missile.pos.x, dy = target.y - missile.pos.y, dz = target.z - missile.pos.z;
+        const distance = Math.hypot(dx, dy, dz) || 1;
+        const want = { x: dx / distance, y: dy / distance, z: dz / distance };
+        const angle = Math.acos(clamp(want.x * missile.dir.x + want.y * missile.dir.y + want.z * missile.dir.z, -1, 1));
+        const turn = angle > 0.0001 ? Math.min(1, MISSILE_TURN * dt / angle) : 1;
+        missile.dir.x += (want.x - missile.dir.x) * turn;
+        missile.dir.y += (want.y - missile.dir.y) * turn;
+        missile.dir.z += (want.z - missile.dir.z) * turn;
+        const length = Math.hypot(missile.dir.x, missile.dir.y, missile.dir.z) || 1;
+        missile.dir.x /= length; missile.dir.y /= length; missile.dir.z /= length;
+      } else missile.target = null;
+      missile.speed = Math.min(MISSILE_SPEED, missile.speed + 40 * dt);
+      const old = { ...missile.pos };
+      missile.pos.x += missile.dir.x * missile.speed * dt;
+      missile.pos.y += missile.dir.y * missile.speed * dt;
+      missile.pos.z += missile.dir.z * missile.speed * dt;
+      let hit = null;
+      for (const plane of this.war?.planes || []) {
+        if (!plane.alive) continue;
+        const dx = missile.pos.x - old.x, dy = missile.pos.y - old.y, dz = missile.pos.z - old.z;
+        const length2 = dx * dx + dy * dy + dz * dz;
+        const t = length2 ? clamp(((plane.x - old.x) * dx + (plane.y - old.y) * dy + (plane.z - old.z) * dz) / length2, 0, 1) : 0;
+        if (Math.hypot(plane.x - old.x - dx * t, plane.y - old.y - dy * t, plane.z - old.z - dz * t) < 5) { hit = plane; break; }
+      }
+      if (hit) this.war.hurtPlane(hit, MISSILE_DMG, missile.owner);
+      if (hit || missile.life <= 0 || missile.pos.y <= groundAt(missile.pos.x, missile.pos.z).h) {
+        this.emit('missileBoom', { at: { ...missile.pos }, hero: missile.owner, hit: !!hit });
+      } else keep.push(missile);
+    }
+    this.missiles = keep;
+  }
+
   dropBomb() {
     const j = this.jet;
     if (j.bombs <= 0) { j.bombCD = 0.4; this.emit('nope', { why: 'bombs', hero: this.hero }); return; }

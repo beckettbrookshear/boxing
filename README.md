@@ -318,6 +318,9 @@ One big world that mixes all the games, for 1 or 2 players (split screen). Walk 
 take on quests and challengers, travel between areas in your own vehicle, and step into the four
 landmarks to play the other games as missions for trophies.
 
+Small blue and Red Army skirmishes break out across the land, with larger battles at the named
+war zones. Skirmishes continue to receive reinforcements while players are nearby.
+
 - **Start With:** on the Mega Mix menu, pick the vehicle each player starts with:
   | Vehicle | How it moves |
   |---|---|
@@ -333,6 +336,12 @@ landmarks to play the other games as missions for trophies.
   to get out.
 - **Vehicle Garage:** the glowing yellow pad under the 🔧 GARAGE sign beside the home runway. Stand
   on it and press **Y / I** to swap your vehicle for the next kind; the new one waits on the runway.
+- **Aircraft weapons:** hold **A / J** for guns, press **X / L** to drop a bomb, or **B / K**
+  to open and close the sniper scope. Press **RS (right stick click) / U** to launch a missile
+  while airborne and outside the scope. It locks onto a live Red Army plane ahead within range,
+  or flies straight without a lock; missiles recharge in 5 seconds. The car cannot fire missiles.
+  In two-keyboard split screen, missiles use **V** for player 1 and **Enter** for player 2
+  (with one controller and one keyboard, the keyboard uses **U**).
 
 The world's rules are in `public/js/game/world.js` (vehicles: `CRAFT`), drawn by `render/world.js`.
 

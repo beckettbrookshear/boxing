@@ -77,6 +77,10 @@ export class WorldScene {
     this.bombMeshes = new Map();
     this.bombGeo = new THREE.CapsuleGeometry(0.25, 0.8, 4, 8).rotateX(Math.PI / 2);
     this.bombMat = new THREE.MeshStandardMaterial({ color: 0x3a3a3a, roughness: 0.5, metalness: 0.4 });
+    this.missileMeshes = new Map();
+    this.missileGeo = new THREE.BoxGeometry(0.35, 0.35, 2.2);
+    this.missileMat = new THREE.MeshStandardMaterial({ color: 0xeeeeee, emissive: 0x442200 });
+    this.missileSmokeT = 0;
     this.markers = world.jets.map(() => {
       const m = new THREE.Mesh(new THREE.RingGeometry(1.6, 2.2, 28).rotateX(-Math.PI / 2),
         new THREE.MeshBasicMaterial({ color: 0xff5030, transparent: true, opacity: 0.85, depthWrite: false }));
@@ -855,6 +859,10 @@ export class WorldScene {
         break;
       }
       case 'bombSplash': dg.burst({ x: e.at.x, y: e.at.y + 0.3, z: e.at.z }, 0xd0e8ff, 30, { speed: 4, up: 10, size: 0.4, life: 1.2 }); break;
+      case 'missileBoom':
+        dg.burst(e.at, 0xff8020, e.hit ? 30 : 12, { speed: 5, up: 3, size: 0.35, life: 0.8 });
+        dg.burst(e.at, 0x777777, e.hit ? 20 : 8, { speed: 2, up: 2, size: 0.6, life: 1.2 });
+        break;
       case 'trophy': case 'allTrophies': {
         const h = this.w.hero;
         for (let i = 0; i < (e.type === 'allTrophies' ? 6 : 2); i++) dg.burst({ x: h.x + rand(-4, 4), y: LAND_Y + rand(4, 9), z: h.z + rand(-4, 4) }, [0xffd23f, 0xff5070, 0x50c0ff, 0x80ff80][i % 4], 40, { speed: 6, up: 4, size: 0.18, life: 1.6, grav: 3 });
@@ -933,6 +941,7 @@ export class WorldScene {
     this.drawShots();
     this.drawItems(dt);
     this.drawBullets();
+    this.drawMissiles(dt);
     this.dg.drawParticles(dt);
     if (this.warArt) this.warArt.render(dt);
     this.drawBombs(dt);
@@ -961,6 +970,21 @@ export class WorldScene {
     }
     if (split) gl.setScissorTest(false);
     gl.setViewport(0, 0, window.innerWidth, H);
+  }
+
+  drawMissiles(dt) {
+    const seen = new Set();
+    this.missileSmokeT -= dt;
+    for (const missile of this.w.missiles) {
+      seen.add(missile.id);
+      let mesh = this.missileMeshes.get(missile.id);
+      if (!mesh) { mesh = new THREE.Mesh(this.missileGeo, this.missileMat); this.scene.add(mesh); this.missileMeshes.set(missile.id, mesh); }
+      mesh.position.set(missile.pos.x, missile.pos.y, missile.pos.z);
+      mesh.lookAt(missile.pos.x + missile.dir.x, missile.pos.y + missile.dir.y, missile.pos.z + missile.dir.z);
+      if (dt > 0 && this.missileSmokeT <= 0) this.dg.burst({ x: missile.pos.x - missile.dir.x, y: missile.pos.y - missile.dir.y, z: missile.pos.z - missile.dir.z }, 0xcccccc, 1, { speed: 0.3, up: 0.2, size: 0.35, life: 0.7 });
+    }
+    if (this.missileSmokeT <= 0) this.missileSmokeT = 0.08;
+    for (const [id, mesh] of this.missileMeshes) if (!seen.has(id)) { this.scene.remove(mesh); this.missileMeshes.delete(id); }
   }
 
   // Falling bombs, the bomb-aim marker under each flying vehicle, and the
