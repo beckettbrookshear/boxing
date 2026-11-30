@@ -1,6 +1,6 @@
 // Service worker: caches the game so it works offline and can be installed as an app.
 // Bump VERSION whenever you ship changes.
-const VERSION = 'v27';
+const VERSION = 'v28';
 const CACHE = `blockbrawl-${VERSION}`;
 const ADDONS = [
   'postprocessing/EffectComposer.js', 'postprocessing/Pass.js', 'postprocessing/ShaderPass.js',

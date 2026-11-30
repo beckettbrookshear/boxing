@@ -326,9 +326,9 @@ landmarks to play the other games as missions for trophies.
   | 🚀 Rocket | Very fast, turns wide; needs a long landing |
   | 🚁 Helicopter | Hovers and lands straight down like the quadcopter, but faster |
   | 🚗 Car | Land only: stick up to go, down to brake then reverse, left/right to steer, LT/RT / Space to boost; it can fire its gun |
-- **Your pistol:** every hero starts with a 🔫 Pistol (X / L to shoot) with unlimited ammo. Bows
-  from chests and the rifle you earn hit harder but use ammo; when it runs out you're back on the
-  pistol.
+- **Your sniper rifle:** every hero starts with a 🎯 Sniper Rifle (X / L to shoot) with unlimited
+  ammo. Bows from chests and the rifle you earn use ammo; when it runs out you're back on the
+  sniper rifle.
 - **Get in / out:** walk up to your vehicle and press **Y / I**. Stop (or land) and press it again
   to get out.
 - **Vehicle Garage:** the glowing yellow pad under the 🔧 GARAGE sign beside the home runway. Stand
