@@ -70,7 +70,7 @@ export class WarZones {
     // pick the front: red attacks from the side facing away from Home Field.
     this.zones = ZONES_DEF.map((d) => {
       let { x, z } = d;
-      for (let k = 0; k < 30 && !this.openLand(x, z); k++) { x += rand(-40, 40); z += rand(-40, 40); }
+      for (let k = 0; k < 30 && !this.openLand(x, z, d.id); k++) { x += rand(-40, 40); z += rand(-40, 40); }
       const away = Math.atan2(z, x);
       return {
         ...d, x, z, dir: { x: Math.cos(away), z: Math.sin(away) }, active: false, secured: false,
@@ -223,10 +223,11 @@ export class WarZones {
     return null;
   }
 
-  openLand(x, z) {
+  // id: the zone being placed; its own Red Army camp (same id) is meant to be right behind it
+  openLand(x, z, id = null) {
     if (groundAt(x, z).kind !== 'land') return false;
     if (LAKES.some((l) => Math.hypot(x - l.x, z - l.z) < l.r + ZONE_R)) return false;
-    return !ISLANDS.some((i) => Math.hypot(x - i.x, z - i.z) < i.r + ZONE_R + 20);
+    return !ISLANDS.some((i) => i.id !== id && Math.hypot(x - i.x, z - i.z) < i.r + ZONE_R + 20);
   }
 
   get securedCount() { return this.zones.filter((z) => z.secured).length; }
@@ -378,7 +379,20 @@ export class WarZones {
     // Who's winning: shown on the HUD
     const total = zn.red;
     zn.control = 1 - (zn.redLeft + reds.length) / total;
+    // While the zone's Red Army camp (world.js, same id) still stands, it keeps
+    // sending soldiers: only freeing the camp (its dungeon) wins the zone.
+    const camp = this.w.liberated && this.w.liberated[zn.id] === undefined && ISLANDS.some((i) => i.camp && i.id === zn.id);
+    if (camp && zn.redLeft <= 0) zn.redLeft = 3;
     if (!zn.secured && zn.redLeft <= 0 && reds.length === 0) this.secure(zn);
+  }
+
+  // The camp behind this zone was freed (world.liberateCamp): the Red Army here gives up.
+  campFreed(id) {
+    const zn = this.zones.find((z) => z.id === id);
+    if (!zn || zn.secured) return;
+    zn.redLeft = 0;
+    for (const m of this.reds(zn)) if (m.alive) m.gone = true;
+    this.secure(zn);
   }
 
   secure(zn) {

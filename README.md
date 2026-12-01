@@ -346,8 +346,13 @@ war zones. Skirmishes continue to receive reinforcements while players are nearb
   In two-keyboard split screen, missiles use **V** for player 1 and **Enter** for player 2
   (with one controller and one keyboard, the keyboard uses **U**).
 
-- **Peacetime (after you win the war):** the three Red Army camps become new cities (Liberty
-  Harbor, Cliffside City, Peace City) and 12 businesses open across all six towns. Your new goal:
+- **The war:** the whole countryside is a battlefield (Red Army patrols and skirmishes
+  everywhere except around Home Field and in towns). Each of the 8 war zones has a **Red Army camp**
+  just behind its front line, with a 💀 dungeon entrance. Killing soldiers doesn't win a zone, because
+  the camp keeps sending more. Go down into the camp's dungeon (ice, lava, maze or crypt) and bring out
+  what the army guards: the camp is freed and its zone is won. Free all 8 camps to win the war.
+- **Peacetime (after you win the war):** three of the camps (Old Farm, Pine Hill, Lakeshore Line)
+  become new cities (Liberty Harbor, Cliffside City, Peace City) and 12 businesses open across all six towns. Your new goal:
   - **Help every business:** owners with a ❗ ask a favor: deliver something to another town,
     collect things scattered around the town, or chase off pests. A yellow beam marks where to go.
   - **Get a job:** after you've helped a business, talk to the owner again to work a paid shift

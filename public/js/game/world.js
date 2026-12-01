@@ -32,6 +32,15 @@ export const WORLD_R = 1650;          // fly past this and the jet turns back
 // Areas: named places on the land. Hills are solid. `island: true` areas are
 // real islands (in a lake or the sea). Runways are kept clear of trees.
 // (Called ISLANDS for history: the other files use that name.)
+// The war zones' spots (keep in step with game/warzones.js ZONES_DEF); each
+// one's Red Army camp sits CAMP_BACK meters behind it, on the far side from home.
+const CAMP_SPOTS = [
+  ['windmill', 'Windmill Ridge', 250, -350], ['muddy', 'Muddy Fields', -300, -150],
+  ['bridge', 'Broken Bridge', 600, 400], ['crater', 'Crater Valley', -600, 650],
+  ['farm', 'Old Farm', -950, -750], ['pinehill', 'Pine Hill', 1000, -700],
+  ['road', 'Dusty Road', -400, 1000], ['shore', 'Lakeshore Line', 400, 1150],
+];
+const CAMP_BACK = 34, CAMP_R = 30;
 const area = (id, name, x, z, r, extra = {}) => ({
   id, name, x, z, r, ...extra,
   hills: (extra.hills || []).map(([dx, dz, hr, hh]) => ({ x: x + dx, z: z + dz, r: hr, h: hh })),
@@ -50,10 +59,13 @@ export const ISLANDS = [
   area('oakvale', 'Oakvale', 520, 160, 46, { town: true }),
   area('seaside', 'Lakeside', -560, -460, 46, { town: true }),
   area('highfield', 'Highfield', 300, -760, 48, { town: true, hills: [[30, -32, 9, 12]] }),
-  // The Red Army's camps: free all three to win the war
-  area('redpoint', 'Red Point Camp', -1150, -350, 50, { camp: true }),
-  area('ironcliff', 'Iron Cliff Camp', 1150, -50, 50, { camp: true, hills: [[28, -32, 10, 16]] }),
-  area('redbase', 'Red Army Base', 100, 1200, 60, { camp: true }),
+  // The Red Army's camps: one behind the front line of every war zone
+  // (game/warzones.js ZONES_DEF: same ids and spots). Go down into each camp's
+  // dungeon and bring out what it guards; free them all to win the war.
+  ...CAMP_SPOTS.map(([id, name, x, z]) => {
+    const a = Math.atan2(z, x);                // the Red Army's side faces away from Home Field
+    return area(id, `${name} Camp`, x + Math.cos(a) * CAMP_BACK, z + Math.sin(a) * CAMP_BACK, CAMP_R, { camp: true });
+  }),
 ];
 // Lakes (water you can't walk on: fly over them, or land on their islands)
 export const LAKES = [
@@ -67,7 +79,7 @@ export const CAMP_IDS = ISLANDS.filter((i) => i.camp).map((i) => i.id);
 // To beat a camp's army you must go down into the dungeon under it and take
 // what they're guarding (game/dungeon.js LEVELS). Its door is on the camp's
 // south side. Killing the soldiers isn't enough: they keep coming back.
-export const CAMP_DUNGEONS = { redpoint: 'ice', ironcliff: 'lava', redbase: 'maze' };
+export const CAMP_DUNGEONS = Object.fromEntries(CAMP_IDS.map((id, i) => [id, ['ice', 'lava', 'maze', 'crypt'][i % 4]]));
 export const campDoor = (id) => { const is = ISLANDS.find((i) => i.id === id); return { x: is.x, z: is.z + is.r * 0.45 }; };
 
 // Your home: a little house on Home Field. You start inside; walk out the door
@@ -136,10 +148,8 @@ const NESTS = [
   { island: 'arena', kinds: ['zombie', 'zombie', 'soldier'] },
   { island: 'airbase', kinds: ['soldier', 'soldier', 'spider'] },
   { island: 'turtle', kinds: ['skeleton', 'zombie'] },
-  // Red Army camps (they stay free once you've beaten everyone there)
-  { island: 'redpoint', kinds: ['soldier', 'soldier', 'soldier', 'soldier', 'soldier', 'duelist'], camp: true },
-  { island: 'ironcliff', kinds: ['soldier', 'soldier', 'soldier', 'soldier', 'soldier', 'soldier', 'duelist'], camp: true },
-  { island: 'redbase', kinds: ['soldier', 'soldier', 'soldier', 'soldier', 'soldier', 'soldier', 'soldier', 'duelist', 'duelist'], camp: true },
+  // Red Army camp guards (they stay gone once the camp is freed)
+  ...CAMP_SPOTS.map(([id], i) => ({ island: id, kinds: ['soldier', 'soldier', 'soldier', 'soldier', ...(i % 2 ? ['duelist'] : ['soldier'])], camp: true })),
 ];
 
 // Monster stats come from the Dungeon game; soldiers are new here.
@@ -171,14 +181,14 @@ export const QUESTS = [
     ask: 'I dropped my Lucky Lantern on Bone Beach, the island in Big Lake far to the west. Can you fly there and find it?', done: 'My lantern! Here, take this gold, and a little extra courage.', reward: { gold: 40, maxHp: 20 } },
   { id: 'sea1', town: 'seaside', giver: 'Captain Finn', type: 'duel', foe: 'Blackblade',
     ask: 'A bandit called Blackblade won\'t let anyone near our docks. Beat him in a sword fight!', done: 'Blackblade is beaten! Take my bow. You\'ll need it.', reward: { gear: 'bow', gold: 30 } },
-  { id: 'sea2', town: 'seaside', type: 'liberate', camp: 'redpoint',
-    ask: 'The Red Army camp at Red Point, out west by the coast, sinks our fishing boats. Free it!', done: 'Our boats are safe again! Thank you, hero.', reward: { gold: 60, maxHp: 30 } },
+  { id: 'sea2', town: 'seaside', type: 'liberate', camp: 'muddy',
+    ask: 'The Red Army camp behind Muddy Fields, east of here, keeps raiding our boats. Go down into its dungeon and free it!', done: 'Our boats are safe again! Thank you, hero.', reward: { gold: 60, maxHp: 30 } },
   { id: 'high1', town: 'highfield', giver: 'General Ada', type: 'raid', count: 6,
     ask: 'The Red Army is attacking Highfield! Help us hold the town!', done: 'We held the town! Take this axe, soldier.', reward: { gear: 'axe', gold: 40 } },
-  { id: 'high2', town: 'highfield', type: 'liberate', camp: 'ironcliff',
-    ask: 'Their big guns are at Iron Cliff, far to the east. Free that camp and this rifle is yours.', done: 'Iron Cliff is ours! Here\'s the rifle. You\'ve earned it.', reward: { gear: 'rifle', gold: 60 } },
-  { id: 'high3', town: 'highfield', type: 'liberate', camp: 'redbase',
-    ask: 'Only the Red Army Base in the far south is left. Take it and the war is over!', done: 'The war is over! The whole world thanks you, hero!', reward: { gold: 150 } },
+  { id: 'high2', town: 'highfield', type: 'liberate', camp: 'windmill',
+    ask: 'Their big guns are at the camp behind Windmill Ridge, south of here. Free that camp and this rifle is yours.', done: 'Windmill Ridge is ours! Here\'s the rifle. You\'ve earned it.', reward: { gear: 'rifle', gold: 60 } },
+  { id: 'high3', town: 'highfield', type: 'liberate', camp: 'shore',
+    ask: 'Their biggest camp is behind the Lakeshore Line, far to the south. Every camp has a dungeon under it: free them all and the war is over!', done: 'The war is over! The whole world thanks you, hero!', reward: { gold: 150 } },
 ];
 // What townspeople say when you talk to them
 const CHATTER = [
@@ -601,7 +611,7 @@ export class World {
     }
     const giver = this.npcs.find((n) => n.giver && n.town === q.town);
     this.emit('questDone', { quest: q, name: giver ? giver.name : '', text: q.done, reward: r });
-    if (q.id === 'high3' || CAMP_IDS.every((c) => this.liberated[c])) this.winWar();
+    if (CAMP_IDS.every((c) => this.liberated[c])) this.winWar();
   }
 
   winWar() {
@@ -1628,6 +1638,8 @@ export class World {
     this.liberated[id] = true;
     for (const n of this.nests) if (n.island === id) for (const m of n.mobs) if (m.alive) { m.alive = false; m.deadT = 0; m.surrender = true; }
     this.emit('liberated', { island: ISLANDS.find((i) => i.id === id), relic, count: CAMP_IDS.filter((c) => this.liberated[c]).length });
+    if (this.war && this.war.campFreed) this.war.campFreed(id);   // its war zone is won too
+    for (const n of this.nests) if (n.camp && n.island === id) for (const m of n.mobs) if (m.alive) m.gone = true;
     if (CAMP_IDS.every((c) => this.liberated[c])) this.winWar();
   }
 

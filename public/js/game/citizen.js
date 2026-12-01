@@ -18,7 +18,7 @@
 import { ISLANDS, groundAt, LAND_Y } from './world.js';
 
 // The camps' new names once the war is over
-export const NEW_CITIES = { redpoint: 'Liberty Harbor', ironcliff: 'Cliffside City', redbase: 'Peace City' };
+export const NEW_CITIES = { farm: 'Liberty Harbor', pinehill: 'Cliffside City', shore: 'Peace City' };
 
 // Every business: where it is, who runs it, the job you can get there, and the
 // shop (if it sells anything). type: deliver / collect / guard. `thing`: what
@@ -38,19 +38,19 @@ export const BUSINESSES = [
     shop: { kind: 'gym', label: 'Gym membership: +25 max health', price: 60 } },
   { id: 'clinic', town: 'highfield', name: 'Highfield Clinic', icon: '🏥', color: 0xf0f0f0, owner: 'Doctor Fern', job: 'Medic Runner', type: 'deliver', thing: '💊 medicine', pay: 30,
     help: 'Someone in another town is sick. Please rush this medicine to them!' },
-  { id: 'docks', town: 'redpoint', name: 'Harbor Docks', icon: '⚓', color: 0x5a6a7a, owner: 'Captain Reed', job: 'Dock Worker', type: 'collect', thing: '📦 cargo crate', count: 5, pay: 25,
+  { id: 'docks', town: 'farm', name: 'Harbor Docks', icon: '⚓', color: 0x5a6a7a, owner: 'Captain Reed', job: 'Dock Worker', type: 'collect', thing: '📦 cargo crate', count: 5, pay: 25,
     help: 'The old camp left crates all over my new docks. Help me gather them!' },
-  { id: 'diner', town: 'redpoint', name: 'Harbor Diner', icon: '🍔', color: 0xe05a3a, owner: 'Chef Lulu', job: 'Delivery Driver', type: 'deliver', thing: '🍔 a takeout order', pay: 25,
+  { id: 'diner', town: 'farm', name: 'Harbor Diner', icon: '🍔', color: 0xe05a3a, owner: 'Chef Lulu', job: 'Delivery Driver', type: 'deliver', thing: '🍔 a takeout order', pay: 25,
     help: 'My very first takeout order! Can you deliver it before it gets cold?',
     shop: { kind: 'meal', label: 'Buy a burger: full health', price: 8 } },
-  { id: 'mine', town: 'ironcliff', name: 'Cliffside Mine', icon: '⛏️', color: 0x8a7a6a, owner: 'Miner Grit', job: 'Miner', type: 'collect', thing: '🪨 ore', count: 6, pay: 25,
+  { id: 'mine', town: 'pinehill', name: 'Cliffside Mine', icon: '⛏️', color: 0x8a7a6a, owner: 'Miner Grit', job: 'Miner', type: 'collect', thing: '🪨 ore', count: 6, pay: 25,
     help: 'Skeletons crawled out of the old mine shafts! Clear them out and we can dig again.', helpType: 'guard', pests: ['skeleton', 'skeleton', 'zombie'] },
-  { id: 'gunsmith', town: 'ironcliff', name: 'Cliffside Gunsmith', icon: '🔫', color: 0x3a3a40, owner: 'Gunsmith Ada', job: 'Security Guard', type: 'guard', pests: ['zombie', 'spider', 'skeleton', 'zombie'], pay: 35,
+  { id: 'gunsmith', town: 'pinehill', name: 'Cliffside Gunsmith', icon: '🔫', color: 0x3a3a40, owner: 'Gunsmith Ada', job: 'Security Guard', type: 'guard', pests: ['zombie', 'spider', 'skeleton', 'zombie'], pay: 35,
     help: 'Monsters keep sniffing around my shop at night. Keep the street safe!',
     shop: { kind: 'gun', label: 'Buy a rifle (or 20 ammo if you have one)', price: 120, ammoPrice: 15 } },
-  { id: 'taxi', town: 'redbase', name: 'Peace City Taxis', icon: '🚕', color: 0xf0c020, owner: 'Driver Dot', job: 'Taxi Driver', type: 'deliver', thing: '🧳 a passenger\'s suitcase', pay: 30,
+  { id: 'taxi', town: 'shore', name: 'Peace City Taxis', icon: '🚕', color: 0xf0c020, owner: 'Driver Dot', job: 'Taxi Driver', type: 'deliver', thing: '🧳 a passenger\'s suitcase', pay: 30,
     help: 'Our first customer left their suitcase behind! Please take it to them.' },
-  { id: 'builders', town: 'redbase', name: 'Peace Builders', icon: '🏗️', color: 0xe08a20, owner: 'Builder Bo', job: 'Builder', type: 'collect', thing: '🧱 bricks', count: 6, pay: 25,
+  { id: 'builders', town: 'shore', name: 'Peace Builders', icon: '🏗️', color: 0xe08a20, owner: 'Builder Bo', job: 'Builder', type: 'collect', thing: '🧱 bricks', count: 6, pay: 25,
     help: 'We\'re building homes where the army base was! Gather up the bricks for me.' },
 ];
 const HELP_PAY = 50;                 // a favor pays this (plus the job's wage)
