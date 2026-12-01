@@ -228,7 +228,7 @@ export class DungeonScene {
         s.add(t, f, glow);
         this.flames.push(f);
       }
-      const light = new THREE.PointLight(r.boss ? 0xc070ff : r.relic ? (this.g.level.relic ? this.g.level.relic.color : this.theme.light) : this.theme.light, r.boss ? 45 : 24, Math.max(r.w, r.h) * 0.9, 1.4);
+      const light = new THREE.PointLight(r.boss ? (this.g.army ? 0xff6040 : 0xc070ff) : r.relic ? (this.g.level.relic ? this.g.level.relic.color : this.theme.light) : this.theme.light, r.boss ? 45 : 24, Math.max(r.w, r.h) * 0.9, 1.4);
       light.position.set(r.x + r.w / 2, 3.2, r.z + r.h / 3);
       s.add(light);
       r.light = light;
@@ -444,7 +444,9 @@ export class DungeonScene {
         }
       }
       const want = r.boss ? 10 : 6 + Math.floor(rnd() * 4);
-      const kinds = r.boss ? ['candles', 'candles', 'bones', 'skull'] : r.start ? ['barrel', 'crate', 'pots'] : ['barrel', 'crate', 'bones', 'pots', 'skull', 'crate'];
+      // The army keeps supplies down here, not bones
+      const kinds = this.g.army ? (r.boss ? ['candles', 'crate', 'barrel'] : ['barrel', 'crate', 'crate', 'pots'])
+        : r.boss ? ['candles', 'candles', 'bones', 'skull'] : r.start ? ['barrel', 'crate', 'pots'] : ['barrel', 'crate', 'bones', 'pots', 'skull', 'crate'];
       for (let i = 0; i < want && spots.length; i++) {
         const [x, z, [dx, dz]] = spots.splice(Math.floor(rnd() * spots.length), 1)[0];
         const p = new THREE.Group();
@@ -576,6 +578,17 @@ export class DungeonScene {
       }
       case 'crossbow':
         b(0.1, 0.1, 0.7, wood, 0, -0.05, 0.1); b(0.8, 0.06, 0.06, darkSteel, 0, -0.05, 0.38);
+        break;
+      // Mega Mix's guns (heroes bring them into the camp dungeons; soldiers carry rifles)
+      case 'rifle': case 'sniper': {
+        const sn = id === 'sniper', len = sn ? 1.3 : 0.95, gun = L(0x2a2a2a);
+        b(0.07, len, 0.09, gun, 0, -len / 2 + 0.02, 0.04);
+        b(0.1, 0.4, 0.14, L(sn ? 0x4a5a3a : 0x7a4a22), 0, 0.05, 0.02);
+        b(sn ? 0.08 : 0.05, sn ? 0.3 : 0.12, sn ? 0.08 : 0.2, L(0x3a3a3a), 0, -0.4, sn ? 0.14 : 0.12);
+        break;
+      }
+      case 'pistol':
+        b(0.07, 0.34, 0.08, L(0x2a2c30), 0, -0.2, 0.04); b(0.07, 0.1, 0.16, L(0x5a3a22), 0, -0.06, -0.04);
         break;
       default:
         break;
@@ -723,6 +736,8 @@ export class DungeonScene {
       fig = this.buildSlime(e.r);
     } else if (e.kind === 'blastbug') {
       fig = this.buildBug();
+    } else if (e.def && e.def.army) {
+      fig = this.buildArmy(e);
     }
     fig.root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
     // Soft contact shadow under the feet (the moon casts the long one)
@@ -770,7 +785,9 @@ export class DungeonScene {
       o.castShadow = true;
       o.frustumCulled = false; // skinned meshes: the bounds don't follow the animation
       const own = [].concat(o.material).map((m) => {
-        const c = m.clone();
+        // Lambert like the rest of the dungeon: the models' own PBR material
+        // (MeshStandardMaterial) doesn't draw under all the dungeon's lights.
+        const c = new THREE.MeshLambertMaterial({ color: m.color, name: m.name });
         if (spec.tint && !/eye/i.test(c.name)) c.color.setHex(spec.tint);
         mats.push(c);
         return c;
@@ -945,6 +962,103 @@ export class DungeonScene {
     return { root, body, legs, arms: [], head, mats: [shell], bug: true, glow };
   }
 
+  // The Red Army (camp dungeons): red uniforms and olive helmets like Mega Mix's
+  // soldiers. rifleman: rifle · trooper: bayonet sword · heavy: big, armored,
+  // shield and hammer · dog: army dog · drone: bomb drone · general: the boss.
+  buildArmy(e) {
+    const L = (c) => new THREE.MeshLambertMaterial({ color: c });
+    if (e.kind === 'dog') return this.buildDog(L);
+    if (e.kind === 'drone') return this.buildDrone(L);
+    const general = e.kind === 'general', heavy = e.kind === 'heavy';
+    const fig = this.buildHumanoid({
+      skin: 0xe0ac69, shirt: general ? 0x5a1018 : heavy ? 0x7a1e1e : 0xb02a2a, pants: general ? 0x1e1a22 : 0x5a3a2a,
+      scale: general ? 1.9 : heavy ? 1.3 : 1,
+    });
+    this.addEyes(fig, 0x202020);
+    const olive = L(0x4a5a3a), dark = L(0x2a2a2a), gold = L(0xe0b020), leather = L(0x3a2a1a);
+    fig.mats.push(olive, gold);
+    fig.body.add(DungeonScene.box(0.48, 0.08, 0.28, leather, 0.64));               // belt
+    for (const leg of fig.legs) leg.add(DungeonScene.box(0.23, 0.16, 0.27, dark, -0.52)).position.z = 0.02; // boots
+    if (general) {
+      // Peaked cap, gold shoulders, medals, a long dark cape, a sword
+      fig.head.add(DungeonScene.box(0.46, 0.14, 0.46, L(0x3a0a10), 0.44));
+      fig.head.add(DungeonScene.box(0.46, 0.04, 0.2, dark, 0.38)).position.z = 0.26;
+      fig.head.add(DungeonScene.box(0.12, 0.08, 0.02, gold, 0.46)).position.z = 0.235;
+      for (const arm of fig.arms) arm.add(DungeonScene.box(0.3, 0.1, 0.3, gold, 0.04));
+      for (let i = 0; i < 3; i++) fig.body.add(DungeonScene.box(0.06, 0.08, 0.03, i === 1 ? L(0xd03030) : gold, 1.0)).position.set(-0.12 + i * 0.07, 1.0, 0.14);
+      fig.cape = new THREE.Group();
+      fig.cape.position.set(0, 1.16, -0.15);
+      fig.cape.add(DungeonScene.box(0.5, 1.0, 0.04, L(0x1a0a10)));
+      fig.body.add(fig.cape);
+      const sword = this.weaponMesh('sword'); sword.rotation.x = -0.7; fig.hand.add(sword);
+      fig.offHand.add(this.weaponMesh('pistol'));
+    } else {
+      // Helmet (with a red stripe for troopers), and a pack on the back
+      fig.head.add(DungeonScene.box(0.46, 0.16, 0.46, olive, 0.46));
+      fig.head.add(DungeonScene.box(0.5, 0.04, 0.5, olive, 0.39));
+      if (e.kind === 'trooper') fig.head.add(DungeonScene.box(0.08, 0.17, 0.48, L(0xd03020), 0.47));
+      fig.body.add(DungeonScene.box(0.36, 0.36, 0.14, olive, 0.95)).position.z = -0.2;
+      if (e.kind === 'rifleman') {
+        fig.hand.add(this.weaponMesh('rifle'));   // along the arm: aims when the arm comes up
+      } else if (heavy) {
+        const steel = L(0x8a9098);
+        fig.mats.push(steel);
+        fig.body.add(DungeonScene.box(0.5, 0.4, 0.32, steel, 1.0));                  // armor
+        for (const arm of fig.arms) arm.add(DungeonScene.box(0.28, 0.14, 0.3, steel, 0.02));
+        const shield = new THREE.Group();
+        shield.add(DungeonScene.box(0.08, 0.7, 0.5, steel, -0.1));
+        shield.add(DungeonScene.box(0.09, 0.2, 0.2, L(0xd03020), -0.1));
+        shield.position.x = -0.12;
+        fig.offHand.add(shield);
+        const ham = this.weaponMesh('hammer'); ham.rotation.x = -0.7; fig.hand.add(ham);
+      } else {
+        const sword = this.weaponMesh('sword'); sword.rotation.x = -0.7; fig.hand.add(sword);
+      }
+    }
+    fig.army = true;
+    return fig;
+  }
+
+  buildDog(L) {
+    const root = new THREE.Group(), body = new THREE.Group();
+    root.add(body);
+    const fur = L(0x6a4a2a), darkFur = L(0x3a2818);
+    body.add(DungeonScene.box(0.36, 0.34, 0.8, fur, 0.5));
+    const head = new THREE.Group(); head.position.set(0, 0.72, 0.46);
+    head.add(DungeonScene.box(0.3, 0.28, 0.3, fur, 0));
+    head.add(DungeonScene.box(0.18, 0.14, 0.2, darkFur, -0.05)).position.z = 0.2;   // snout
+    for (const x of [-0.1, 0.1]) head.add(DungeonScene.box(0.07, 0.14, 0.05, darkFur, 0.18)).position.x = x; // ears
+    for (const x of [-0.07, 0.07]) { const ey = DungeonScene.box(0.05, 0.05, 0.02, new THREE.MeshBasicMaterial({ color: 0xff3020 }), 0.05); ey.position.set(x, 0.05, 0.155); head.add(ey); }
+    body.add(head);
+    body.add(DungeonScene.box(0.32, 0.08, 0.1, L(0xd03020), 0.62)).position.z = 0.33; // red collar
+    const tail = DungeonScene.box(0.06, 0.06, 0.3, darkFur, 0.62); tail.position.z = -0.5; tail.rotation.x = 0.6; body.add(tail);
+    const legs = [];
+    for (const [x, z] of [[-0.12, 0.28], [0.12, 0.28], [-0.12, -0.28], [0.12, -0.28]]) {
+      const p = new THREE.Group(); p.position.set(x, 0.36, z);
+      p.add(DungeonScene.box(0.1, 0.36, 0.1, darkFur, -0.18));
+      body.add(p); legs.push(p);
+    }
+    return { root, body, legs, arms: [], head, mats: [fur, darkFur], spider: true, dog: true };
+  }
+
+  buildDrone(L) {
+    const root = new THREE.Group(), body = new THREE.Group();
+    root.add(body);
+    const shell = L(0x4a5a3a), dark = L(0x2a2a2a);
+    const glow = new THREE.MeshBasicMaterial({ color: 0xff3020 });
+    body.add(DungeonScene.box(0.5, 0.18, 0.5, shell, 0.95));
+    body.add(DungeonScene.box(0.3, 0.2, 0.3, dark, 0.8));                       // the bomb underneath
+    body.add(DungeonScene.box(0.1, 0.06, 0.1, glow, 1.07));                     // blinking light
+    const rotors = [];
+    for (const [x, z] of [[-0.38, -0.38], [0.38, -0.38], [-0.38, 0.38], [0.38, 0.38]]) {
+      body.add(DungeonScene.box(0.36, 0.04, 0.06, dark, 0.98)).position.set(x / 2, 0.98, z / 2);
+      const r = new THREE.Group(); r.position.set(x, 1.06, z);
+      r.add(new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.015, 0.06), dark));
+      body.add(r); rotors.push(r);
+    }
+    return { root, body, legs: [], arms: [], head: body, mats: [shell], bug: true, drone: true, glow, rotors };
+  }
+
   setHeroGear(fig, h) {
     if (fig.weaponId !== h.melee) {
       fig.hand.clear();
@@ -982,11 +1096,13 @@ export class DungeonScene {
       arrow: new THREE.BoxGeometry(0.06, 0.06, 0.6),
       bolt: new THREE.BoxGeometry(0.09, 0.09, 0.55),
       bone: new THREE.BoxGeometry(0.22, 0.22, 0.22),
+      bullet: new THREE.BoxGeometry(0.07, 0.07, 0.45),
     };
     this.shotMat = {
       arrow: new THREE.MeshLambertMaterial({ color: 0xe8e0c8 }),
       bolt: new THREE.MeshLambertMaterial({ color: 0x9aa4b0 }),
       bone: new THREE.MeshBasicMaterial({ color: 0xd080ff }),
+      bullet: new THREE.MeshBasicMaterial({ color: 0xffe070 }),
     };
   }
 
@@ -1027,7 +1143,8 @@ export class DungeonScene {
       case 'heroHit': this.burst({ x: e.hero.x, z: e.hero.z, y: 0.9 }, 0xff3030, 8, { speed: 2.5 }); this.shake = Math.max(this.shake, 0.25); break;
       case 'kill': {
         const m = e.mob;
-        const c = { zombie: 0x5a9a4a, skeleton: 0xe8e8e0, spider: 0x2a2626, slime: 0x6ad050, slimelet: 0x6ad050, blastbug: 0xff7020, boneking: 0xc060ff }[m.kind] || 0xffffff;
+        const c = { zombie: 0x5a9a4a, skeleton: 0xe8e8e0, spider: 0x2a2626, slime: 0x6ad050, slimelet: 0x6ad050, blastbug: 0xff7020, boneking: 0xc060ff,
+          rifleman: 0xb02a2a, trooper: 0xb02a2a, heavy: 0x8a9098, dog: 0x6a4a2a, drone: 0xff7020, general: 0xffd040 }[m.kind] || 0xffffff;
         this.burst({ x: m.x, z: m.z, y: 0.5 }, c, m.def.boss ? 80 : 16, { speed: m.def.boss ? 6 : 3, up: 4, size: m.def.boss ? 0.25 : 0.14, life: 1 });
         this.burst({ x: m.x, z: m.z, y: 0.5 }, 0xcccccc, 8, { speed: 1, up: 2, size: 0.3, life: 0.8 });
         break;
@@ -1038,11 +1155,11 @@ export class DungeonScene {
         this.shake = Math.max(this.shake, 0.7);
         break;
       case 'slam':
-        this.burst({ x: e.at.x, z: e.at.z, y: 0.2 }, 0xc060ff, 40, { speed: 7, up: 2.5, size: 0.2, life: 0.7 });
+        this.burst({ x: e.at.x, z: e.at.z, y: 0.2 }, e.mob && e.mob.def.army ? 0xff8030 : 0xc060ff, 40, { speed: 7, up: 2.5, size: 0.2, life: 0.7 });
         this.shake = Math.max(this.shake, 0.9);
         break;
       case 'swing': this.slash(e.hero, e.weapon, e.big); if (e.weapon === 'hammer') this.shake = Math.max(this.shake, 0.2); break;
-      case 'spawn': this.burst({ x: e.mob.x, z: e.mob.z, y: 0.1 }, e.mob.def.boss ? 0xc060ff : 0x55505a, e.mob.def.boss ? 40 : 12, { speed: 1.5, up: 2.5, size: 0.18 }); break;
+      case 'spawn': this.burst({ x: e.mob.x, z: e.mob.z, y: 0.1 }, e.mob.def.boss ? (e.mob.def.army ? 0xff6020 : 0xc060ff) : 0x55505a, e.mob.def.boss ? 40 : 12, { speed: 1.5, up: 2.5, size: 0.18 }); break;
       case 'potion': this.burst({ x: e.hero.x, z: e.hero.z, y: 1 }, 0xff4060, 20, { speed: 1.5, up: 3, size: 0.12 }); break;
       case 'respawn': this.burst({ x: e.hero.x, z: e.hero.z, y: 0.5 }, 0xffffff, 24, { speed: 2, up: 4 }); break;
       case 'chest': this.burst({ x: e.chest.x, z: e.chest.z, y: 0.6 }, 0xffd040, 24, { speed: 2.5, up: 4 }); break;
@@ -1230,6 +1347,13 @@ export class DungeonScene {
     }
     if (fig.spider || fig.bug) {
       fig.legs.forEach((l, i) => { l.rotation.x = Math.sin(e.walk * 3 + i * 1.3) * (e.moving || e.state === 'lunge' ? 0.5 : 0.05); });
+      if (fig.dog) fig.legs.forEach((l, i) => { l.rotation.x = Math.sin(e.walk * 4 + (i % 2 ? Math.PI : 0) + (i > 1 ? 1 : 0)) * (e.moving || e.state === 'lunge' ? 0.7 : 0); });
+      if (fig.drone) {
+        // Hovers and bobs, rotors spinning
+        fig.root.position.y += 0.15 + Math.sin(t * 4 + e.id) * 0.08;
+        for (const r of fig.rotors) r.rotation.y += dt * 40;
+        fig.body.rotation.x = e.moving ? 0.15 : 0;
+      }
       if (fig.spider) fig.body.rotation.x = e.state === 'windup' ? -0.35 : e.state === 'lunge' ? 0.15 : 0;
       if (fig.bug) {
         // Swells and flashes while the fuse burns
@@ -1238,7 +1362,7 @@ export class DungeonScene {
         fig.body.scale.set(s, s, s);
         const on = fuse > 0 && Math.sin(t * (12 + fuse * 40)) > 0;
         fig.mats[0].emissive.setRGB(on ? 0.9 : flash, on ? 0.9 : flash * 0.3, on ? 0.9 : flash * 0.3);
-        fig.glow.color.setHex(on ? 0xffffff : 0xff7020);
+        fig.glow.color.setHex(on ? 0xffffff : fig.drone ? (Math.sin(t * 4) > 0 ? 0xff3020 : 0x601010) : 0xff7020);
       }
       return;
     }
@@ -1265,6 +1389,7 @@ export class DungeonScene {
         else { fig.arms[0].rotation.y = 0; fig.arms[0].position.z = 0; }
       }
     }
+    if (fig.army) this.poseArmy(fig, e, t, swing);
     if (e.kind === 'boneking') {
       fig.orb.material.color.setHSL(0.78, 1, 0.55 + Math.sin(t * 5) * 0.15);
       if (e.state === 'slam') {
@@ -1302,7 +1427,8 @@ export class DungeonScene {
           if (fig.bowHeld) fig.offHand.remove(fig.bowHeld);
           fig.bowHeld = this.weaponMesh(e.ranged);
           fig.bowHeld.userData.id = e.ranged;
-          fig.bowHeld.rotation.x = Math.PI / 2;
+          // Bows stand upright; guns point along the arm
+          fig.bowHeld.rotation.x = ['rifle', 'pistol', 'sniper'].includes(e.ranged) ? 0 : Math.PI / 2;
           fig.offHand.add(fig.bowHeld);
         }
         fig.bowHeld.visible = true;
@@ -1319,6 +1445,41 @@ export class DungeonScene {
       // Otherwise the weapon is held ready in front
       if (e.swingT <= 0 && e.shootT <= 0) fig.arms[1].rotation.x = -0.6 + swing * 0.2 + Math.sin(t * 2) * 0.04;
     }
+  }
+
+  // Red Army soldiers (block figures): rifles come up to aim, swords and
+  // hammers rise in the wind-up and come down on the hit, the General
+  // raises both arms to slam and points his pistol for a volley.
+  poseArmy(fig, e, t, swing) {
+    const [left, right] = fig.arms;
+    left.rotation.y = 0;
+    if (e.kind === 'rifleman') {
+      if (e.state === 'chase' || e.state === 'windup') {
+        right.rotation.x = -Math.PI / 2;
+        left.rotation.set(-1.3, 0.5, 0);
+      }
+      return;
+    }
+    if (e.kind === 'general') {
+      if (e.state === 'slam') {
+        const k = Math.min(1, e.stateT / (e.def.windup * (e.phase2 ? 0.7 : 1)));
+        left.rotation.x = right.rotation.x = -Math.PI * 0.95 * k;
+        fig.body.rotation.x = -0.2 * k;
+      } else if (e.state === 'recover' && e.stateT < 0.3) {
+        left.rotation.x = right.rotation.x = -0.6; fig.body.rotation.x = 0.3;
+      } else if (e.state === 'volley') {
+        left.rotation.x = -Math.PI / 2;                    // pistol out
+        right.rotation.x = -0.6;
+      } else if (e.state === 'summon') {
+        right.rotation.x = -Math.PI * 0.9 + Math.sin(t * 10) * 0.25;   // waving his troops in
+      } else right.rotation.x = -0.6 + swing * 0.2;
+      return;
+    }
+    // Trooper and Heavy
+    if (e.state === 'windup') { right.rotation.x = -Math.PI * 0.95 * Math.min(1, e.stateT / e.def.windup); fig.body.rotation.x = -0.1; }
+    else if (e.state === 'recover' && e.stateT < 0.25) { right.rotation.x = -0.4; fig.body.rotation.x = 0.25; }
+    else right.rotation.x = -0.6 + swing * 0.2;
+    if (e.kind === 'heavy') left.rotation.set(-1.2, -0.5, 0);   // shield up in front
   }
 
   // Sword and axe: a three-hit combo (game/dungeon.js counts h.combo 1, 2, 0).

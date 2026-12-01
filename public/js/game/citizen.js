@@ -53,7 +53,12 @@ export const BUSINESSES = [
   { id: 'builders', town: 'shore', name: 'Peace Builders', icon: '🏗️', color: 0xe08a20, owner: 'Builder Bo', job: 'Builder', type: 'collect', thing: '🧱 bricks', count: 6, pay: 25,
     help: 'We\'re building homes where the army base was! Gather up the bricks for me.' },
 ];
-const HELP_PAY = 50;                 // a favor pays this (plus the job's wage)
+const HELP_PAY = 50;
+// City buildings you can walk into: each floor is FLOOR_H tall; the lobby is
+// floor 0 and the roof is one above the top floor. What's on each floor:
+export const FLOOR_H = 3.6;
+const ROOM_KINDS = ['apartment', 'office', 'gym', 'cafe', 'apartment', 'office', 'arcade'];
+export const ROOM_NAMES = { lobby: 'Lobby', apartment: 'Apartment', office: 'Office', gym: 'Gym', cafe: 'Café', arcade: 'Arcade', roof: 'Roof' };                 // a favor pays this (plus the job's wage)
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -153,10 +158,75 @@ export class Citizen {
         }
       }
     }
+    // Every town grows into a city: blocks of tall buildings, avenues, lights,
+    // parked cars and more people (render/citizen.js draws them).
+    this.city = { towers: [], roads: [], lights: [], cars: [] };
+    for (const is of ISLANDS.filter((i) => i.town)) this.buildCity(is, k += 20);
     // Any Red Army left over goes home
     for (const m of w.mobs) if (m.alive && (m.kind === 'soldier' || m.zone)) m.gone = true;
     w.emit('peace');
     w.emit('citizenMsg', { big: true, title: '🕊️ PEACETIME', sub: `New cities and ${this.total} businesses have opened! Help them all, or get a job and earn a living.` });
+  }
+
+  // One town's city: four avenues out from the old center, and city blocks of
+  // tall buildings on a grid between them (taller toward the middle). Nothing
+  // goes on water, hills, runways, other places, the old war zones, or on top
+  // of anything already standing.
+  buildCity(is, k) {
+    const w = this.w, C = this.city;
+    let seed = Math.round(is.x * 7 + is.z * 13) | 1;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; if (seed <= 0) seed += 2147483646; return seed / 2147483647; };
+    const R = Math.max(is.r, 46);                          // the new cities (old camps) grow as big as the old towns
+    const inner = R * 1.12, outer = R * 2.3, CELL = 16;
+    const clear = (x, z, pad) => {
+      if (groundAt(x, z).kind !== 'land') return false;
+      if (w.blocked(x, z, pad)) return false;
+      for (const o of ISLANDS) {
+        if (o === is) continue;
+        if (Math.hypot(o.x - x, o.z - z) < o.r + 12 + pad) return false;
+        if (o.runway && Math.hypot(o.runway.x - x, o.runway.z - z) < o.runway.len / 2 + 12) return false;
+      }
+      for (const o of ISLANDS) for (const h of o.hills) if (Math.hypot(h.x - x, h.z - z) < h.r + pad + 2) return false;
+      if (w.war && w.war.zones.some((zn) => Math.hypot(zn.x - x, zn.z - z) < 38)) return false;
+      return Math.hypot(x, z) > 170;                       // not on Home Field
+    };
+    // Avenues: north, south, east and west from the edge of the old town
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      for (let d = inner - 6; d < outer + 8; d += 8) {
+        const x = is.x + dx * d, z = is.z + dz * d;
+        if (groundAt(x, z).kind !== 'land') break;
+        C.roads.push({ x, z, along: dx ? 'x' : 'z' });
+        if (Math.round(d / 8) % 2 === 0) for (const side of [-1, 1]) C.lights.push({ x: x + dz * side * 5, z: z + dx * side * 5 });
+        if (rnd() < 0.22) C.cars.push({ x: x + dz * 2.4 * (rnd() < 0.5 ? -1 : 1), z: z + dx * 2.4 * (rnd() < 0.5 ? -1 : 1), yaw: dx ? Math.PI / 2 : 0, color: [0xd03020, 0x2a6ae0, 0xf0f0f0, 0x222428, 0xf0c020, 0x30a050][Math.floor(rnd() * 6)] });
+      }
+    }
+    // City blocks
+    const n = Math.ceil(outer / CELL);
+    for (let gx = -n; gx <= n; gx++) for (let gz = -n; gz <= n; gz++) {
+      if (gx === 0 || gz === 0) continue;                  // the avenues
+      const x = is.x + gx * CELL + (rnd() - 0.5) * 3, z = is.z + gz * CELL + (rnd() - 0.5) * 3;
+      const d = Math.hypot(x - is.x, z - is.z);
+      if (d < inner + 6 || d > outer || rnd() < 0.18) continue;   // some plazas and gaps
+      const bw = 8 + rnd() * 4, bd = 8 + rnd() * 4;
+      if (!clear(x, z, Math.max(bw, bd) / 2 + 1)) continue;
+      const near = 1 - (d - inner) / (outer - inner);      // 1 next to the old town, 0 at the edge
+      const h = 9 + rnd() * 10 + near * near * (18 + rnd() * 26);
+      // The front door faces the old town center (on whichever side is closer)
+      const ddx = is.x - x, ddz = is.z - z, side = Math.abs(ddx) > Math.abs(ddz) ? { dx: Math.sign(ddx), dz: 0 } : { dx: 0, dz: Math.sign(ddz) };
+      const half = side.dx ? bw / 2 : bd / 2;
+      C.towers.push({ x, z, w: bw, d: bd, h, town: is.id, id: C.towers.length,
+        floors: Math.max(2, Math.floor((h - 1) / FLOOR_H)),
+        side, door: { x: x + side.dx * (half + 0.9), z: z + side.dz * (half + 0.9) },
+        color: [0xb8bcc4, 0xd8d0c0, 0x8a9aa8, 0xc8b8a0, 0x9aa0a8, 0xe0d8d0, 0x6a7a8a][Math.floor(rnd() * 7)], roof: rnd() < 0.4 });
+      w.solids.push({ x, z, w: bw, d: bd, box: true });
+    }
+    // More people out on the streets
+    for (let i = 0; i < 8; i++) {
+      const a = rnd() * Math.PI * 2, d = inner + rnd() * (outer - inner) * 0.6;
+      const x = is.x + Math.cos(a) * d, z = is.z + Math.sin(a) * d;
+      if (groundAt(x, z).kind !== 'land' || w.blocked(x, z, 1)) continue;
+      w.npcs.push(w.newNpc(x, z, is.id, ['Ava', 'Ben', 'Cleo', 'Dev', 'Eli', 'Fay', 'Gus', 'Hana', 'Ira', 'Jo'][(i + k) % 10], false, k + i));
+    }
   }
 
   // ---------------------------------------------------------------- talking to owners
@@ -251,6 +321,13 @@ export class Citizen {
   // ---------------------------------------------------------------- shops
   use(h) {
     if (!this.active || h.inJet) return;
+    // A city building's front door
+    if (this.city && !h.inBuilding) {
+      for (const t of this.city.towers) {
+        if (Math.abs(t.door.x - h.x) > 2.2 || Math.abs(t.door.z - h.z) > 2.2 || Math.hypot(t.door.x - h.x, t.door.z - h.z) > 1.9) continue;
+        h.use = { kind: 'citizen', act: 'enter', tower: t, x: t.door.x, z: t.door.z, label: `🏢 Go inside (${t.floors} floors and a roof)` };
+      }
+    }
     for (const b of BUSINESSES) {
       if (!b.counter || Math.hypot(b.counter.x - h.x, b.counter.z - h.z) > 1.6) continue;
       const s = b.shop;
@@ -262,6 +339,7 @@ export class Citizen {
   }
 
   act(h, use) {
+    if (use.act === 'enter') { this.enter(h, use.tower); return; }
     const w = this.w, b = use.biz, s = b.shop;
     if (s.kind === 'gym' && this.bought[`gym${h.index}`]) return;
     if (w.gold < use.price) { w.emit('citizenMsg', { title: '🪙 NOT ENOUGH GOLD', sub: `You need 🪙 ${use.price}. Work a shift to earn more!`, hero: h }); return; }
@@ -270,6 +348,88 @@ export class Citizen {
     else if (s.kind === 'gym') { this.bought[`gym${h.index}`] = true; h.maxHp += 25; h.hp = h.maxHp; }
     else if (s.kind === 'gun') { if (h.ranged === 'rifle') h.arrows += 20; else { h.ranged = 'rifle'; h.arrows += 20; } }
     w.emit('citizenMsg', { title: `🛒 ${b.name.toUpperCase()}`, sub: s.kind === 'meal' ? 'Delicious! Full health.' : s.kind === 'gym' ? 'Membership card: +25 max health!' : 'Locked and loaded!', hero: h });
+  }
+
+  // ---------------------------------------------------------------- inside a building
+  floorKind(t, f) {
+    if (f === 0) return 'lobby';
+    if (f > t.floors) return 'roof';
+    return ROOM_KINDS[(f + t.id * 3) % ROOM_KINDS.length];
+  }
+
+  // Spots inside (local coordinates from the building's center; the door side
+  // is t.side): the elevator in the back corner, the exit by the door, and a
+  // bed in apartments.
+  spots(t) {
+    const hx = t.w / 2 - 1.2, hz = t.d / 2 - 1.2, s = t.side;
+    // "Back" is away from the door
+    const back = { x: -s.dx * hx, z: -s.dz * hz }, across = { x: s.dz ? hx : 0, z: s.dx ? hz : 0 };
+    return {
+      elevator: { x: back.x + across.x * 0.85, z: back.z + across.z * 0.85 },
+      exit: { x: s.dx * hx, z: s.dz * hz },
+      bed: { x: back.x - across.x * 0.6, z: back.z - across.z * 0.6 },
+    };
+  }
+
+  enter(h, t) {
+    const sp = this.spots(t);
+    h.inBuilding = { tower: t, floor: 0, lx: sp.exit.x * 0.75, lz: sp.exit.z * 0.75 };
+    h.scope = null; h.tower = null;
+    this.placeInside(h);
+    h.face = Math.atan2(-t.side.dz, -t.side.dx);
+    this.w.emit('citizenMsg', { title: '🏢 LOBBY', sub: `The 🛗 elevator in the back goes up ${t.floors} floors to the roof.`, hero: h });
+  }
+
+  placeInside(h) {
+    const b = h.inBuilding, t = b.tower;
+    h.x = t.x + b.lx; h.z = t.z + b.lz;
+    h.elev = b.floor * FLOOR_H + (b.floor > t.floors ? 0.5 : 0);
+  }
+
+  leave(h) {
+    const t = h.inBuilding.tower;
+    h.inBuilding = null;
+    h.elev = 0;
+    h.x = t.door.x + t.side.dx * 0.8; h.z = t.door.z + t.side.dz * 0.8;
+    h.face = Math.atan2(t.side.dz, t.side.dx);
+    h.use = null;
+  }
+
+  // Walking around inside: the stick moves you (kept inside the walls), Y uses
+  // what's next to you: the elevator (next floor up; from the roof, back down
+  // to the lobby), the door out (lobby), or a bed (apartments).
+  updateInterior(h, s, dt) {
+    const b = h.inBuilding, t = b.tower, w = this.w;
+    h.safeT = Math.max(h.safeT, 0.2);                    // nobody can hurt you indoors
+    h.calmT = (h.calmT || 0) + dt;
+    const mx = s.moveX || 0, mz = -(s.moveY || 0), mag = Math.hypot(mx, mz);
+    const ox = b.lx, oz = b.lz;
+    if (mag > 0.15) {
+      const k = (mag > 1 ? 1 / mag : 1) * 4.2 * dt;
+      b.lx = Math.max(-t.w / 2 + 0.7, Math.min(t.w / 2 - 0.7, b.lx + mx * k));
+      b.lz = Math.max(-t.d / 2 + 0.7, Math.min(t.d / 2 - 0.7, b.lz + mz * k));
+      h.face = Math.atan2(mz, mx);
+    }
+    const moved = Math.hypot(b.lx - ox, b.lz - oz);
+    h.moving = moved > 0.002;
+    h.walk = (h.walk || 0) + moved * 2.2;
+    this.placeInside(h);
+    const sp = this.spots(t), kind = this.floorKind(t, b.floor), near = (p, r = 1.3) => Math.hypot(b.lx - p.x, b.lz - p.z) < r;
+    h.use = null;
+    const next = b.floor > t.floors ? 0 : b.floor + 1;
+    const nextName = next === 0 ? 'the Lobby' : next > t.floors ? 'the Roof' : `Floor ${next}: ${ROOM_NAMES[this.floorKind(t, next)]}`;
+    if (near(sp.elevator)) h.use = { kind: 'inside', act: 'elevator', x: h.x, z: h.z, label: `🛗 Elevator → ${nextName}` };
+    else if (b.floor === 0 && near(sp.exit, 1.6)) h.use = { kind: 'inside', act: 'exit', x: h.x, z: h.z, label: '🚪 Go back outside' };
+    else if (kind === 'apartment' && near(sp.bed, 1.6)) h.use = { kind: 'inside', act: 'sleep', x: h.x, z: h.z, label: w.isNight || w.sunHeight < 0.12 ? '🛏️ Sleep until morning' : '🛏️ Rest in bed' };
+    if (!s.upper || !h.use) return;
+    if (h.use.act === 'exit') { this.leave(h); return; }
+    if (h.use.act === 'sleep') { w.sleep(h); return; }
+    if (h.use.act === 'elevator') {
+      b.floor = next;
+      this.placeInside(h);
+      const k2 = this.floorKind(t, next);
+      w.emit('citizenMsg', { title: next === 0 ? '🛗 LOBBY' : k2 === 'roof' ? '🛗 THE ROOF' : `🛗 FLOOR ${next}`, sub: k2 === 'roof' ? 'What a view of the city!' : ROOM_NAMES[k2], hero: h });
+    }
   }
 
   // ---------------------------------------------------------------- HUD

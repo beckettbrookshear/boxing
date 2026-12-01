@@ -240,6 +240,8 @@ export class WarZones {
 
   update(dt) {
     const w = this.w;
+    // The war is won: everyone goes home and no new fighting starts.
+    if (w.warWon) { if (!this.over) this.endWar(); return; }
     this.skirmishScan -= dt;
     if (this.skirmishScan <= 0) {
       this.skirmishScan = 1;
@@ -384,6 +386,17 @@ export class WarZones {
     const camp = this.w.liberated && this.w.liberated[zn.id] === undefined && ISLANDS.some((i) => i.camp && i.id === zn.id);
     if (camp && zn.redLeft <= 0) zn.redLeft = 3;
     if (!zn.secured && zn.redLeft <= 0 && reds.length === 0) this.secure(zn);
+  }
+
+  // Peace: every Red Army soldier leaves, the blue squads stand down, every
+  // zone counts as won, and the roaming skirmishes are over for good.
+  endWar() {
+    this.over = true;
+    for (const m of this.w.mobs) if (m.zone || m.kind === 'soldier') m.gone = true;
+    this.allies = [];
+    this.tracers = [];
+    this.skirmishes.clear();
+    for (const zn of this.zones) { zn.secured = true; zn.active = false; zn.redLeft = 0; }
   }
 
   // The camp behind this zone was freed (world.liberateCamp): the Red Army here gives up.

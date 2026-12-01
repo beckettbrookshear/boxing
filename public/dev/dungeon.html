@@ -13,7 +13,9 @@
      ?ff=40          fast-forward this many seconds of game time first (with demo=1)
      ?god=1          heroes can't be hurt
      ?level=ice      a Mega Mix camp dungeon (ice / lava / maze; crypt is the normal one)
-     ?close=0.5      camera closer (for checking models) -->
+     ?army=1         Red Army soldiers instead of monsters (like under a Mega Mix camp)
+     ?close=0.5      camera closer (for checking models)
+     ?spawn=general  put these mobs (comma list) next to you in the first room -->
 <canvas id="game"></canvas>
 <div id="banner"></div>
 <div id="subbanner"></div>
@@ -47,7 +49,7 @@ const dui = new DungeonUI({ ui, sound, input, actions: { resume: () => go('dunge
 function go(s) { screen = s; ui.show({ dungeon: 'none', dungeonPause: 'dg-pause', dungeonResult: 'dg-result' }[s]); dui.show(s); }
 function start() {
   if (scene) scene.dispose();
-  game = new DungeonGame({ players: +(q.get('players') || 1), input, demo: q.get('demo') === '1', level: q.get('level') || 'crypt' });
+  game = new DungeonGame({ players: +(q.get('players') || 1), input, demo: q.get('demo') === '1', level: q.get('level') || 'crypt', army: q.get('army') === '1' });
   if (q.get('god')) for (const h of game.heroes) Object.defineProperty(h, 'safeT', { get: () => 1, set() {} });
   game.on((e, g) => dui.onEvent(e, g));
   scene = new DungeonScene({ renderer: gl }, game);
@@ -85,6 +87,7 @@ function start() {
     key('KeyQ', true); step(1); key('KeyQ', false); step(1);
     console.log('KEYTEST took ' + h.melee + ', floor now has ' + it.gear);
   }
+  if (q.get('spawn')) q.get('spawn').split(',').forEach((k, i) => game.spawnMob(k, game.heroes[0].x + 3 + i * 1.5, game.heroes[0].z - 1 + i, { state: 'chase' }));
   const ff = +(q.get('ff') || 0);
   for (let t = 0; t < ff; t += 1 / 60) game.update(1 / 60);
   if (ff) console.log('DGSTATE ' + JSON.stringify({ t: game.time.toFixed(0), phase: game.phase, cleared: game.rooms.filter((r) => r.cleared).map((r) => r.index),

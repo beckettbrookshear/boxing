@@ -347,6 +347,9 @@ export class World {
   // players: 1, or 2 (split screen: each hero has their own controls and jet).
   // crafts: what each player starts with, 'jet' or 'quad'.
   constructor({ input = null, demo = false, players = 1, crafts = ['jet', 'jet'] } = {}) {
+    // A new game starts at war: undo the last game's peacetime (game/citizen.js
+    // turns some camps into cities by renaming them in the shared ISLANDS list).
+    for (const is of ISLANDS) if (is.city) { is.name = is.oldName || is.name; is.town = false; is.city = false; }
     this.crafts = crafts.map((c) => (CRAFT[c] ? c : 'jet'));
     this.input = input;
     this.demo = demo;
@@ -680,7 +683,8 @@ export class World {
       this.jet = this.jets[i];
       const s = this.demo ? {} : this.controls(hero);
       if (s.camToggle) hero.cameraMode = hero.cameraMode === 'first' ? 'third' : 'first';
-      if (hero.inRocket) this.updateRocketInterior(s, dt);
+      if (hero.inBuilding && this.citizen) this.citizen.updateInterior(hero, s, dt);   // inside a city building (game/citizen.js)
+      else if (hero.inRocket) this.updateRocketInterior(s, dt);
       else if (hero.inJet) this.flyJet(s, dt);
       else this.updateHero(s, dt);
       if (!hero.inJet && !hero.inRocket && this.jet.alive) this.parkedJet(dt);
@@ -1644,6 +1648,18 @@ export class World {
   }
 
   missionDone(kind, won, info = {}) {
+    // Back from a dungeon with everything you had down there: the weapons you
+    // ended up holding, your ammo, and the gems you found (as gold).
+    if (info.loadout) {
+      this.heroes.forEach((h, i) => {
+        const l = info.loadout[i];
+        if (!l) return;
+        if (MELEE[l.melee]) h.melee = l.melee;
+        if (RANGED[l.ranged]) h.ranged = l.ranged;
+        if (l.arrows != null) h.arrows = Math.max(0, l.arrows);
+      });
+    }
+    if (info.gems) this.gold += info.gems;
     // Back from the dungeon under a camp: bring out its object and the army is beaten
     if (info.camp) {
       const d = campDoor(info.camp);

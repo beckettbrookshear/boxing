@@ -15,7 +15,7 @@ import { AirDesigner, loadDesign } from './airdesign.js';
 import { DungeonGame } from './game/dungeon.js';
 import { DungeonScene } from './render/dungeon.js';
 import { DungeonUI } from './dungeonui.js';
-import { World, CRAFT_IDS as WORLD_CRAFTS } from './game/world.js';
+import { World, CRAFT_IDS as WORLD_CRAFTS, CAMP_IDS, MELEE as WORLD_MELEE, RANGED as WORLD_RANGED } from './game/world.js';
 import { WorldScene } from './render/world.js';
 import { WorldUI } from './worldui.js';
 import { WarZones } from './game/warzones.js';
@@ -480,14 +480,19 @@ function startDungeon() {
   app.match = null;
   const players = app.mission ? app.world.heroes.length : settings.dgPlayers;
   app.mode = players === 2 ? '1v1' : '1vCPU'; // who plays on what (input slots)
-  const level = app.mission && app.missionInfo && app.missionInfo.level || 'crypt';
-  const game = new DungeonGame({ players, input, level });
+  const info = app.mission && app.missionInfo || {};
+  const level = info.level || 'crypt';
+  // From Mega Mix: you keep your own weapons, ammo and health down there, and
+  // the dungeons under army camps are full of Red Army soldiers.
+  const loadout = app.mission ? app.world.heroes.map((h) => ({ melee: h.melee, ranged: h.ranged || 'sniper', arrows: h.arrows, hp: h.hp, maxHp: h.maxHp, fallback: 'sniper' })) : null;
+  const game = new DungeonGame({ players, input, level, army: !!info.camp, loadout, gear: app.mission ? { melee: WORLD_MELEE, ranged: WORLD_RANGED } : null });
   game.on((e, g) => dungeonUI.onEvent(e, g));
   setDungeon(game);
   dungeonUI.start(game, app.dscene);
   app.resultT = 3;
   goto('dungeon');
   if (game.level.relic) ui.flash(game.level.name.toUpperCase(), `Fight to the end and take the ${game.level.relic.icon} ${game.level.relic.name}!`, 2600, 'fight');
+  else if (game.army) ui.flash('THE BUNKER', `Fight through the soldiers and beat ${game.bossName.replace(/^The /, 'the ')}!`, 2400, 'fight');
   else ui.flash('THE DUNGEON', 'Clear every room and beat the Bone King!', 2400, 'fight');
 }
 
@@ -558,7 +563,32 @@ function setWorld(world) {
   setWorldScene(!!world);
 }
 
-function startWorld() {
+// ------------------------------------------------------------------ dev shortcuts
+// Only when the game is served from this computer or the home network
+// (localhost, 127.x, 192.168.x, 10.x, 172.16-31.x, *.local, or a file). On the
+// public site (GitHub Pages) these are hidden and do nothing, so the code can
+// be pushed along with everything else.
+const LOCAL_DEV = (() => {
+  const h = location.hostname;
+  return location.protocol === 'file:' || h === '' || h === 'localhost' || h === '::1' || h === '[::1]' || h.endsWith('.local')
+    || /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h);
+})();
+
+// Skip the Mega Mix war: free every Red Army camp at once, which wins the war
+// and starts peacetime (game/citizen.js).
+function devSkipWar() {
+  const w = app.world;
+  if (!LOCAL_DEV || !w || w.demo || w.warWon) return;
+  for (const id of CAMP_IDS) w.liberateCamp(id);
+  w.winWar();
+  ui.flash('🛠️ DEV: WAR SKIPPED', 'All camps freed. Peacetime! (local only)', 2400);
+}
+if (LOCAL_DEV) {
+  // F9 in Mega Mix: skip the war
+  window.addEventListener('keydown', (e) => { if (e.code === 'F9' && app.screen === 'world') { e.preventDefault(); devSkipWar(); } });
+}
+
+function startWorld(opts = {}) {
   sound.unlock();
   ui.clearBanner();
   setAir(null);
@@ -575,6 +605,7 @@ function startWorld() {
   });
   setWorld(world);
   worldUI.start(world, app.wscene);
+  if (opts.skipWar) devSkipWar();
   goto('world');
   ui.flash('🌍 MEGA MIX', 'Win the 4 trophies: 🥊 ✈️ ⚔️ 🎯', 2600, 'fight');
 }
@@ -597,6 +628,11 @@ function endMission(won) {
   const kind = app.mission, info = app.missionInfo || {};
   // What you brought out of a camp's dungeon (its object), if anything
   if (app.dungeon && app.dungeon.result) info.relic = app.dungeon.result.relic;
+  // Everything you carry comes back out with you: weapons, ammo, and gems as gold
+  if (app.dungeon) {
+    info.loadout = app.dungeon.heroes.map((h) => ({ melee: h.melee, ranged: h.ranged, arrows: h.arrows }));
+    info.gems = app.dungeon.gems;
+  }
   app.mission = null;
   app.missionInfo = null;
   ui.clearBanner();
@@ -658,7 +694,9 @@ const MENUS = {
   world: {
     heading: '🌍 MEGA MIX',
     items: [
-      { label: 'Start Adventure', action: startWorld },
+      { label: 'Start Adventure', action: () => startWorld() },
+      // Local only (see LOCAL_DEV): start with the war already won
+      { show: () => LOCAL_DEV, label: '🛠️ Dev: Skip the war → peacetime <small>(only on this computer / home network; F9 in game)</small>', action: () => startWorld({ skipWar: true }) },
       { label: () => (settings.worldPlayers === 2 ? 'Players: 2 (together, split screen)' : 'Players: 1'),
         left: () => { settings.worldPlayers = 3 - settings.worldPlayers; saveSettings(); syncTitleItems(); },
         right: () => { settings.worldPlayers = 3 - settings.worldPlayers; saveSettings(); syncTitleItems(); } },

@@ -61,6 +61,8 @@ export class WorldScene {
     this.buildSea();
     this.buildIslands();
     this.buildTrees();
+    this.buildWasteland();
+    this.setPeace(!!world.warWon);
     this.buildHome();
     this.buildLandmarks();
     this.buildTowns();
@@ -187,13 +189,27 @@ export class WorldScene {
     const gg = new THREE.PlaneGeometry(size, size, seg, seg).rotateX(-Math.PI / 2);
     const gp = gg.attributes.position, colors = new Float32Array(gp.count * 3);
     const sandC = new THREE.Color(1.35, 1.2, 0.85), grassC = new THREE.Color(1, 1, 1);
+    // At war the land is churned earth (the grass texture tinted brown), with
+    // dark scorched patches; home and the towns keep a little green.
+    const warColors = new Float32Array(gp.count * 3), tmp = new THREE.Color();
+    const mudC = new THREE.Color(1.34, 0.64, 0.86), scorchC = new THREE.Color(0.62, 0.36, 0.5), ashC = new THREE.Color(1.5, 0.95, 1.25);
     for (let k = 0; k < gp.count; k++) {
       const x = gp.getX(k), z = gp.getZ(k), d = Math.hypot(x, z), coast = coastR(x, z);
       gp.setY(k, d < coast ? LAND_Y : Math.max(-3, LAND_Y - (d - coast) * 0.25));
       const c = d > coast - 18 ? sandC : grassC;
       colors[k * 3] = c.r; colors[k * 3 + 1] = c.g; colors[k * 3 + 2] = c.b;
+      if (d > coast - 18) tmp.copy(sandC).lerp(mudC, 0.35);
+      else {
+        // Patchy: blotches of scorch and ash over the mud (a cheap fixed noise)
+        const n = Math.sin(x * 0.021 + Math.sin(z * 0.017) * 2) * Math.cos(z * 0.019 - Math.sin(x * 0.013) * 2);
+        tmp.copy(mudC).lerp(n > 0.45 ? scorchC : ashC, n > 0.45 ? (n - 0.45) * 1.8 : Math.max(0, -n - 0.4) * 0.8);
+        tmp.lerp(grassC, this.safeGreen(x, z));
+      }
+      warColors[k * 3] = tmp.r; warColors[k * 3 + 1] = tmp.g; warColors[k * 3 + 2] = tmp.b;
     }
     gg.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    this.groundColors = { peace: colors.slice(), war: warColors };
+    this.groundGeo = gg;
     // UVs in meters, so the grass texture keeps its size
     const uv = gg.attributes.uv;
     for (let k = 0; k < uv.count; k++) uv.setXY(k, gp.getX(k), -gp.getZ(k));
@@ -212,6 +228,7 @@ export class WorldScene {
       s.add(shore, lake);
     }
     const hillMat = new THREE.MeshStandardMaterial({ color: 0x4a8a3a, roughness: 1, flatShading: true });
+    this.hillMat = hillMat;
     const rock = new THREE.MeshStandardMaterial({ color: 0x8a8478, roughness: 1, flatShading: true });
     for (const [i, is] of ISLANDS.entries()) {
       if (is.island) {
@@ -320,6 +337,177 @@ export class WorldScene {
       m4.compose(v(t.x, LAND_Y + t.h * 0.55, t.z), q, v(1.7, t.h * 0.55, 1.7)); cones.setMatrixAt(i * 2, m4);
       m4.compose(v(t.x, LAND_Y + t.h * 0.9, t.z), q, v(1.2, t.h * 0.45, 1.2)); cones.setMatrixAt(i * 2 + 1, m4);
     });
+    // At war, trees out in the battlefield are dead: no leaves, a charred trunk
+    // and a couple of bare branches. They grow back in peacetime (setPeace).
+    const dead = TREES.map((t) => this.safeGreen(t.x, t.z) < 0.5);
+    const branches = inst(new THREE.BoxGeometry(0.22, 1, 0.22), trunkMat, TREES.length * 2);
+    TREES.forEach((t, i) => {
+      const a = (t.x * 3.7 + t.z * 1.3) % 6.28;
+      for (let b = 0; b < 2; b++) {
+        q.setFromEuler(new THREE.Euler(0, a + b * 2.4, b ? -0.7 : 0.8));
+        m4.compose(v(t.x, LAND_Y + t.h * (0.55 + b * 0.18), t.z), q, v(1, t.h * 0.35, 1));
+        branches.setMatrixAt(i * 2 + b, m4);
+      }
+    });
+    q.identity();
+    this.trees = { trunks, leaves, cones, branches, oaks, pines, dead };
+  }
+
+  // How much a spot keeps its green during the war: 1 at home and in towns,
+  // fading to 0 (barren battlefield) a little way out.
+  safeGreen(x, z) {
+    let g = clamp(1 - (Math.hypot(x, z) - 150) / 80, 0, 1);
+    for (const is of ISLANDS) if (is.town || is.island) g = Math.max(g, clamp(1 - (Math.hypot(x - is.x, z - is.z) - is.r - 10) / 30, 0, 1));
+    return g;
+  }
+
+  // The battlefield's wreckage, scattered over the whole country (not at home,
+  // in towns, on lakes or runways): shell craters, steel tank traps, barbed
+  // wire, burnt-out tanks (some still burning), rubble, and smoke rising here
+  // and there. All looks: nothing here blocks you. Fixed layout (seeded).
+  buildWasteland() {
+    let seed = 20261130;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    const group = new THREE.Group();
+    this.scene.add(group);
+    const runways = ISLANDS.filter((is) => is.runway).map((is) => is.runway);
+    const ok = (x, z, pad = 3) => {
+      if (Math.hypot(x, z) > coastR(x, z) - 25 || groundAt(x, z).kind !== 'land') return false;
+      if (this.safeGreen(x, z) > 0.05) return false;
+      if (runways.some((r) => Math.hypot(x - r.x, z - r.z) < r.len / 2 + 15)) return false;
+      return !ISLANDS.some((is) => is.hills.some((h) => Math.hypot(x - h.x, z - h.z) < h.r + pad));
+    };
+    const spot = (pad) => { for (let k = 0; k < 40; k++) { const a = rnd() * 6.283, d = Math.sqrt(rnd()) * CONTINENT_R; const x = Math.cos(a) * d, z = Math.sin(a) * d; if (ok(x, z, pad)) return { x, z }; } return null; };
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+    const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
+    const inst = (geo, mat, n, shadow = false) => {
+      const m = new THREE.InstancedMesh(geo, mat, n);
+      for (let k = 0; k < n; k++) m.setMatrixAt(k, hidden);    // unplaced ones stay hidden
+      m.receiveShadow = true; m.castShadow = shadow; m.frustumCulled = false; group.add(m); return m;
+    };
+    const put = (mesh, i, x, y, z, rx, ry, rz, sx, sy, sz) => { q.setFromEuler(e.set(rx, ry, rz)); m4.compose(v(x, y, z), q, v(sx, sy, sz)); mesh.setMatrixAt(i, m4); };
+    const M = (c, extra) => new THREE.MeshStandardMaterial({ color: c, roughness: 1, ...extra });
+    // Shell craters: a raised dirt rim around a dark hole
+    const N_CRATER = 1400;
+    const rims = inst(new THREE.CylinderGeometry(1, 1.25, 0.35, 12), M(0x5a4632), N_CRATER);
+    const holes = inst(new THREE.CylinderGeometry(1, 1, 0.1, 12), M(0x1e1a16), N_CRATER);
+    for (let i = 0; i < N_CRATER; i++) {
+      const p = spot(2); if (!p) continue;
+      const r = 1.4 + rnd() * rnd() * 4.5;
+      put(rims, i, p.x, LAND_Y + 0.05, p.z, 0, rnd() * 6, 0, r, 1, r);
+      put(holes, i, p.x, LAND_Y + 0.19, p.z, 0, 0, 0, r * 0.72, 1, r * 0.72);
+    }
+    // Tank traps: three crossed steel beams
+    const N_TRAP = 420, steel = M(0x4a4846, { metalness: 0.4, roughness: 0.7 });
+    const beams = inst(new THREE.BoxGeometry(0.22, 1.9, 0.22), steel, N_TRAP * 3);
+    for (let i = 0; i < N_TRAP; i++) {
+      const p = spot(2); if (!p) continue;
+      const y0 = rnd() * 6;
+      put(beams, i * 3, p.x, LAND_Y + 0.6, p.z, 0.95, y0, 0, 1, 1, 1);
+      put(beams, i * 3 + 1, p.x, LAND_Y + 0.6, p.z, 0.95, y0 + 2.1, 0, 1, 1, 1);
+      put(beams, i * 3 + 2, p.x, LAND_Y + 0.6, p.z, 0.95, y0 + 4.2, 0, 1, 1, 1);
+    }
+    // Barbed wire: runs of posts with two strands
+    const N_WIRE = 160, SEG = 5;
+    const posts = inst(new THREE.BoxGeometry(0.12, 1.3, 0.12), M(0x4a3a28), N_WIRE * (SEG + 1));
+    const wire = inst(new THREE.BoxGeometry(0.04, 0.04, 4), M(0x8a8a88, { metalness: 0.6, roughness: 0.5 }), N_WIRE * SEG * 2);
+    for (let i = 0; i < N_WIRE; i++) {
+      const p = spot(3); if (!p) continue;
+      const yaw = rnd() * Math.PI, dx = Math.sin(yaw) * 4, dz = Math.cos(yaw) * 4;
+      for (let k = 0; k <= SEG; k++) put(posts, i * (SEG + 1) + k, p.x + dx * k, LAND_Y + 0.55, p.z + dz * k, 0, yaw, (rnd() - 0.5) * 0.3, 1, 1, 1);
+      for (let k = 0; k < SEG; k++) for (let h = 0; h < 2; h++) put(wire, (i * SEG + k) * 2 + h, p.x + dx * (k + 0.5), LAND_Y + 0.45 + h * 0.45, p.z + dz * (k + 0.5), 0, yaw, 0, 1, 1, 1);
+    }
+    // Burnt-out tanks: hull, turret, gun, tracks (charred black and rust)
+    const N_WRECK = 90, char = M(0x2a2624), rust = M(0x5a3a26);
+    const hulls = inst(new THREE.BoxGeometry(3.2, 1.1, 5), char, N_WRECK, true);
+    const tracks = inst(new THREE.BoxGeometry(0.7, 0.9, 5.4), rust, N_WRECK * 2);
+    const turrets = inst(new THREE.BoxGeometry(2, 0.8, 2.2), char, N_WRECK, true);
+    const guns = inst(new THREE.CylinderGeometry(0.13, 0.13, 3, 8).rotateX(Math.PI / 2), char, N_WRECK);
+    this.wreckFires = [];
+    for (let i = 0; i < N_WRECK; i++) {
+      const p = spot(4); if (!p) continue;
+      const yaw = rnd() * 6.283, tilt = (rnd() - 0.5) * 0.25, c = Math.cos(yaw), sn = Math.sin(yaw);
+      put(hulls, i, p.x, LAND_Y + 0.85, p.z, tilt, yaw, tilt * 0.5, 1, 1, 1);
+      for (const [k, side] of [[0, -1], [1, 1]]) put(tracks, i * 2 + k, p.x + c * side * 1.55, LAND_Y + 0.45, p.z - sn * side * 1.55, tilt, yaw, 0, 1, 1, 1);
+      const ty = yaw + (rnd() - 0.5) * 1.6;      // turret knocked askew
+      put(turrets, i, p.x, LAND_Y + 1.8, p.z, 0, ty, 0, 1, 1, 1);
+      put(guns, i, p.x + Math.sin(ty) * 2.2, LAND_Y + 1.75 - rnd() * 0.3, p.z + Math.cos(ty) * 2.2, rnd() * 0.25, ty, 0, 1, 1, 1);
+      if (i % 3 === 0) this.wreckFires.push({ x: p.x, z: p.z, ph: rnd() * 10 });
+    }
+    // Rubble: broken blocks of stone and brick
+    const N_RUBBLE = 900;
+    const rubble = inst(new THREE.BoxGeometry(1, 1, 1), M(0x7a726a, { flatShading: true }), N_RUBBLE);
+    const col = new THREE.Color();
+    for (let i = 0; i < N_RUBBLE; i += 6) {
+      const p = spot(2); if (!p) continue;
+      for (let k = 0; k < 6 && i + k < N_RUBBLE; k++) {
+        const sz = 0.3 + rnd() * 0.8;
+        put(rubble, i + k, p.x + (rnd() - 0.5) * 3, LAND_Y + sz * 0.35, p.z + (rnd() - 0.5) * 3, rnd(), rnd() * 6, rnd(), sz, sz * 0.7, sz);
+        rubble.setColorAt(i + k, col.setHex([0x9a928a, 0x8a5a44, 0x6a6662, 0xa86a50][(i / 6 + k) % 4 | 0]));
+      }
+    }
+    // Smoke columns (over the burning wrecks and some craters) and fire
+    this.smokeCols = this.wreckFires.slice();
+    for (let i = 0; i < 30; i++) { const p = spot(2); if (p) this.smokeCols.push({ x: p.x, z: p.z, ph: rnd() * 10 }); }
+    this.PUFFS = 7;
+    this.smoke = inst(new THREE.IcosahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: 0x3a3836, roughness: 1, transparent: true, opacity: 0.5, depthWrite: false, flatShading: true }), this.smokeCols.length * this.PUFFS);
+    this.fire = inst(new THREE.ConeGeometry(0.7, 1.6, 6), new THREE.MeshBasicMaterial({ color: 0xff7020 }), this.wreckFires.length);
+    this.waste = { group };
+  }
+
+  // Smoke drifts up and fades; fires flicker. Only near a player (cheap).
+  updateWasteland(dt) {
+    if (!this.waste || !this.waste.group.visible) return;
+    const t = this.time, m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), zero = new THREE.Matrix4().makeScale(0, 0, 0);
+    const cam = this.views && this.views[0] && this.views[0].camera;
+    const cx = cam ? cam.position.x : 0, cz = cam ? cam.position.z : 0;
+    this.smokeCols.forEach((c, i) => {
+      const near = Math.hypot(c.x - cx, c.z - cz) < 700;
+      for (let k = 0; k < this.PUFFS; k++) {
+        if (!near) { this.smoke.setMatrixAt(i * this.PUFFS + k, zero); continue; }
+        const u = ((t * 0.12 + c.ph + k / this.PUFFS) % 1);
+        const sz = 1.2 + u * 4.5;
+        m4.compose(v(c.x + Math.sin(u * 4 + c.ph) * 2 + u * 6, LAND_Y + 2 + u * 26, c.z + Math.cos(u * 3 + c.ph) * 2), q, v(sz, sz * 0.8, sz));
+        this.smoke.setMatrixAt(i * this.PUFFS + k, m4);
+      }
+    });
+    this.smoke.instanceMatrix.needsUpdate = true;
+    this.wreckFires.forEach((f, i) => {
+      const fl = 0.8 + Math.sin(t * 13 + f.ph * 7) * 0.15 + Math.sin(t * 7.3 + f.ph) * 0.1;
+      m4.compose(v(f.x, LAND_Y + 2.4 + fl * 0.4, f.z), q, v(fl, fl * 1.3, fl));
+      this.fire.setMatrixAt(i, m4);
+    });
+    this.fire.instanceMatrix.needsUpdate = true;
+  }
+
+  // War or peace: the land's colors, the trees, the wreckage and the haze.
+  setPeace(peace) {
+    this.peace = peace;
+    const ca = this.groundGeo.attributes.color;
+    ca.array.set(peace ? this.groundColors.peace : this.groundColors.war);
+    ca.needsUpdate = true;
+    this.hillMat.color.setHex(peace ? 0x4a8a3a : 0x6a5a40);
+    const T = this.trees, col = new THREE.Color(), zero = new THREE.Matrix4().makeScale(0, 0, 0);
+    if (!T.index) T.index = new Map(TREES.map((t, i) => [t, i]));
+    const deadAt = (t) => !peace && T.dead[T.index.get(t)];
+    TREES.forEach((t, i) => {
+      const d = !peace && T.dead[i];
+      T.trunks.setColorAt(i, col.setRGB(d ? 0.38 : 1, d ? 0.34 : 1, d ? 0.32 : 1));
+      if (!T.base) T.base = { branches: [] };
+      for (let b = 0; b < 2; b++) {
+        if (!T.base.branches[i * 2 + b]) { const mm = new THREE.Matrix4(); T.branches.getMatrixAt(i * 2 + b, mm); T.base.branches[i * 2 + b] = mm; }
+        T.branches.setMatrixAt(i * 2 + b, d ? T.base.branches[i * 2 + b] : zero);
+      }
+    });
+    T.trunks.instanceColor.needsUpdate = true;
+    T.branches.instanceMatrix.needsUpdate = true;
+    // Leaves and pine needles: hidden on dead trees (remember where they go)
+    for (const [mesh, list] of [[T.leaves, T.oaks], [T.cones, T.pines]]) {
+      if (!mesh.userData.base) mesh.userData.base = Array.from({ length: mesh.count }, (_, k) => { const mm = new THREE.Matrix4(); mesh.getMatrixAt(k, mm); return mm; });
+      list.forEach((t, i) => { for (let b = 0; b < 2; b++) mesh.setMatrixAt(i * 2 + b, deadAt(t) ? zero : mesh.userData.base[i * 2 + b]); });
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+    if (this.waste) this.waste.group.visible = !peace;
   }
 
   // ---------------------------------------------------------------- landmarks
@@ -725,21 +913,124 @@ export class WorldScene {
       box(0.1, 2.25, 0.1, trim, x, 0.13, 0);
       for (let y = -0.86; y < 1.3; y += 0.36) box(0.56, 0.08, 0.1, trim, 1.55, y, 0);
     }
-    // Lower deck: a bunk, a small table, and warm cabin lighting.
+    // Furniture is kept along the left wall (-x) and the ends, so the see-through
+    // right wall (the camera side), the ladder (+x) and the walkway stay clear.
+    // Lower deck floor top: y -0.93. Upper deck floor top: y 1.27.
+    const M = (c, extra) => WorldScene.mat(c, extra);
+    const pine = M(0xb07a48), pineDark = M(0x7a5232), white = M(0xeeeae0), steel = M(0xb8bcc4);
+    const counterTop = M(0x3a3a3e), blanket = M(0x3c7a9a), blanketStripe = M(0xe0c070), pillow = M(0xf4efe4);
+    const curtain = M(0xc0504a), rug = M(0x9a3a3a), rugBorder = M(0xe0b060), green = M(0x3a8a3a), pot = M(0xb0603a);
+    const glass = new THREE.MeshStandardMaterial({ color: 0x9fd8ff, roughness: 0.1, transparent: true, opacity: 0.55 });
+    const screen = new THREE.MeshBasicMaterial({ color: 0x40d0a0 }), screen2 = new THREE.MeshBasicMaterial({ color: 0x4090ff });
+    const flame = new THREE.MeshBasicMaterial({ color: 0xff7030 });
+    const bulbs = [0xffc76a, 0xff8a7a, 0x8ad0ff, 0xa0ff9a].map((c) => new THREE.MeshBasicMaterial({ color: c }));
+    // A round porthole on the left wall
+    const porthole = (y, z) => {
+      const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.06, 20).rotateZ(Math.PI / 2), trim);
+      rim.position.set(-2.46, y, z);
+      const pane = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.27, 0.07, 20).rotateZ(Math.PI / 2), glass);
+      pane.position.set(-2.45, y, z);
+      bucket.add(rim, pane);
+    };
+    // Warm string lights along the top of the left wall
+    const stringLights = (y) => {
+      box(0.03, 0.03, 5.2, pineDark, -2.42, y, 0);
+      for (let i = 0; i < 11; i++) box(0.09, 0.12, 0.09, bulbs[i % 4], -2.4, y - 0.08 - (i % 2) * 0.05, -2.4 + i * 0.48);
+    };
+
+    // ---- Lower deck: the camper's living space
     bucket = lowerDeck;
-    box(1.05, 0.18, 1.7, panel, -1.35, -0.78, -0.25);
-    box(0.96, 0.14, 1.45, cushion, -1.35, -0.62, -0.25);
-    box(0.82, 0.08, 0.42, upholstery, -1.35, -0.51, 0.2);
-    box(0.92, 0.14, 0.92, floor, 0.45, -0.78, -0.45);
-    box(0.08, 0.36, 0.08, trim, 0.45, -0.52, -0.45);
-    box(0.2, 0.2, 0.2, glow, -1.65, 0.18, 1.9);
-    // Upper deck: flight controls and a padded pilot's chair.
+    const F = -0.93;
+    // Bunk (its sleep spot is game/world.js ROCKET_BUNK, x -1.35 z -0.25):
+    // a wooden frame, mattress, a striped blanket, a pillow, and a curtain.
+    box(1.15, 0.3, 2.0, pineDark, -1.4, F + 0.15, -0.25);
+    box(1.05, 0.16, 1.9, white, -1.4, F + 0.38, -0.25);
+    box(1.07, 0.06, 1.25, blanket, -1.4, F + 0.48, 0.05);
+    for (const z of [-0.25, 0.25]) box(1.08, 0.065, 0.1, blanketStripe, -1.4, F + 0.49, z);
+    box(0.7, 0.12, 0.38, pillow, -1.4, F + 0.53, -0.98);
+    box(0.1, 0.5, 2.0, pine, -0.85, F + 0.25, -0.25);                     // front rail
+    box(0.05, 0.05, 2.1, steel, -0.85, F + 1.95, -0.25);                  // curtain rod
+    box(0.04, 1.5, 0.7, curtain, -0.86, F + 1.2, -1.0);                   // curtain, drawn back
+    box(0.04, 1.5, 0.35, curtain, -0.86, F + 1.2, 0.6);
+    // Shelf over the bunk with books and a reading lamp
+    box(0.32, 0.05, 1.6, pine, -2.3, F + 1.45, -0.3);
+    [0xc04040, 0x4060c0, 0x40a060, 0xe0b040, 0x8a50b0].forEach((c, i) => box(0.24, 0.3 + (i % 2) * 0.06, 0.07, M(c), -2.3, F + 1.64 + (i % 2) * 0.03, -0.95 + i * 0.09));
+    box(0.12, 0.14, 0.12, steel, -2.3, F + 1.55, 0.2);
+    box(0.16, 0.12, 0.16, glow, -2.3, F + 1.68, 0.2);
+    porthole(F + 1.0, -0.3);
+
+    // Kitchenette along the left wall, toward the front: counter, sink,
+    // two-burner stove, cupboards above, and a mini fridge at the end.
+    box(0.62, 0.86, 1.5, pine, -2.12, F + 0.43, 1.35);
+    box(0.66, 0.06, 1.54, counterTop, -2.12, F + 0.89, 1.35);
+    for (const z of [0.85, 1.35, 1.85]) box(0.02, 0.6, 0.44, pineDark, -1.8, F + 0.42, z);   // cupboard doors
+    box(0.4, 0.04, 0.38, steel, -2.12, F + 0.92, 0.9);                    // sink
+    box(0.04, 0.24, 0.04, steel, -2.32, F + 1.04, 0.9);                   // tap
+    box(0.16, 0.04, 0.04, steel, -2.24, F + 1.15, 0.9);
+    for (const z of [1.45, 1.8]) {
+      box(0.22, 0.03, 0.22, M(0x1a1a1a), -2.1, F + 0.93, z);              // burners
+      box(0.12, 0.02, 0.12, flame, -2.1, F + 0.95, z);
+    }
+    box(0.18, 0.16, 0.18, M(0xd04030), -2.1, F + 1.04, 1.8);              // a red kettle
+    box(0.42, 0.55, 1.5, pine, -2.24, F + 1.75, 1.35);                    // upper cupboards
+    for (const z of [0.85, 1.35, 1.85]) box(0.02, 0.45, 0.44, pineDark, -2.02, F + 1.75, z);
+    box(0.6, 1.25, 0.55, white, -2.12, F + 0.63, 2.35);                   // mini fridge
+    box(0.03, 0.3, 0.04, steel, -1.81, F + 0.75, 2.15);
+    box(0.02, 0.02, 0.5, M(0x9a9a9a), -1.81, F + 0.42, 2.35);
+
+    // Dinette at the front: a table between two cushioned benches
+    const dx = -0.25;
+    box(0.9, 0.06, 0.7, pine, dx, F + 0.72, 1.6);
+    box(0.08, 0.7, 0.08, steel, dx, F + 0.36, 1.6);
+    for (const [z, back] of [[1.0, 0.76], [2.2, 2.46]]) {
+      box(1.0, 0.42, 0.45, pineDark, dx, F + 0.21, z);
+      box(0.96, 0.1, 0.42, cushion, dx, F + 0.47, z);
+      box(0.96, 0.55, 0.1, upholstery, dx, F + 0.78, back);
+    }
+    box(0.14, 0.12, 0.14, M(0xe8e8f0), dx - 0.2, F + 0.81, 1.5);          // two mugs
+    box(0.14, 0.12, 0.14, M(0x60a0d0), dx + 0.22, F + 0.81, 1.7);
+    box(0.3, 0.02, 0.22, M(0xf0e8d0), dx + 0.05, F + 0.76, 1.85);         // a map
+
+    // A rug in the middle, a plant and a coat hook by the hatch
+    box(1.6, 0.02, 1.9, rugBorder, 0.15, F + 0.01, -0.3);
+    box(1.4, 0.025, 1.7, rug, 0.15, F + 0.015, -0.3);
+    box(0.3, 0.32, 0.3, pot, -2.15, F + 0.16, -2.35);
+    box(0.5, 0.45, 0.5, green, -2.15, F + 0.55, -2.35);
+    box(0.32, 0.35, 0.32, green, -2.1, F + 0.88, -2.3);
+    box(0.06, 0.06, 0.12, trim, -1.25, F + 1.6, -2.62);                   // coat hook + jacket
+    box(0.42, 0.7, 0.12, M(0x3a6a3a), -1.25, F + 1.22, -2.58);
+    box(1.0, 0.02, 0.6, M(0x6a5a40), 0, F + 0.01, -2.2);                  // doormat
+    // The hatch at the back: a door with a round window and a handle
+    box(1.1, 1.9, 0.06, M(0x8a9aa0), 0, F + 0.95, -2.66);
+    const hatchWin = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.08, 18).rotateX(Math.PI / 2), glass);
+    hatchWin.position.set(0, F + 1.4, -2.62);
+    bucket.add(hatchWin);
+    box(0.08, 0.2, 0.06, trim, 0.38, F + 0.95, -2.6);
+    stringLights(F + 2.05);
+    porthole(F + 1.25, -1.75);
+    box(0.22, 0.12, 0.22, glow, 0.1, F + 2.05, 0.4);                      // ceiling lamp
+
+    // ---- Upper deck: the cockpit
     bucket = upperDeck;
-    box(1.45, 0.18, 0.42, panel, 0, 1.56, 2.05);
+    const U = 1.27;
+    box(1.45, 0.18, 0.42, panel, 0, 1.56, 2.05);                          // flight console
     box(1.28, 0.08, 0.12, trim, 0, 1.68, 1.81);
     for (const x of [-0.38, 0, 0.38]) box(0.16, 0.1, 0.08, glow, x, 1.7, 1.98);
-    box(0.72, 0.14, 0.7, cushion, 0, 1.43, 0.95);
+    box(0.42, 0.28, 0.04, screen, -0.42, 1.86, 2.2);                      // dashboard screens
+    box(0.42, 0.28, 0.04, screen2, 0.42, 1.86, 2.2);
+    box(0.05, 0.3, 0.05, M(0x2a2a2a), 0, 1.78, 1.75);                     // control stick
+    box(0.1, 0.1, 0.1, M(0xd03030), 0, 1.95, 1.75);
+    box(0.72, 0.14, 0.7, cushion, 0, 1.43, 0.95);                         // pilot's chair
     box(0.72, 0.72, 0.16, upholstery, 0, 1.83, 0.62);
+    box(0.62, 0.12, 0.6, cushion, -1.35, 1.42, 1.0);                      // passenger seat
+    box(0.62, 0.62, 0.14, upholstery, -1.35, 1.76, 0.72);
+    box(0.95, 0.55, 0.04, M(0xe8d8b0), -2.44, U + 1.1, -0.6);             // a world map on the wall
+    box(0.5, 0.3, 0.042, M(0x6aa060), -2.44, U + 1.15, -0.7);
+    box(0.7, 0.9, 0.45, pineDark, -2.15, U + 0.45, -2.25);                // storage locker
+    box(0.02, 0.8, 0.02, trim, -1.92, U + 0.45, -2.25);
+    porthole(U + 1.1, 0.9);
+    porthole(U + 1.1, -1.6);
+    stringLights(U + 2.0);
     room.lowerDeck = lowerDeck;
     room.upperDeck = upperDeck;
     room.ladder = ladder;
@@ -1067,11 +1358,14 @@ export class WorldScene {
     const sky = this.skyColor || (this.skyColor = new THREE.Color());
     sky.setHex(NIGHT_SKY).lerp(this.daySky || (this.daySky = new THREE.Color(SKY)), day);
     sky.lerp(this.duskSky || (this.duskSky = new THREE.Color(DUSK_SKY)), dusk * 0.45);
+    // At war, a dusty brown haze hangs over everything
+    if (!this.peace) sky.lerp(this.hazeSky || (this.hazeSky = new THREE.Color(0x8a8276)), 0.45 * (0.4 + 0.6 * day));
     this.scene.background.copy(sky);
     this.scene.fog.color.copy(sky);
-    // Shorter view at night
-    this.scene.fog.near = 120 + 100 * day;
-    this.scene.fog.far = 420 + 340 * day;
+    // Shorter view at night (and in the war's haze)
+    const haze = this.peace ? 1 : 0.8;
+    this.scene.fog.near = (120 + 100 * day) * haze;
+    this.scene.fog.far = (420 + 340 * day) * haze;
     this.sun.intensity = 0.25 + 1.95 * day;
     this.sun.color.setHex(day > 0.3 ? 0xfff0d8 : 0xa8b8ff).lerp(this.duskSun || (this.duskSun = new THREE.Color(0xffb070)), dusk * 0.6);
     this.hemi.intensity = 0.4 + 0.9 * day;
@@ -1089,6 +1383,8 @@ export class WorldScene {
     this.dg.time = this.time;
     const w = this.w, t = this.time;
     this.layout();
+    if (this.peace !== !!w.warWon) this.setPeace(!!w.warWon);   // the land heals when the war is won
+    this.updateWasteland(dt);
     this.updateDayNight();
     this.seaTex.offset.x += dt * 0.004;
     if (this.radar) this.radar.rotation.y += dt * 1.5;
@@ -1385,9 +1681,16 @@ export class WorldScene {
         pos = v(h.x, LAND_Y + (h.elev || 0) + 1.5, h.z);
         look = v(h.x + fx * 18, LAND_Y + (h.elev || 0) + 1.4, h.z + fz * 18);
         fov = 74;
+      } else if (h.inBuilding) {
+        // Inside a city building: look down into the room from above (the
+        // building around you isn't drawn), at whatever floor you're on
+        const y = LAND_Y + (h.elev || 0);
+        pos = v(h.x, y + 9.5, h.z + 8);
+        look = v(h.x, y + 0.4, h.z - 1.5);
       } else {
-        pos = v(h.x, LAND_Y + 7.5, h.z + 12);
-        look = v(h.x, LAND_Y + 1.2, h.z - 5);
+        const y = LAND_Y + (h.elev || 0);
+        pos = v(h.x, y + 7.5, h.z + 12);
+        look = v(h.x, y + 1.2, h.z - 5);
       }
     }
     const k = dt > 0 ? 1 - Math.exp(-(h.inJet ? 6 : 5) * dt) : 1;

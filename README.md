@@ -351,8 +351,17 @@ war zones. Skirmishes continue to receive reinforcements while players are nearb
   just behind its front line, with a 💀 dungeon entrance. Killing soldiers doesn't win a zone, because
   the camp keeps sending more. Go down into the camp's dungeon (ice, lava, maze or crypt) and bring out
   what the army guards: the camp is freed and its zone is won. Free all 8 camps to win the war.
+  The whole country looks the part: churned brown earth and scorched patches, dead trees, shell
+  craters, tank traps, barbed wire, burnt-out tanks (some still burning and smoking), rubble, and a
+  dusty haze. Home Field and the towns stay green. When you win, the land heals: the grass and
+  leaves come back and the wreckage is cleared.
 - **Peacetime (after you win the war):** three of the camps (Old Farm, Pine Hill, Lakeshore Line)
-  become new cities (Liberty Harbor, Cliffside City, Peace City) and 12 businesses open across all six towns. Your new goal:
+  become new cities (Liberty Harbor, Cliffside City, Peace City). All the fighting stops, and every
+  town grows into a real city: blocks of tall buildings (windows light up at night), four avenues
+  with street lights, parked cars and more people. **Go inside the buildings:** walk up to a glass
+  front door and press **Y**. Take the 🛗 elevator in the back from floor to floor (lobby, apartments
+  with a bed you can sleep in, offices, gyms, cafés and arcades) all the way up to the roof for a view
+  of the city; from the roof it goes back down to the lobby, and the door takes you outside and 12 businesses open across all six towns. Your new goal:
   - **Help every business:** owners with a ❗ ask a favor: deliver something to another town,
     collect things scattered around the town, or chase off pests. A yellow beam marks where to go.
   - **Get a job:** after you've helped a business, talk to the owner again to work a paid shift
@@ -361,6 +370,11 @@ war zones. Skirmishes continue to receive reinforcements while players are nearb
   - **Spend your gold** at the 🛒 shop counters: meals (full health), a gym membership
     (+25 max health), and a rifle or rifle ammo at the gunsmith.
   The rules are in `public/js/game/citizen.js`, drawn by `render/citizen.js`.
+
+- **Dev shortcut (testing peacetime):** when the game runs from this computer or your home network
+  (localhost, 192.168.x and so on), the Mega Mix menu has **🛠️ Dev: Skip the war → peacetime**, and
+  **F9** in game frees every camp at once. On the public GitHub Pages site both are hidden and do
+  nothing (`LOCAL_DEV` in `public/js/main.js`).
 
 The world's rules are in `public/js/game/world.js` (vehicles: `CRAFT`), drawn by `render/world.js`.
 
