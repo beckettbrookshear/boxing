@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Make a folder that's just the Block Brawlers app: the game, its little
+# Make a folder that's just the Block Universe app: the game, its little
 # server, a launcher you can double-click, and an installer for the app menu.
 # No code, tools or dev pages. Copy it anywhere (or to another computer).
 #
-#   linux/make-folder.sh                    makes ~/Block Brawlers
+#   linux/make-folder.sh                    makes ~/Block Universe
 #   linux/make-folder.sh /some/other/place  makes it there instead
 #
 # Run it again after changing the game to update the folder (your saved games
@@ -11,7 +11,7 @@
 set -euo pipefail
 
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUT="${1:-$HOME/Block Brawlers}"
+OUT="${1:-$HOME/Block Universe}"
 
 rm -rf "$OUT/game"
 mkdir -p "$OUT/game"
@@ -23,16 +23,16 @@ cp "$SRC/public/icons/icon-512.png" "$OUT/icon.png"
 # Start the game from wherever this folder is
 cat > "$OUT/block-brawlers" <<'EOF'
 #!/bin/sh
-# Start Block Brawlers (in its own window)
+# Start Block Universe (in its own window)
 exec python3 "$(dirname "$(readlink -f "$0")")/game/play.py" "$@"
 EOF
 chmod +x "$OUT/block-brawlers"
 
 # Double-click to play (it finds the folder from its own location, %k)
-cat > "$OUT/Play Block Brawlers.desktop" <<'EOF'
+cat > "$OUT/Play Block Universe.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
-Name=Play Block Brawlers
+Name=Play Block Universe
 Comment=Start the game
 Exec=sh -c "exec \\"\\$(dirname \\"\\$1\\")/block-brawlers\\"" sh %k
 Icon=block-brawlers
@@ -40,13 +40,13 @@ Terminal=false
 Categories=Game;
 StartupWMClass=BlockBrawlers
 EOF
-chmod +x "$OUT/Play Block Brawlers.desktop"
-gio set "$OUT/Play Block Brawlers.desktop" metadata::trusted true 2>/dev/null || true
+chmod +x "$OUT/Play Block Universe.desktop"
+gio set "$OUT/Play Block Universe.desktop" metadata::trusted true 2>/dev/null || true
 
 # Put it in the app menu (pointing at this folder), or take it out again
 cat > "$OUT/install.sh" <<'EOF'
 #!/bin/sh
-# Add Block Brawlers to your app menu (for this folder, where it is now).
+# Add Block Universe to your app menu (for this folder, where it is now).
 #   ./install.sh           add it
 #   ./install.sh --remove  take it out (your saved games are kept)
 set -e
@@ -57,7 +57,7 @@ DESKTOP="$DATA/applications/block-brawlers.desktop"
 ICON="$DATA/icons/hicolor/512x512/apps/block-brawlers.png"
 if [ "$1" = "--remove" ]; then
   rm -f "$BIN" "$DESKTOP" "$ICON"
-  echo "Block Brawlers removed from the app menu."
+  echo "Block Universe removed from the app menu."
   exit 0
 fi
 mkdir -p "$(dirname "$BIN")" "$(dirname "$DESKTOP")" "$(dirname "$ICON")"
@@ -67,7 +67,7 @@ cp "$HERE/icon.png" "$ICON"
 cat > "$DESKTOP" <<END
 [Desktop Entry]
 Type=Application
-Name=Block Brawlers
+Name=Block Universe
 GenericName=Arcade Game
 Comment=Boxing, airplane dogfights, dungeons and the Mega Mix world, built for Xbox controllers
 Exec=$BIN
@@ -78,14 +78,14 @@ StartupWMClass=BlockBrawlers
 END
 update-desktop-database "$DATA/applications" >/dev/null 2>&1 || true
 gtk-update-icon-cache -q -t "$DATA/icons/hicolor" >/dev/null 2>&1 || true
-echo "Block Brawlers is in your app menu (and the command: block-brawlers)."
+echo "Block Universe is in your app menu (and the command: block-brawlers)."
 EOF
 chmod +x "$OUT/install.sh"
 
 cat > "$OUT/README.txt" <<'EOF'
-BLOCK BRAWLERS
+BLOCK UNIVERSE
 
-To play: double-click "Play Block Brawlers"
+To play: double-click "Play Block Universe"
   (the first time, your computer may ask you to "Allow Launching": say yes),
   or run ./block-brawlers in a terminal.
 

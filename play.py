@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Play Block Brawlers in its own app window.
+"""Play Block Universe in its own app window.
 
     python3 play.py
 
@@ -82,7 +82,7 @@ def main():
     port = free_port()
     httpd = start_server(port)
     url = f"http://localhost:{port}/"
-    print(f"Block Brawlers is running at {url}")
+    print(f"Block Universe is running at {url}")
     window = open_window(url)
     try:
         if window is not None and window.args[0] != shutil.which("firefox"):

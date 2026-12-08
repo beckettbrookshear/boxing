@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a .deb package of Block Brawlers (for Ubuntu, Debian, Mint, Pop!_OS...)
+# Build a .deb package of Block Universe (for Ubuntu, Debian, Mint, Pop!_OS...)
 # that anyone can install with:  sudo apt install ./dist/block-brawlers_*.deb
 # It installs the game to /opt/block-brawlers, a `block-brawlers` command, an
 # app menu entry and icons.
@@ -40,7 +40,7 @@ Architecture: all
 Depends: python3
 Recommends: google-chrome-stable | chromium | chromium-browser | microsoft-edge-stable | brave-browser | firefox
 Installed-Size: $SIZE
-Maintainer: Block Brawlers <noreply@localhost>
+Maintainer: Block Universe <noreply@localhost>
 Description: Blocky 3D arcade games built for Xbox controllers
  Boxing, airplane dogfights, a dungeon crawl and the Mega Mix open world,
  for 1 or 2 players. Runs in its own window using a Chrome-based browser.

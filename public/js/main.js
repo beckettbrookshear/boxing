@@ -755,7 +755,7 @@ const MENUS = {
     ],
   },
   pick: {
-    heading: 'BLOCK BRAWLERS',
+    heading: 'BLOCK UNIVERSE',
     items: [
       { label: '🥊 Boxing', action: () => openMenu('boxing') },
       { label: '✈️ Airplanes', action: () => openMenu('air') },
