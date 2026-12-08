@@ -54,6 +54,13 @@ its own window (no tabs or address bar). It needs Python 3 and Chrome, Chromium,
   `sudo apt install ./dist/block-brawlers_<version>_all.deb`, then run it from the app menu or with
   `block-brawlers`.
 
+### Mac and Apple TV (personal install)
+
+The `apple/` Xcode project contains a Mac app and a private tvOS app. The Mac app hosts the game
+on your local network with an access code; the Apple TV app connects directly to it. Build and
+install both from Xcode using the steps in [`apple/README.md`](apple/README.md). Nothing is
+published to the App Store or a public game host.
+
 ### GitHub Pages (free hosting, no server)
 
 The game is plain HTML and JavaScript that runs entirely in the browser, so GitHub Pages can host

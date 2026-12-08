@@ -110,10 +110,13 @@ export class Input {
       pads = navigator.getGamepads ? navigator.getGamepads() : [];
     } catch {
       this.gamepadBlocked = true;
-      return [];
+      pads = [];
     }
+    // The private Apple TV wrapper forwards GameController input here when
+    // WebKit does not expose the controller through the browser Gamepad API.
+    const nativePads = Array.isArray(window.__bbNativeGamepads) ? window.__bbNativeGamepads : [];
     // Some drivers list one controller twice (standard + raw); prefer standard ones.
-    const list = [...pads].filter((p) => p && p.connected);
+    const list = [...pads, ...nativePads].filter((p) => p && p.connected);
     const std = list.filter((p) => p.mapping === 'standard');
     return (std.length ? std : list).sort((a, b) => a.index - b.index);
   }
