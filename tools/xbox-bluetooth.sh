@@ -272,9 +272,20 @@ pair() {
     exit 1
   fi
   good "Found it: $mac"
-  bluetoothctl --timeout 20 pair "$mac" >/dev/null 2>&1
-  bluetoothctl trust "$mac" >/dev/null 2>&1
-  bluetoothctl --timeout 15 connect "$mac" >/dev/null 2>&1
+  # BlueZ only pairs when an "agent" is there to approve it, and the agent
+  # lives as long as its bluetoothctl session. So pair, trust and connect in ONE
+  # session that has an agent, answering "yes" if it asks to authorize.
+  # (Extra "yes" lines when nothing was asked are just ignored.)
+  {
+    echo "agent NoInputNoOutput"; sleep 0.5
+    echo "default-agent"; sleep 0.5
+    echo "pair $mac"
+    for _ in $(seq 12); do sleep 1; echo "yes"; done
+    echo "trust $mac"; sleep 1
+    echo "connect $mac"
+    for _ in $(seq 6); do sleep 1; echo "yes"; done
+    echo "quit"
+  } | bluetoothctl >/dev/null 2>&1
   kill "$scan" 2>/dev/null
   printf 'Waiting for the controller'
   for _ in $(seq 20); do gamepad_for "$mac" && break; printf '.'; sleep 1; done

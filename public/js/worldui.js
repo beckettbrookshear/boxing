@@ -3,14 +3,33 @@
 // "press Y" prompt for the jet and landmarks, the jet's flight readouts,
 // floating damage numbers, banners and sounds, and the pause menu.
 import { Menu, esc } from './ui.js';
-import { GEAR, LANDMARKS, BADGES, ISLANDS, LAKES, TROPHY_KINDS, MELEE, RANGED, CAMP_IDS, WORLD_R, coastR, groundAt } from './game/world.js';
+import { offers, trade, traderTitle, traderHello, isFriend } from './game/trade.js';
+import { BUILDS, BUILD_IDS, GOODS } from './game/ranch.js';
+import { GEAR, LANDMARKS, BADGES, ISLANDS, LAKES, RIVERS, WILDWOODS, MAZES, wildwoodEdge, TROPHY_KINDS, MELEE, RANGED, CAMP_IDS, WORLD_R, coastR, groundAt } from './game/world.js';
 
 const CSS = `
+#wd-hud .buildtip { position: absolute; left: 50%; bottom: 24%; transform: translateX(-50%); text-align: center; font-size: clamp(14px, 1.6vw, 24px);
+  background: #0009; padding: 0.6vh 1.2vw; border-radius: 10px; white-space: nowrap; }
+#wd-hud .buildtip .bad { color: #ff8a7a; }
+#wd-hud .landtip { position: absolute; left: 50%; bottom: 27%; transform: translateX(-50%); font-size: clamp(13px, 1.3vw, 20px); opacity: 0.85; white-space: nowrap; }
+#wd-trade .panel { min-width: min(620px, 92vw); max-height: 92vh; overflow-y: auto; }
+#wd-trade h2 { margin: 0 0 0.6vh; }
+#wd-trade .says { font-size: clamp(14px, 1.5vw, 22px); color: #ffe9a8; min-height: 1.4em; margin-bottom: 1vh; font-style: italic; }
+#wd-trade .purse { font-size: clamp(14px, 1.5vw, 22px); margin-bottom: 1vh; }
+#wd-trade .menu { gap: 0.6vh; }
+#wd-trade .menu-item { font-size: clamp(13px, 1.45vw, 22px); padding: 0.6vh 1vw; text-align: left; }
+#wd-trade .row { display: flex; justify-content: space-between; align-items: center; gap: 1.5em; }
+#wd-trade .menu-item .cost { white-space: nowrap; color: #ffd23f; }
+#wd-trade .menu-item .cost.get { color: #7cf07c; }
+#wd-trade .menu-item.selected .cost { color: #5a2a00; }
+#wd-trade .menu-item.selected .cost.get { color: #0a5a0a; }
+#wd-trade .row.no { opacity: 0.5; }
+#wd-trade .menu-item small { display: block; font-size: 0.72em; opacity: 0.8; font-weight: 600; }
+#wd-trade .deal { color: #ff7ad0; font-size: 0.75em; margin-left: 0.4em; }
+#wd-trade .tip { margin-top: 1.2vh; font-size: clamp(12px, 1.2vw, 18px); opacity: 0.75; }
 #wd-hud { position: fixed; inset: 0; pointer-events: none; font-weight: 800; text-shadow: 0 2px 0 #000; }
 #wd-hud .top { position: absolute; left: 4%; top: var(--safe-y, 4vh); font-size: clamp(14px, 1.7vw, 26px); }
 #wd-hud .top .place { font-style: italic; font-weight: 900; font-size: clamp(16px, 2vw, 30px); }
-#wd-hud .top .citizen { margin-top: 0.4vh; max-width: 46vw; color: #ffe9a0; text-shadow: 0 2px 0 #000; }
-#wd-hud .top .citizen .task { color: #fff; font-size: 0.9em; }
 #wd-hud .trophies { margin-top: 0.5vh; display: flex; gap: 0.35em; font-size: clamp(18px, 2.4vw, 34px); }
 #wd-hud .trophies span { background: #0008; border: 2px solid #fff3; border-radius: 10px; padding: 0.05em 0.25em; opacity: 0.4; filter: grayscale(1); }
 #wd-hud .trophies span.won { opacity: 1; filter: none; border-color: #ffd23f; box-shadow: 0 0 10px #ffd23f88; }
@@ -77,8 +96,16 @@ export class WorldUI {
     this.pauseEl.id = 'wd-pause';
     this.pauseEl.className = 'screen hidden';
     this.pauseEl.innerHTML = `<div class="panel"><h2>PAUSED</h2><div class="trophy-list"></div><div class="menu"></div></div>`;
+    // The trade window (game/trade.js): what a townsperson sells and buys
+    this.tradeEl = document.createElement('div');
+    this.tradeEl.id = 'wd-trade';
+    this.tradeEl.className = 'screen hidden';
+    this.tradeEl.innerHTML = `<div class="panel"><h2></h2><div class="says"></div><div class="purse"></div><div class="menu"></div>
+      <div class="tip">🎮 A trade · B done &nbsp; ⌨ ↑↓ choose · Enter trade · Esc done · or click</div></div>`;
+    this.tradeMenu = new Menu(this.tradeEl.querySelector('.menu'), [], { onBack: () => this.closeTrade() });
+    this.actions = actions;
     const before = document.getElementById('pad-status');
-    for (const el of [this.hud, this.pauseEl]) document.body.insertBefore(el, before);
+    for (const el of [this.hud, this.pauseEl, this.tradeEl]) document.body.insertBefore(el, before);
     this.pauseMenu = new Menu(this.pauseEl.querySelector('.menu'), [
       { label: 'Resume', action: actions.resume },
       { label: 'Quit to Menu', action: actions.quit },
@@ -87,7 +114,7 @@ export class WorldUI {
   }
 
   show(screen) {
-    this.hud.classList.toggle('hidden', screen !== 'world' && screen !== 'worldPause');
+    this.hud.classList.toggle('hidden', screen !== 'world' && screen !== 'worldPause' && screen !== 'worldTrade');
     if (screen === 'worldPause') {
       this.pauseMenu.index = 0;
       this.pauseMenu.render();
@@ -104,12 +131,12 @@ export class WorldUI {
     this.nums = [];
     this.hud.innerHTML = `
       <div class="top"><div class="place"></div><div class="trophies">${BADGES.map((b) => `<span data-k="${b.kind}" title="${esc(b.goal)}">${b.icon}</span>`).join('')}</div>
-        <div class="stats"></div><div class="citizen hidden"></div><div class="zone hidden"></div><div class="quests"></div></div>
+        <div class="stats"></div><div class="zone hidden"></div><div class="quests"></div></div>
       <div class="boss hidden"><div class="name"></div><div class="bar"><div class="fill"></div></div></div>
       <div class="talk hidden"></div>
       ${world.heroes.map((h, i) => `<div class="player" data-i="${i}">
         <div class="scope hidden"><div class="dot"></div><div class="tip">🎯 Stick aim · A shoot · B close scope</div></div>
-        <div class="warn hidden"></div>
+        <div class="warn hidden"></div><div class="buildtip hidden"></div><div class="landtip hidden"></div>
         <div class="card">${world.heroes.length > 1 ? `<div class="who" style="color:${hex(h.color)}">${h.name}</div>` : ''}<div class="bar hp"><div class="fill"></div></div>
           <div class="gear"><span class="melee"></span><span class="ranged"></span></div>
           <div class="fly hidden"></div><div class="state hidden"></div><div class="down hidden"></div></div>
@@ -135,18 +162,12 @@ export class WorldUI {
     const g = groundAt(h0.inJet ? j0.x : h0.x, h0.inJet ? j0.z : h0.z);
     const px = h0.inJet ? j0.x : h0.x, pz = h0.inJet ? j0.z : h0.z;
     const lake = LAKES.find((l) => Math.hypot(px - l.x, pz - l.z) < l.r);
-    this.set(this.q('.place'), 'place', g.island ? esc(g.island.name) : g.kind === 'sea' ? (lake ? lake.name : 'Over the sea') : 'Countryside');
+    this.set(this.q('.place'), 'place', g.island ? esc(g.island.name) : g.forest ? esc(g.forest.name) : g.maze ? esc(g.maze.name) : g.river ? esc(g.river.name) : g.kind === 'sea' ? (lake ? lake.name : 'Over the sea') : 'Countryside');
     for (const el of this.hud.querySelectorAll('.trophies span')) el.classList.toggle('won', !!w.trophies[el.dataset.k]);
     const freed = CAMP_IDS.filter((c) => w.liberated[c]).length;
     const zones = w.war ? ` &nbsp; ⚔️ Zones ${w.war.securedCount} / ${w.war.zones.length}` : '';
-    // The time of day: a 24-hour clock from the world's 0..1 clock
-    const hours = ((w.clock ?? 0.5) * 24) % 24, hh = Math.floor(hours), mm = Math.floor((hours - hh) * 6) * 10;
-    const tod = `${w.isNight ? '🌙' : '☀️'} ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}${w.isNight ? ' Night' : ''}`;
-    this.set(this.q('.stats'), 'stats', `${tod} &nbsp; 🪙 ${w.gold} &nbsp; 🚩 Camps freed ${freed} / ${CAMP_IDS.length}${zones}${w.carrying ? ' &nbsp; 📦' : ''}${w.warWon ? ' &nbsp; 🎉 War won!' : ''}`);
-    // Peacetime (game/citizen.js): your goal, your jobs, and what to do next
-    const cz = w.citizen, czEl = this.q('.citizen');
-    czEl.classList.toggle('hidden', !(cz && cz.active));
-    if (cz && cz.active) this.set(czEl, 'citizen', `🕊️ ${esc(cz.statusLine)}<div class="task">➡️ ${esc(cz.taskLine)}</div>`);
+    const bag = w.ranch.bagText();
+    this.set(this.q('.stats'), 'stats', `🪙 ${w.gold}${bag ? ` &nbsp; 🧺 ${bag}` : ''} &nbsp; 🚩 Camps freed ${freed} / ${CAMP_IDS.length}${zones}${w.carrying ? ' &nbsp; 📦' : ''}${w.warWon ? ' &nbsp; 🎉 War won!' : ''}`);
     // The battle you're in (or flying over)
     const zn = w.war && w.war.zoneAt(px, pz);
     const zEl = this.q('.zone');
@@ -190,23 +211,32 @@ export class WorldUI {
       this.set($('.melee'), k + 'm', `${m.icon} ${m.name}`);
       this.set($('.ranged'), k + 'r', r ? `${r.icon} ${r.name} ${r.infinite ? '∞' : '×' + h.arrows}` : '🏹 No bow yet');
       const fly = $('.fly'), st = $('.state');
-      const flying = h.inJet && !h.inRocket;
-      fly.classList.toggle('hidden', !flying);
+      fly.classList.toggle('hidden', !h.inJet);
       const bombs = j.craft === 'car' ? '' : ` · 💣 ${j.bombs ?? 8}`;
       const missile = j.craft === 'car' ? '' : j.missileCD > 0 ? ` · 🚀 ${j.missileCD.toFixed(1)}s` : ` · 🚀 ${!j.landed && !j.scope && w.missileTarget(j) ? 'LOCK' : 'READY'}`;
-      if (flying) this.set(fly, k + 'fly', `✈️ Height ${Math.max(0, Math.round(j.agl))} m · Speed ${Math.round(j.speed * 3.6)} km/h · ${j.spool > 0.05 ? '🔥' : '💤'} Engines: Y${bombs}${missile}`);
-      $('.scope').classList.toggle('hidden', !((flying && j.alive && j.scope) || (!h.inJet && h.scope)));
-      st.classList.toggle('hidden', !flying || !j.status);
-      if (flying && j.status) this.set(st, k + 'st', j.status);
+      if (h.inJet) this.set(fly, k + 'fly', `✈️ Height ${Math.max(0, Math.round(j.agl))} m · Speed ${Math.round(j.speed * 3.6)} km/h · ${j.spool > 0.05 ? '🔥' : '💤'} Engines: Y${bombs}${missile}`);
+      $('.scope').classList.toggle('hidden', !((h.inJet && j.alive && j.scope) || (!h.inJet && h.scope)));
+      st.classList.toggle('hidden', !h.inJet || !j.status);
+      if (h.inJet && j.status) this.set(st, k + 'st', j.status);
       const down = $('.down');
       down.classList.toggle('hidden', h.alive);
       if (!h.alive) this.set(down, k + 'down', `Knocked out · back home in ${Math.max(0, 3 - h.deadT).toFixed(1)}s`);
+      // Building on your land (game/ranch.js): what you're placing, and the hint
+      const bt = $('.buildtip'), pl = h.placing, onLand = !h.inJet && !h.inBuilding && h.alive && w.ranch.inLand(h.x, h.z, -2);
+      bt.classList.toggle('hidden', !pl);
+      if (pl) {
+        const d = BUILDS[pl.type];
+        this.set(bt, k + 'bt', `${d.icon} <b>${esc(d.name)}</b>${d.price ? ` · ${d.price} 🪙` : ''} ${pl.ok ? '✅' : `<span class="bad">✖ ${esc(pl.why)}</span>`}<br><small>🎮 A ${d.tool ? 'pick up' : 'place'} · LB/RB turn · B stop · View menu &nbsp; ⌨ click / J · Q/E · K · C</small>`);
+      }
+      const lt = $('.landtip');
+      lt.classList.toggle('hidden', !onLand || !!pl);
+      if (onLand && !pl) this.set(lt, k + 'lt', '🏡 Your land · 🔨 View button / C: build');
       const warn = $('.warn');
-      warn.classList.toggle('hidden', !flying || !j.warn);
-      if (flying && j.warn) this.set(warn, k + 'warn', j.warn);
+      warn.classList.toggle('hidden', !h.inJet || !j.warn);
+      if (h.inJet && j.warn) this.set(warn, k + 'warn', j.warn);
       // "Press Y" prompt
       const pr = $('.prompt');
-      const use = h.alive && (!h.inJet || h.inRocket) ? h.use : null;
+      const use = h.alive && !h.inJet ? h.use : null;
       const p = use && sc.project({ x: use.x, y: 4.5, z: use.z }, view);
       pr.classList.toggle('hidden', !use || p.behind);
       if (use && !p.behind) {
@@ -217,13 +247,12 @@ export class WorldUI {
       }
     });
     const h = h0;
-    this.set(this.q('.help'), 'help', (w.heroes.length > 1
-      ? '🎮 On foot: A attack · X shoot · B roll · Y use · Aircraft: A guns · X bomb · B scope · RS missile · ⌨ Missile U, or V / Enter on split keyboard'
-      : h.inRocket ? '🚀 Rocket interior: move with the stick / WASD · Y climb, exit, or take the controls'
+    this.set(this.q('.help'), 'help', w.heroes.length > 1
+      ? '🎮 On foot: left stick walk · right stick look · A attack · X shoot · B roll · Y use · Aircraft: A guns · X bomb · B scope · RS missile · ⌨ Missile U, or V / Enter on split keyboard'
       : h.tower ? '🎯 Sniper tower: stick aim · A shoot · Y / B climb down · ⌨ WASD · J · I'
       : h.inJet
         ? `🎮 Stick steer (up = climb) · A guns · X bomb · B scope${w.jets[0].craft === 'car' ? '' : ' · RS missile'} · LB/RB stop & hover · LT/RT boost · Y engines (landed: get out) · ⌨ WASD · J · L · K${w.jets[0].craft === 'car' ? '' : ' · U'} · Q/E · Space · I`
-        : `🎮 A punch / swing · X ${h.ranged === 'rifle' ? 'rifle' : h.ranged === 'sniper' ? 'sniper' : h.ranged === 'pistol' ? 'pistol' : 'bow'} · B roll · Y talk / use · ⌨ WASD · J · L · K · I`) + (w.heroes.length > 1 ? ' · P1 C / View, P2 N / View: switch perspective' : ' · C / View: switch perspective'));
+        : `🎮 Left stick walk · right stick look · A punch / swing · X ${h.ranged === 'rifle' ? 'rifle' : h.ranged === 'sniper' ? 'sniper' : h.ranged === 'pistol' ? 'pistol' : 'bow'} · B roll · Y use · ⌨ WASD · mouse / arrows look · click · right-click · K · I`);
 
     this.drawMap();
 
@@ -242,7 +271,8 @@ export class WorldUI {
   // North-up map of the whole world: islands, landmarks (gold once won), the
   // jet and you.
   drawMap() {
-    const c = this.map, w = this.world, S = 240, k = (S / 2 - 8) / (WORLD_R * 0.72);
+    // (out far enough to show the offshore islands)
+    const c = this.map, w = this.world, S = 240, k = (S / 2 - 8) / (WORLD_R * 0.88);
     const X = (x) => S / 2 + x * k, Z = (z) => S / 2 + z * k;
     c.clearRect(0, 0, S, S);
     // The continent, its lakes, and the islands in them
@@ -252,6 +282,27 @@ export class WorldUI {
     c.fill();
     c.fillStyle = '#2a78b0';
     for (const l of LAKES) { c.beginPath(); c.arc(X(l.x), Z(l.z), l.r * k, 0, 7); c.fill(); }
+    // Rivers, with their bridges, and the Wildwoods (with their clearings)
+    c.strokeStyle = '#2a78b0'; c.lineCap = 'round'; c.lineJoin = 'round';
+    for (const rv of RIVERS) { c.lineWidth = Math.max(2, rv.w * k); c.beginPath(); for (const p of rv.pts) c.lineTo(X(p.x), Z(p.z)); c.stroke(); }
+    c.fillStyle = '#c89a62';
+    for (const rv of RIVERS) for (const b of rv.bridges) c.fillRect(X(b.x) - 2, Z(b.z) - 2, 4, 4);
+    // Maze forests: a darker green patch with a little winding-path squiggle
+    for (const m of MAZES) {
+      c.fillStyle = '#2f6e2a'; c.beginPath();
+      for (let i = 0; i <= 36; i++) { const a = (i / 36) * Math.PI * 2, r = m.edge(m.x + Math.cos(a), m.z + Math.sin(a)); c.lineTo(X(m.x + Math.cos(a) * r), Z(m.z + Math.sin(a) * r)); }
+      c.fill();
+      c.strokeStyle = '#c89a62'; c.lineWidth = 1.5; c.beginPath();
+      const s = m.r * k * 0.5;
+      c.moveTo(X(m.x) - s, Z(m.z) - s * 0.5); c.lineTo(X(m.x) + s * 0.5, Z(m.z) - s * 0.5); c.lineTo(X(m.x) + s * 0.5, Z(m.z)); c.lineTo(X(m.x) - s * 0.5, Z(m.z)); c.lineTo(X(m.x) - s * 0.5, Z(m.z) + s * 0.5); c.lineTo(X(m.x) + s, Z(m.z) + s * 0.5);
+      c.stroke();
+    }
+    for (const f of WILDWOODS) {
+      c.fillStyle = '#1f5a24'; c.beginPath();
+      for (let i = 0; i <= 36; i++) { const a = (i / 36) * Math.PI * 2, r = wildwoodEdge(f, f.x + Math.cos(a), f.z + Math.sin(a)); c.lineTo(X(f.x + Math.cos(a) * r), Z(f.z + Math.sin(a) * r)); }
+      c.fill();
+      c.fillStyle = '#7ac24a'; c.beginPath(); c.arc(X(f.x), Z(f.z), 2, 0, 7); c.fill();
+    }
     for (const is of ISLANDS) {
       if (!is.island) continue;
       c.fillStyle = '#e8d49a'; c.beginPath(); c.arc(X(is.x), Z(is.z), Math.max(3, is.r * k), 0, 7); c.fill();
@@ -301,6 +352,68 @@ export class WorldUI {
   }
 
   // Show what someone said in the talk box for a few seconds
+  // ---------------------------------------------------------------- building
+  // The build menu (in the trade window): pick something, then place it on your land
+  openBuild(hero) {
+    this.trading = { build: true, hero };
+    this.tradeEl.querySelector('h2').textContent = '🔨 Build on your land';
+    const w = this.world, r = w.ranch;
+    this.tradeEl.querySelector('.says').textContent = 'Build anything: a ranch, a farm, a blacksmith\'s... Sell what you make in town!';
+    this.tradeEl.querySelector('.purse').innerHTML = `🪙 <b>${w.gold}</b> gold${r.bagText() ? ` &nbsp; 🧺 ${r.bagText()}` : ''} &nbsp; 🏗️ ${r.things.length} built · 🐾 ${r.animals.length} animals`;
+    const makes = (d) => (d.makes ? ` → ${GOODS[d.makes].icon}` : '');
+    this.tradeMenu.items = [
+      ...BUILD_IDS.map((id) => {
+        const d = BUILDS[id], ok = d.tool || w.gold >= d.price;
+        const needs = d.needs ? Object.entries(d.needs).map(([g, n]) => `${n > 1 ? n : ''}${GOODS[g].icon}`).join(' + ') + ' → ' : '';
+        return {
+          label: () => `<span class="row${ok ? '' : ' no'}"><span>${d.icon} ${esc(d.name)}${makes(d)}<small>${needs ? esc(needs) : ''}${esc(d.desc)}</small></span>${d.price ? `<span class="cost">${d.price} 🪙</span>` : ''}</span>`,
+          action: () => { r.startPlacing(hero, id); this.closeTrade(true); },
+        };
+      }),
+      { label: '👋 Done', action: () => this.closeTrade(true) },
+    ];
+    this.tradeMenu.index = Math.min(this.tradeMenu.index, this.tradeMenu.items.length - 1);
+    this.tradeMenu.render();
+  }
+
+  // ---------------------------------------------------------------- trading
+  openTrade(npc, hero) {
+    this.trading = { npc, hero };
+    this.tradeEl.querySelector('h2').textContent = traderTitle(npc);
+    this.tradeMenu.index = 0;
+    this.refreshTrade(traderHello(this.world, npc));
+  }
+
+  refreshTrade(says) {
+    const { npc, hero } = this.trading, w = this.world;
+    if (says != null) this.tradeEl.querySelector('.says').textContent = `“${says}”`;
+    const friend = isFriend(w, npc.town);
+    this.tradeEl.querySelector('.purse').innerHTML = `🪙 <b>${w.gold}</b> gold &nbsp; ❤️ ${Math.ceil(hero.hp)}/${hero.maxHp} &nbsp; ➶ ${hero.arrows}${friend ? ' &nbsp; <span style="color:#7cf07c">🤝 friend of the town: 20% off</span>' : ''}`;
+    const rows = offers(w, hero, npc);
+    const cost = (r) => (r.cost < 0 ? `<span class="cost get">+${-r.cost} 🪙</span>` : `<span class="cost">${r.cost} 🪙</span>`);
+    this.tradeMenu.items = [
+      ...rows.map((r) => ({
+        label: () => `<span class="row${r.ok ? '' : ' no'}"><span>${esc(r.label)}${r.deal ? '<span class="deal">★ deal of the day</span>' : ''}<small>${esc(r.ok ? r.desc : r.why)}</small></span>${cost(r)}</span>`,
+        action: () => {
+          const reply = trade(w, hero, npc, r);
+          if (this.sound.ok) this.sound.tone(r.ok ? { freq: 700, endFreq: 1100, dur: 0.12, gain: 0.08 } : { freq: 220, endFreq: 160, dur: 0.12, gain: 0.06 });
+          this.refreshTrade(reply);
+        },
+      })),
+      { label: '👋 Done', action: () => this.closeTrade() },
+    ];
+    this.tradeMenu.index = Math.min(this.tradeMenu.index, this.tradeMenu.items.length - 1);
+    this.tradeMenu.render();
+  }
+
+  closeTrade() {
+    if (!this.trading) return;
+    const { npc } = this.trading;
+    this.trading = null;
+    if (npc) this.say(npc.name, 'Come back any time!');
+    this.actions.closeTrade();
+  }
+
   say(name, text) {
     const el = this.q('.talk');
     el.innerHTML = `<b>${esc(name)}</b>${esc(text)}`;
@@ -334,12 +447,11 @@ export class WorldUI {
       case 'heroHit': this.number(e.at, '-' + e.dmg, 'hurt', 3.8, e.hero.index); if (ok) sound.punch(0.7); input.rumble(0.6, 0.6, 140, e.hero.slot); break;
       case 'kill': if (ok) sound.tone({ freq: 220, endFreq: 90, dur: 0.18, gain: 0.08, type: 'square' }); break;
       case 'roll': if (ok) sound.whoosh(); break;
-      case 'nope': ui.popup(e.why === 'bow' ? 'NO BOW YET: FIND A CHEST!' : e.why === 'bombs' ? 'NO BOMBS: LAND TO RELOAD' : e.why === 'sleepDanger' ? 'YOU CAN\'T SLEEP: MONSTERS NEARBY!' : e.why === 'hatch' ? 'LAND BEFORE OPENING THE HATCH' : 'NO ARROWS!', side, 'counter'); break;
-      case 'slept':
-        if (e.night) ui.flash('☀️ GOOD MORNING', 'You slept through the night. Everyone is fully healed.', 2400);
-        else ui.popup('🛏️ RESTED: +HEALTH', side);
-        if (ok) sound.tone({ freq: 392, endFreq: 784, dur: 0.8, gain: 0.07, type: 'sine' });
-        break;
+      case 'build': ui.popup(`${e.def.icon} ${e.def.name.toUpperCase()}!`, side); if (ok) sound.tone({ freq: 300, endFreq: 520, dur: 0.12, gain: 0.1, type: 'triangle' }); break;
+      case 'unbuild': ui.popup(`🧹 PICKED UP · +${e.gold} 🪙`, side); break;
+      case 'harvest': ui.popup(`+${e.n} ${e.good.icon} ${(e.n === 1 ? e.good.one : e.good.name).toUpperCase()}`, side); if (ok) sound.tone({ freq: 660, endFreq: 990, dur: 0.1, gain: 0.08 }); break;
+      case 'nope': if (e.why === 'build') { ui.popup(e.text.toUpperCase(), side, 'counter'); break; }
+        ui.popup(e.why === 'bow' ? 'NO BOW YET: FIND A CHEST!' : e.why === 'bombs' ? 'NO BOMBS: LAND TO RELOAD' : 'NO ARROWS!', side, 'counter'); break;
       case 'bombDrop': if (ok) sound.tone({ freq: 900, endFreq: 200, dur: 0.6, gain: 0.06, type: 'sine' }); break;
       case 'missile':
         if (ok) sound.whoosh();
@@ -378,7 +490,7 @@ export class WorldUI {
         break;
       case 'chest': {
         const g = GEAR[e.gear];
-        ui.popup(e.gear === 'arrows' ? '+20 ARROWS!' : `${g.icon} ${g.name.toUpperCase()}!`, side);
+        ui.popup(!e.gear ? `🪙 +${e.gold} GOLD! TREASURE!` : e.gear === 'arrows' ? '+20 ARROWS!' : `${g.icon} ${g.name.toUpperCase()}!`, side);
         if (ok) sound.powerReady();
         break;
       }
@@ -386,6 +498,7 @@ export class WorldUI {
         if (ok) sound.tone({ freq: 600, endFreq: 900, dur: 0.1, gain: 0.08 });
         ui.popup(e.item.type === 'food' ? '+ HEALTH' : e.item.type === 'parcel' ? `📦 FOUND THE ${e.item.name.toUpperCase()}!` : `+${e.item.n} AMMO`, side);
         break;
+      case 'tradeOpen': break;   // main.js opens the window
       case 'talk': this.say(e.name, e.text); if (ok) sound.tone({ freq: 500, endFreq: 650, dur: 0.08, gain: 0.05 }); break;
       case 'questStart': ui.popup('📜 NEW QUEST', side); break;
       case 'questDone': {
@@ -396,13 +509,6 @@ export class WorldUI {
         if (ok) { sound.bell(1); sound.cheer(1); }
         break;
       }
-      case 'citizenMsg':
-        if (e.big) ui.flash(e.title, e.sub, 3200, 'fight');
-        else { ui.popup(e.title, side); if (e.sub) this.say('', e.sub); }
-        if (ok) sound.tone({ freq: 523, endFreq: 784, dur: 0.35, gain: 0.07, type: 'triangle' });
-        break;
-      case 'nightfall': ui.flash('🌙 NIGHT FALLS', 'More monsters are roaming. Stay close to town!', 2400); if (ok) sound.tone({ freq: 330, endFreq: 165, dur: 1.2, gain: 0.08, type: 'sine' }); break;
-      case 'daybreak': ui.flash('☀️ DAYBREAK', 'The night monsters wander off', 2000); if (ok) sound.tone({ freq: 330, endFreq: 660, dur: 0.9, gain: 0.08, type: 'sine' }); break;
       case 'challenge': ui.flash(`${e.boxing ? '🥊' : '⚔️'} ${e.name.toUpperCase()}`, e.boxing ? 'challenges you to a BOXING match: fists only!' : 'challenges you to a duel!', 2200, 'fight'); if (ok) sound.bell(1); break;
       case 'fistsOnly': ui.popup('🥊 FISTS ONLY! Walk up and punch!', e.hero ? e.hero.index : 0, 'counter'); break;
       case 'champBeaten': ui.popup(`🥊 ${e.name.toUpperCase()} IS DOWN!`, side); if (ok) sound.cheer(1.5); break;
@@ -417,7 +523,7 @@ export class WorldUI {
       case 'blocked': if (ok) sound.block(); break;
       case 'duelWindup': if (ok) sound.whoosh(); break;
       case 'liberated':
-        ui.flash(`🚩 ${e.island.name.toUpperCase()} IS FREE!`, `${e.relic ? `You took their ${e.relic.icon} ${e.relic.name}! ` : ''}${e.count} of ${CAMP_IDS.length} Red Army camps freed`, 3200, 'fight');
+        ui.flash(`🚩 ${e.island.name.toUpperCase()} IS FREE!`, `${e.count} of ${CAMP_IDS.length} Red Army camps freed`, 2800, 'fight');
         if (ok) { sound.bell(2); sound.cheer(2); }
         break;
       case 'warWon':
@@ -446,7 +552,7 @@ export class WorldUI {
         if (ok) { sound.bell(2); sound.cheer(1.5); }
         break;
       }
-      case 'missionLost': ui.flash('NOT THIS TIME', e.camp ? 'The dungeon beat you. Go back down when you\'re ready!' : 'Try again whenever you like', 2400); break;
+      case 'missionLost': ui.flash('NOT THIS TIME', 'Try the landmark again whenever you like', 2200); break;
       case 'allTrophies':
         setTimeout(() => ui.flash('🏆 ALL FOUR TROPHIES! 🏆', 'You conquered the whole world!', 4000, 'fight'), 2800);
         if (ok) setTimeout(() => { sound.bell(3); sound.cheer(3); }, 2800);

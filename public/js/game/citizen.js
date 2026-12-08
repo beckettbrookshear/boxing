@@ -15,7 +15,7 @@
 // counters in updateHero(), and `n.stay` keeps owners at their door.
 // Drawn by render/citizen.js; the HUD line comes from `statusLine` / `taskLine`.
 
-import { ISLANDS, groundAt, LAND_Y } from './world.js';
+import { ISLANDS, groundAt, LAND_Y, ROOFS, CRAFT } from './world.js';
 
 // The camps' new names once the war is over
 export const NEW_CITIES = { farm: 'Liberty Harbor', pinehill: 'Cliffside City', shore: 'Peace City' };
@@ -162,6 +162,20 @@ export class Citizen {
     // parked cars and more people (render/citizen.js draws them).
     this.city = { towers: [], roads: [], lights: [], cars: [] };
     for (const is of ISLANDS.filter((i) => i.town)) this.buildCity(is, k += 20);
+    // Rooftops become places you can land (world.js groundAt asks ROOFS.at):
+    // a grid of 16 m cells lists the buildings over each cell, so it's quick.
+    this.roofGrid = new Map();
+    const key = (cx, cz) => cx * 100003 + cz;
+    for (const t of this.city.towers) {
+      for (let cx = Math.floor((t.x - t.w / 2) / 16); cx <= Math.floor((t.x + t.w / 2) / 16); cx++) {
+        for (let cz = Math.floor((t.z - t.d / 2) / 16); cz <= Math.floor((t.z + t.d / 2) / 16); cz++) {
+          const k2 = key(cx, cz);
+          if (!this.roofGrid.has(k2)) this.roofGrid.set(k2, []);
+          this.roofGrid.get(k2).push(t);
+        }
+      }
+    }
+    ROOFS.at = (x, z) => this.roofAt(x, z);
     // Any Red Army left over goes home
     for (const m of w.mobs) if (m.alive && (m.kind === 'soldier' || m.zone)) m.gone = true;
     w.emit('peace');
@@ -350,6 +364,34 @@ export class Citizen {
     w.emit('citizenMsg', { title: `🛒 ${b.name.toUpperCase()}`, sub: s.kind === 'meal' ? 'Delicious! Full health.' : s.kind === 'gym' ? 'Membership card: +25 max health!' : 'Locked and loaded!', hero: h });
   }
 
+  // The roof of a city building at (x, z), if there is one
+  roofAt(x, z) {
+    const list = this.roofGrid && this.roofGrid.get(Math.floor(x / 16) * 100003 + Math.floor(z / 16));
+    if (!list) return null;
+    for (const t of list) {
+      if (Math.abs(x - t.x) <= t.w / 2 && Math.abs(z - t.z) <= t.d / 2) {
+        return { h: LAND_Y + t.h + 0.5, kind: 'roof', island: this.town(t.town), tower: t };
+      }
+    }
+    return null;
+  }
+
+  // Getting out of a vehicle parked on a rooftop: you step out onto the roof
+  // of that building (the elevator takes you down from there).
+  roofLanding(h, j) {
+    const t = j.roof;
+    if (!t) return false;
+    const lx = Math.max(-t.w / 2 + 0.8, Math.min(t.w / 2 - 0.8, j.x - t.x + 2.2));
+    const lz = Math.max(-t.d / 2 + 0.8, Math.min(t.d / 2 - 0.8, j.z - t.z + 1.2));
+    h.inJet = false;
+    h.inBuilding = { tower: t, floor: t.floors + 1, lx, lz };
+    j.engineOn = false;
+    j.scope = null;
+    this.placeInside(h);
+    this.w.emit('citizenMsg', { title: '🚁 ON THE ROOF', sub: 'Take the 🛗 elevator down, or climb back in to fly off.', hero: h });
+    return true;
+  }
+
   // ---------------------------------------------------------------- inside a building
   floorKind(t, f) {
     if (f === 0) return 'lobby';
@@ -383,7 +425,7 @@ export class Citizen {
   placeInside(h) {
     const b = h.inBuilding, t = b.tower;
     h.x = t.x + b.lx; h.z = t.z + b.lz;
-    h.elev = b.floor * FLOOR_H + (b.floor > t.floors ? 0.5 : 0);
+    h.elev = b.floor > t.floors ? t.h + 0.5 : b.floor * FLOOR_H;     // the roof is on top of the building
   }
 
   leave(h) {
@@ -402,13 +444,13 @@ export class Citizen {
     const b = h.inBuilding, t = b.tower, w = this.w;
     h.safeT = Math.max(h.safeT, 0.2);                    // nobody can hurt you indoors
     h.calmT = (h.calmT || 0) + dt;
-    const mx = s.moveX || 0, mz = -(s.moveY || 0), mag = Math.hypot(mx, mz);
+    w.lookAround(h, s, dt);                              // first person
+    const { x: mx, z: mz } = w.walkDir(h, s), mag = Math.hypot(mx, mz);
     const ox = b.lx, oz = b.lz;
     if (mag > 0.15) {
-      const k = (mag > 1 ? 1 / mag : 1) * 4.2 * dt;
+      const k = 4.2 * dt;
       b.lx = Math.max(-t.w / 2 + 0.7, Math.min(t.w / 2 - 0.7, b.lx + mx * k));
       b.lz = Math.max(-t.d / 2 + 0.7, Math.min(t.d / 2 - 0.7, b.lz + mz * k));
-      h.face = Math.atan2(mz, mx);
     }
     const moved = Math.hypot(b.lx - ox, b.lz - oz);
     h.moving = moved > 0.002;
@@ -418,11 +460,15 @@ export class Citizen {
     h.use = null;
     const next = b.floor > t.floors ? 0 : b.floor + 1;
     const nextName = next === 0 ? 'the Lobby' : next > t.floors ? 'the Roof' : `Floor ${next}: ${ROOM_NAMES[this.floorKind(t, next)]}`;
+    const j = w.jets[h.index];
+    const parked = kind === 'roof' && j && j.alive && j.landed && j.roof === t && Math.hypot(t.x + b.lx - j.x, t.z + b.lz - j.z) < 3.2;
     if (near(sp.elevator)) h.use = { kind: 'inside', act: 'elevator', x: h.x, z: h.z, label: `🛗 Elevator → ${nextName}` };
+    else if (parked) h.use = { kind: 'inside', act: 'board', x: j.x, z: j.z, label: `🚁 Climb in: ${CRAFT[j.craft] ? CRAFT[j.craft].label : 'your vehicle'}` };
     else if (b.floor === 0 && near(sp.exit, 1.6)) h.use = { kind: 'inside', act: 'exit', x: h.x, z: h.z, label: '🚪 Go back outside' };
     else if (kind === 'apartment' && near(sp.bed, 1.6)) h.use = { kind: 'inside', act: 'sleep', x: h.x, z: h.z, label: w.isNight || w.sunHeight < 0.12 ? '🛏️ Sleep until morning' : '🛏️ Rest in bed' };
     if (!s.upper || !h.use) return;
     if (h.use.act === 'exit') { this.leave(h); return; }
+    if (h.use.act === 'board') { h.inBuilding = null; h.elev = 0; w.board(); return; }
     if (h.use.act === 'sleep') { w.sleep(h); return; }
     if (h.use.act === 'elevator') {
       b.floor = next;

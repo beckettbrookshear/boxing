@@ -12,13 +12,15 @@ import { SkyScene } from './sky.js';
 import { CRAFTS } from '../game/air.js';
 import { WarZoneArt } from './warzones.js';
 import { CitizenArt } from './citizen.js';
-import { ISLANDS, LANDMARKS, TREES, HOUSES, WELLS, LAKES, HOME, LAND_Y, CONTINENT_R, CAMP_DUNGEONS, campDoor, coastR, insideHome, forwardOf, groundAt } from '../game/world.js';
+import { RanchArt } from './ranch.js';
+import { ISLANDS, LANDMARKS, TREES, HOUSES, WELLS, LAKES, RIVERS, WILDWOODS, MAZES, mazeAt,HOME, LAND_Y, CONTINENT_R, CAMP_DUNGEONS, campDoor, coastR, insideHome, forwardOf, groundAt } from '../game/world.js';
 import { LEVELS } from '../game/dungeon.js';
+import { Sky, Environment, PALETTE, waterNormalTexture, waterMaterial, treeGeometries, hillGeometry, smoothHumanoid, smoothEyes, firstPersonArms, GEAR as LOOK } from './cozy.js';
 
 const v = (x, y, z) => new THREE.Vector3(x, y, z);
 const rand = (a, b) => a + Math.random() * (b - a);
-const SKY = 0x8ec4f0;
-const NIGHT_SKY = 0x0c1430, DUSK_SKY = 0xf09a60;   // night, and the orange of sunrise / sunset
+const SKY = 0x9cdcff;
+const NIGHT_SKY = 0x1a2458, DUSK_SKY = 0xffa070;   // night, and the orange of sunrise / sunset
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 function canvasTexture(w, h, draw) {
@@ -41,7 +43,7 @@ export class WorldScene {
     this.scene.fog = new THREE.Fog(SKY, 220, 760);
     // One camera per player: with 2 players the screen splits left / right.
     this.views = world.heroes.map((hero) => ({
-      hero, camera: new THREE.PerspectiveCamera(50, 1, 0.3, 1500),
+      hero, camera: new THREE.PerspectiveCamera(50, 1, 0.12, 1500),
       camPos: v(hero.x, 14, hero.z + 16), camLook: v(hero.x, 2, hero.z), shake: 0, rect: { x: 0, y: 0, w: 1, h: 1 },
     }));
     this.camera = this.views[0].camera;
@@ -57,9 +59,16 @@ export class WorldScene {
     this.sky = Object.create(SkyScene.prototype);
     this.sky.scene = this.scene;
 
+    // The cozy cartoon look (render/cozy.js). Neutral tone mapping keeps the
+    // bright colors bright (the other games keep their own; see dispose).
+    this.aniso = Math.min(4, this.gl.capabilities.getMaxAnisotropy());
+    this.oldToneMapping = this.gl.toneMapping;
+    this.gl.toneMapping = THREE.NeutralToneMapping;
     this.buildLight();
     this.buildSea();
     this.buildIslands();
+    this.buildRivers();
+    this.buildWildwoods();
     this.buildTrees();
     this.buildWasteland();
     this.setPeace(!!world.warWon);
@@ -81,6 +90,7 @@ export class WorldScene {
     this.planeCraft = CRAFTS.plane;
     this.warArt = world.war ? new WarZoneArt(this) : null;
     this.citizenArt = world.citizen ? new CitizenArt(this) : null;   // peacetime (render/citizen.js)
+    this.ranchArt = world.ranch && !world.demo ? new RanchArt(this) : null;   // your land (render/ranch.js)
     this.bombMeshes = new Map();
     this.bombGeo = new THREE.CapsuleGeometry(0.25, 0.8, 4, 8).rotateX(Math.PI / 2);
     this.bombMat = new THREE.MeshStandardMaterial({ color: 0x3a3a3a, roughness: 0.5, metalness: 0.4 });
@@ -99,6 +109,8 @@ export class WorldScene {
   }
 
   dispose() {
+    if (this.env) this.env.dispose();
+    if (this.oldToneMapping != null) this.gl.toneMapping = this.oldToneMapping;
     this.scene.traverse((o) => {
       if (o.geometry) o.geometry.dispose();
       const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
@@ -120,23 +132,21 @@ export class WorldScene {
     sun.shadow.normalBias = 0.04;
     s.add(sun, sun.target);
     this.sun = sun;
+    this.sunDir = new THREE.Vector3(0, 1, 0);
+    // The sky dome (follows the camera) and the light it gives the world
+    this.skyDome = new Sky(1200);
+    s.add(this.skyDome.mesh);
+    this.env = new Environment(this.gl, this.skyDome);
+    this.envT = 0;
   }
 
   buildSea() {
-    const tex = canvasTexture(256, 256, (g) => {
-      g.fillStyle = '#2a78b0';
-      g.fillRect(0, 0, 256, 256);
-      for (let i = 0; i < 300; i++) {
-        g.fillStyle = Math.random() < 0.5 ? '#3a8cc4' : '#246aa0';
-        g.globalAlpha = 0.4;
-        g.fillRect(Math.random() * 256, Math.random() * 256, 20 + Math.random() * 30, 2);
-      }
-    });
-    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(200, 200);
+    // Bright turquoise water with gentle drifting ripples
+    const tex = waterNormalTexture(this.aniso);
+    tex.repeat.set(9000 / 14, 9000 / 14);
     this.seaTex = tex;
-    const sea = new THREE.Mesh(new THREE.PlaneGeometry(9000, 9000).rotateX(-Math.PI / 2),
-      new THREE.MeshStandardMaterial({ map: tex, roughness: 0.35, metalness: 0.1 }));
+    this.waterTex = [tex];
+    const sea = new THREE.Mesh(new THREE.PlaneGeometry(9000, 9000).rotateX(-Math.PI / 2), waterMaterial(tex, PALETTE.water));
     sea.receiveShadow = true;
     this.scene.add(sea);
   }
@@ -145,26 +155,9 @@ export class WorldScene {
   // shores, the islands in the lakes, hills, dirt town squares and camp ground.
   buildIslands() {
     const s = this.scene;
-    const tile = (base, dots, n = 64) => {
-      const t = canvasTexture(n, n, (g) => {
-        g.fillStyle = base; g.fillRect(0, 0, n, n);
-        for (let i = 0; i < n * 4; i++) { g.fillStyle = dots[i % dots.length]; g.fillRect(Math.floor(Math.random() * n), Math.floor(Math.random() * n), 2, 2 + (i % 3)); }
-      });
-      t.wrapS = t.wrapT = THREE.RepeatWrapping;
-      t.magFilter = THREE.NearestFilter;
-      return t;
-    };
-    // UVs of the flat shapes below are in meters, so repeat = 1 / tile size
-    const grassTex = tile('#5a9a42', ['#4e8c3a', '#68a84c', '#5fa046', '#76b456', '#4a8236', '#f0e060']);
-    grassTex.repeat.set(1 / 6, 1 / 6);
-    const sandTex = tile('#e8d49a', ['#dcc88c', '#f0dca8', '#d8c080']);
-    sandTex.repeat.set(1 / 6, 1 / 6);
-    const dirtTex = tile('#9a7a52', ['#8a6a44', '#a88a60', '#7a5a3a']);
-    dirtTex.repeat.set(1 / 5, 1 / 5);
-    const grass = new THREE.MeshStandardMaterial({ map: grassTex, roughness: 1 });
-    const sand = new THREE.MeshStandardMaterial({ map: sandTex, roughness: 1 });
-    const dirt = new THREE.MeshStandardMaterial({ map: dirtTex, roughness: 1 });
-    const water = new THREE.MeshStandardMaterial({ map: this.seaTex, color: 0x9ad0ff, roughness: 0.25, metalness: 0.1 });
+    // Plain bright colors, no textures (render/cozy.js PALETTE)
+    const matte = (color) => new THREE.MeshStandardMaterial({ color, roughness: 1, metalness: 0 });
+    const grass = matte(PALETTE.grass), sand = matte(PALETTE.sand), dirt = matte(PALETTE.dirt);
     const flat = (shape, mat, y) => {
       const m = new THREE.Mesh(new THREE.ShapeGeometry(shape, 1).rotateX(-Math.PI / 2), mat);
       m.position.y = y;
@@ -184,20 +177,26 @@ export class WorldScene {
     // The ground: one even grid of 20 m tiles (big shapes with long thin
     // triangles don't draw reliably). Land is flat at LAND_Y; past the coast
     // the grid slopes down under the sea. Sand along the coast, grass inland
-    // (vertex colors tint one grass texture).
+    // (vertex colors; the material itself is white).
     const size = (CONTINENT_R + 200) * 2, seg = 170;
     const gg = new THREE.PlaneGeometry(size, size, seg, seg).rotateX(-Math.PI / 2);
     const gp = gg.attributes.position, colors = new Float32Array(gp.count * 3);
-    const sandC = new THREE.Color(1.35, 1.2, 0.85), grassC = new THREE.Color(1, 1, 1);
-    // At war the land is churned earth (the grass texture tinted brown), with
-    // dark scorched patches; home and the towns keep a little green.
+    const sandC = new THREE.Color(PALETTE.sand), grassC = new THREE.Color(PALETTE.grass);
+    const lightC = new THREE.Color(PALETTE.grassLight), darkC = new THREE.Color(PALETTE.grassDark);
+    // At war the land is churned brown earth with dark scorched patches; home
+    // and the towns keep a little green.
     const warColors = new Float32Array(gp.count * 3), tmp = new THREE.Color();
-    const mudC = new THREE.Color(1.34, 0.64, 0.86), scorchC = new THREE.Color(0.62, 0.36, 0.5), ashC = new THREE.Color(1.5, 0.95, 1.25);
+    const mudC = new THREE.Color(PALETTE.mud), scorchC = new THREE.Color(PALETTE.scorch), ashC = new THREE.Color(PALETTE.ash);
     for (let k = 0; k < gp.count; k++) {
       const x = gp.getX(k), z = gp.getZ(k), d = Math.hypot(x, z), coast = coastR(x, z);
       gp.setY(k, d < coast ? LAND_Y : Math.max(-3, LAND_Y - (d - coast) * 0.25));
-      const c = d > coast - 18 ? sandC : grassC;
-      colors[k * 3] = c.r; colors[k * 3 + 1] = c.g; colors[k * 3 + 2] = c.b;
+      // Big soft patches of lighter and darker grass, so it isn't one flat green
+      if (d > coast - 18) tmp.copy(sandC);
+      else {
+        const n = Math.sin(x * 0.013 + Math.sin(z * 0.009) * 2.3) * Math.cos(z * 0.011 - Math.sin(x * 0.007) * 1.7);
+        tmp.copy(grassC).lerp(n > 0 ? lightC : darkC, Math.min(1, Math.abs(n) * 1.3));
+      }
+      colors[k * 3] = tmp.r; colors[k * 3 + 1] = tmp.g; colors[k * 3 + 2] = tmp.b;
       if (d > coast - 18) tmp.copy(sandC).lerp(mudC, 0.35);
       else {
         // Patchy: blotches of scorch and ash over the mud (a cheap fixed noise)
@@ -210,11 +209,9 @@ export class WorldScene {
     gg.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     this.groundColors = { peace: colors.slice(), war: warColors };
     this.groundGeo = gg;
-    // UVs in meters, so the grass texture keeps its size
-    const uv = gg.attributes.uv;
-    for (let k = 0; k < uv.count; k++) uv.setXY(k, gp.getX(k), -gp.getZ(k));
+    gg.deleteAttribute('uv');
     gg.computeVertexNormals();
-    const groundMat = new THREE.MeshStandardMaterial({ map: grassTex, vertexColors: true, roughness: 1 });
+    const groundMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
     const ground = new THREE.Mesh(gg, groundMat);
     ground.receiveShadow = true;
     s.add(ground);
@@ -223,18 +220,24 @@ export class WorldScene {
       const shore = new THREE.Mesh(new THREE.CircleGeometry(l.r + 6, 64).rotateX(-Math.PI / 2), sand);
       shore.position.set(l.x, LAND_Y + 0.02, l.z);
       shore.receiveShadow = true;
-      const lake = new THREE.Mesh(new THREE.CircleGeometry(l.r, 64).rotateX(-Math.PI / 2), water);
+      const lt = this.seaTex.clone();
+      lt.repeat.set(l.r * 2 / 14, l.r * 2 / 14);
+      this.waterTex.push(lt);
+      const lake = new THREE.Mesh(new THREE.CircleGeometry(l.r, 64).rotateX(-Math.PI / 2), waterMaterial(lt, PALETTE.lake));
       lake.position.set(l.x, LAND_Y + 0.05, l.z);
       s.add(shore, lake);
     }
-    const hillMat = new THREE.MeshStandardMaterial({ color: 0x4a8a3a, roughness: 1, flatShading: true });
+    // Hills: grassy or rocky, low-poly and faceted (shaped like the game's cones)
+    const hillMat = matte(PALETTE.grass);
     this.hillMat = hillMat;
-    const rock = new THREE.MeshStandardMaterial({ color: 0x8a8478, roughness: 1, flatShading: true });
+    const rock = matte(PALETTE.rock);
     for (const [i, is] of ISLANDS.entries()) {
       if (is.island) {
-        // Islands sit in a lake: a sandy beach with grass on top
-        const beach = new THREE.Mesh(new THREE.CylinderGeometry(is.r, is.r + 2, 0.3, 48), sand);
-        beach.position.set(is.x, LAND_Y + 0.08, is.z);
+        // Islands sit in a lake (or out at sea, rising from the sea floor): a
+        // sandy beach with grass on top
+        const tall = is.offshore ? LAND_Y + 4 : 0.3;
+        const beach = new THREE.Mesh(new THREE.CylinderGeometry(is.r, is.r + (is.offshore ? 9 : 2), tall, 48), sand);
+        beach.position.set(is.x, LAND_Y + 0.23 - tall / 2, is.z);
         const lawn = new THREE.Mesh(new THREE.CylinderGeometry(is.r - 4, is.r - 4, 0.1, 48), is.id === 'beach' ? sand : grass);
         lawn.position.set(is.x, LAND_Y + 0.26, is.z);
         beach.receiveShadow = lawn.receiveShadow = true;
@@ -248,7 +251,7 @@ export class WorldScene {
         s.add(ground);
       }
       for (const h of is.hills) {
-        const hill = new THREE.Mesh(new THREE.ConeGeometry(h.r, h.h, 9), i % 2 ? rock : hillMat);
+        const hill = new THREE.Mesh(hillGeometry(h.r, h.h, i + h.r), i % 2 ? rock : hillMat);
         hill.position.set(h.x, LAND_Y + h.h / 2, h.z);
         hill.castShadow = hill.receiveShadow = true;
         s.add(hill);
@@ -314,33 +317,143 @@ export class WorldScene {
     this.scene.add(grp);
   }
 
+  // Rivers: a ribbon of water between sandy banks, from a lake to the sea, and
+  // their wooden bridges (game/world.js RIVERS).
+  buildRivers() {
+    const sand = new THREE.MeshStandardMaterial({ color: PALETTE.sand, roughness: 1, metalness: 0 });
+    const ribbon = (pts, w, y, uvScale) => {
+      const pos = [], uv = [], idx = [];
+      let s = 0;
+      pts.forEach((p, k) => {
+        const a = pts[Math.max(0, k - 1)], b = pts[Math.min(pts.length - 1, k + 1)];
+        const tl = Math.hypot(b.x - a.x, b.z - a.z) || 1, nx = -(b.z - a.z) / tl, nz = (b.x - a.x) / tl;
+        if (k) s += Math.hypot(p.x - pts[k - 1].x, p.z - pts[k - 1].z);
+        pos.push(p.x + nx * w / 2, y, p.z + nz * w / 2, p.x - nx * w / 2, y, p.z - nz * w / 2);
+        uv.push(0, s / uvScale, w / uvScale, s / uvScale);
+        if (k) { const i = k * 2; idx.push(i - 2, i, i - 1, i - 1, i, i + 1); }
+      });
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      g.setIndex(idx);
+      g.computeVertexNormals();
+      return g;
+    };
+    const wood = new THREE.MeshStandardMaterial({ color: 0x9a6438, roughness: 1 }), dark = new THREE.MeshStandardMaterial({ color: 0x6a4428, roughness: 1 });
+    for (const rv of RIVERS) {
+      const bank = new THREE.Mesh(ribbon(rv.pts, rv.w + 9, LAND_Y + 0.02, 14), sand);
+      const lt = this.seaTex.clone();
+      lt.repeat.set(1, 1);
+      this.waterTex.push(lt);
+      const water = new THREE.Mesh(ribbon(rv.pts, rv.w, LAND_Y + 0.045, 14), waterMaterial(lt, PALETTE.lake));
+      bank.receiveShadow = water.receiveShadow = true;
+      this.scene.add(bank, water);
+      for (const b of rv.bridges) {
+        // The deck runs across the river (local z), with a rail and posts on each side
+        const g = new THREE.Group();
+        g.position.set(b.x, LAND_Y, b.z);
+        g.rotation.y = Math.atan2(-b.tz, b.tx);
+        WorldScene.box(g, b.w, 0.35, b.len, wood, 0, 0.3, 0);
+        for (let z = -b.len / 2 + 0.5; z < b.len / 2; z += 1.4) WorldScene.box(g, b.w + 0.2, 0.08, 0.25, dark, 0, 0.5, z);
+        for (const x of [-b.w / 2, b.w / 2]) {
+          WorldScene.box(g, 0.15, 0.15, b.len, wood, x, 1.3, 0);
+          for (let z = -b.len / 2; z <= b.len / 2 + 0.01; z += b.len / 6) WorldScene.box(g, 0.25, 1.2, 0.25, dark, x, 0.8, z);
+        }
+        g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+        this.scene.add(g);
+      }
+    }
+  }
+
+  // The Wildwoods: dark forest floor under the trees (drawn in buildTrees) and
+  // a sunny grass clearing in the middle.
+  buildWildwoods() {
+    const floor = new THREE.MeshStandardMaterial({ color: 0x3a6a2c, roughness: 1 });
+    const grass = new THREE.MeshStandardMaterial({ color: PALETTE.grass, roughness: 1 });
+    // Maze forests: forest floor, dirt paths, and bushy undergrowth filling
+    // every wall block (the big trees on top are in TREES)
+    const path = new THREE.MeshStandardMaterial({ color: PALETTE.dirt, roughness: 1 });
+    const bush = new THREE.MeshStandardMaterial({ color: PALETTE.leaf, roughness: 1, flatShading: true });
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), col = new THREE.Color();
+    for (const mz of MAZES) {
+      const sh = new THREE.Shape();
+      for (let k = 0; k <= 96; k++) {
+        const a = (k / 96) * Math.PI * 2, x = mz.x + Math.cos(a), z = mz.z + Math.sin(a), r = mz.edge(x, z) + mz.B * 0.5;
+        if (k) sh.lineTo(Math.cos(a) * r, -Math.sin(a) * r); else sh.moveTo(Math.cos(a) * r, -Math.sin(a) * r);
+      }
+      const m = new THREE.Mesh(new THREE.ShapeGeometry(sh, 2).rotateX(-Math.PI / 2), floor);
+      m.position.set(mz.x, LAND_Y + 0.025, mz.z);
+      m.receiveShadow = true;
+      this.scene.add(m);
+      let nPath = 0, nWall = 0;
+      for (const c of mz.cells) { if (c === 2) nPath++; else if (c === 1) nWall++; }
+      const tiles = new THREE.InstancedMesh(new THREE.PlaneGeometry(mz.B, mz.B).rotateX(-Math.PI / 2), path, nPath);
+      const bushes = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), bush, nWall * 2);
+      tiles.receiveShadow = bushes.receiveShadow = bushes.castShadow = true;
+      let a = 0, b = 0;
+      for (let i = 0; i < mz.N; i++) for (let j = 0; j < mz.N; j++) {
+        const c = mz.cells[i * mz.N + j], x = mz.x0 + i * mz.B, z = mz.z0 + j * mz.B;
+        if (c === 2) { m4.makeTranslation(x, LAND_Y + 0.04, z); tiles.setMatrixAt(a++, m4); }
+        else if (c === 1) {
+          for (let k = 0; k < 2; k++) {
+            const h = Math.sin(i * 12.9898 + j * 78.233 + k * 3.1) * 43758.5453, u = h - Math.floor(h);
+            q.setFromAxisAngle(v(0, 1, 0), u * 6.28);
+            m4.compose(v(x + (k - 0.5) * 2.5 * Math.cos(u * 9), LAND_Y + 1, z + (k - 0.5) * 2.5 * Math.sin(u * 9)), q, v(4.6 + u, 2.4 + u * 0.8, 4.6 + u));
+            bushes.setMatrixAt(b, m4);
+            bushes.setColorAt(b++, col.setRGB(0.6 + u * 0.25, 0.75 + u * 0.2, 0.6 + u * 0.2));
+          }
+        }
+      }
+      this.scene.add(tiles, bushes);
+    }
+    for (const f of WILDWOODS) {
+      const sh = new THREE.Shape();
+      for (let k = 0; k <= 96; k++) {
+        const a = (k / 96) * Math.PI * 2, r = f.r * (1 + 0.14 * Math.sin(3 * a + f.ph) + 0.07 * Math.sin(7 * a + f.ph * 2));
+        if (k) sh.lineTo(Math.cos(a) * r, -Math.sin(a) * r); else sh.moveTo(Math.cos(a) * r, -Math.sin(a) * r);
+      }
+      const m = new THREE.Mesh(new THREE.ShapeGeometry(sh, 2).rotateX(-Math.PI / 2), floor);
+      m.position.set(f.x, LAND_Y + 0.025, f.z);
+      const c = new THREE.Mesh(new THREE.CircleGeometry(f.clearing + 1, 32).rotateX(-Math.PI / 2), grass);
+      c.position.set(f.x, LAND_Y + 0.035, f.z);
+      m.receiveShadow = c.receiveShadow = true;
+      this.scene.add(m, c);
+    }
+  }
+
   buildTrees() {
     const oaks = TREES.filter((t) => t.kind === 'oak'), pines = TREES.filter((t) => t.kind === 'pine');
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6a4424, roughness: 1 });
-    const leafMat = new THREE.MeshStandardMaterial({ color: 0x3e8a36, roughness: 1, flatShading: true });
-    const pineMat = new THREE.MeshStandardMaterial({ color: 0x2a6a3a, roughness: 1, flatShading: true });
+    // Chunky low-poly round trees and stacked-cone pines (render/cozy.js), same layout as before
+    const TG = treeGeometries();
+    const trunkMat = new THREE.MeshStandardMaterial({ color: PALETTE.trunk, roughness: 1 });
+    const leafMat = new THREE.MeshStandardMaterial({ color: PALETTE.leaf, roughness: 1, vertexColors: true });
+    const pineMat = new THREE.MeshStandardMaterial({ color: PALETTE.pine, roughness: 1, vertexColors: true });
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), col = new THREE.Color();
     const inst = (geo, mat, n) => { const m = new THREE.InstancedMesh(geo, mat, n); m.castShadow = m.receiveShadow = true; this.scene.add(m); return m; };
-    const trunks = inst(new THREE.BoxGeometry(0.5, 1, 0.5), trunkMat, TREES.length);
-    TREES.forEach((t, i) => { m4.compose(v(t.x, LAND_Y + t.h * 0.3, t.z), q, v(1, t.h * 0.6, 1)); trunks.setMatrixAt(i, m4); });
-    const leaves = inst(new THREE.BoxGeometry(1, 1, 1), leafMat, oaks.length * 2);
+    const trunks = inst(TG.trunk, trunkMat, TREES.length);
+    // (t.s: a Wildwood tree's extra size, game/world.js TREES)
+    TREES.forEach((t, i) => { const s = t.s || 1; m4.compose(v(t.x, LAND_Y + t.h * 0.3, t.z), q, v(s, t.h * 0.6, s)); trunks.setMatrixAt(i, m4); });
+    const leaves = inst(TG.canopy, leafMat, oaks.length * 2);
     oaks.forEach((t, i) => {
+      const s = t.s || 1;
       q.setFromAxisAngle(v(0, 1, 0), (t.x * 7 + t.z) % 3);
-      m4.compose(v(t.x, LAND_Y + t.h * 0.7, t.z), q, v(2.6, 2, 2.6)); leaves.setMatrixAt(i * 2, m4);
-      m4.compose(v(t.x, LAND_Y + t.h * 0.7 + 1.3, t.z), q, v(1.6, 1.2, 1.6)); leaves.setMatrixAt(i * 2 + 1, m4);
+      m4.compose(v(t.x, LAND_Y + t.h * 0.7, t.z), q, v(2.6 * s, 2 * s, 2.6 * s)); leaves.setMatrixAt(i * 2, m4);
+      m4.compose(v(t.x, LAND_Y + t.h * 0.7 + 1.3 * s, t.z), q, v(1.6 * s, 1.2 * s, 1.6 * s)); leaves.setMatrixAt(i * 2 + 1, m4);
       const k = 0.85 + ((t.x * 13.7 + t.z * 3.1) % 1 + 1) % 1 * 0.3;
       leaves.setColorAt(i * 2, col.setRGB(k, k, k)); leaves.setColorAt(i * 2 + 1, col.setRGB(k, k, k));
     });
     q.identity();
-    const cones = inst(new THREE.ConeGeometry(1, 1, 6), pineMat, pines.length * 2);
+    const cones = inst(TG.pine, pineMat, pines.length * 2);
     pines.forEach((t, i) => {
-      m4.compose(v(t.x, LAND_Y + t.h * 0.55, t.z), q, v(1.7, t.h * 0.55, 1.7)); cones.setMatrixAt(i * 2, m4);
-      m4.compose(v(t.x, LAND_Y + t.h * 0.9, t.z), q, v(1.2, t.h * 0.45, 1.2)); cones.setMatrixAt(i * 2 + 1, m4);
+      const s = t.s || 1;
+      m4.compose(v(t.x, LAND_Y + t.h * 0.55, t.z), q, v(1.7 * s, t.h * 0.55, 1.7 * s)); cones.setMatrixAt(i * 2, m4);
+      m4.compose(v(t.x, LAND_Y + t.h * 0.9, t.z), q, v(1.2 * s, t.h * 0.45, 1.2 * s)); cones.setMatrixAt(i * 2 + 1, m4);
     });
     // At war, trees out in the battlefield are dead: no leaves, a charred trunk
     // and a couple of bare branches. They grow back in peacetime (setPeace).
-    const dead = TREES.map((t) => this.safeGreen(t.x, t.z) < 0.5);
-    const branches = inst(new THREE.BoxGeometry(0.22, 1, 0.22), trunkMat, TREES.length * 2);
+    // The Wildwoods stay green.
+    const dead = TREES.map((t) => !t.wild && this.safeGreen(t.x, t.z) < 0.5);
+    const branches = inst(TG.branch, trunkMat, TREES.length * 2);
     TREES.forEach((t, i) => {
       const a = (t.x * 3.7 + t.z * 1.3) % 6.28;
       for (let b = 0; b < 2; b++) {
@@ -372,7 +485,8 @@ export class WorldScene {
     this.scene.add(group);
     const runways = ISLANDS.filter((is) => is.runway).map((is) => is.runway);
     const ok = (x, z, pad = 3) => {
-      if (Math.hypot(x, z) > coastR(x, z) - 25 || groundAt(x, z).kind !== 'land') return false;
+      const g = groundAt(x, z);
+      if (Math.hypot(x, z) > coastR(x, z) - 25 || g.kind !== 'land' || g.bridge || g.clearing || g.maze || mazeAt(x + 6, z) || mazeAt(x - 6, z) || mazeAt(x, z + 6) || mazeAt(x, z - 6)) return false;
       if (this.safeGreen(x, z) > 0.05) return false;
       if (runways.some((r) => Math.hypot(x - r.x, z - r.z) < r.len / 2 + 15)) return false;
       return !ISLANDS.some((is) => is.hills.some((h) => Math.hypot(x - h.x, z - h.z) < h.r + pad));
@@ -486,7 +600,7 @@ export class WorldScene {
     const ca = this.groundGeo.attributes.color;
     ca.array.set(peace ? this.groundColors.peace : this.groundColors.war);
     ca.needsUpdate = true;
-    this.hillMat.color.setHex(peace ? 0x4a8a3a : 0x6a5a40);
+    this.hillMat.color.setHex(peace ? PALETTE.grass : PALETTE.mud);
     const T = this.trees, col = new THREE.Color(), zero = new THREE.Matrix4().makeScale(0, 0, 0);
     if (!T.index) T.index = new Map(TREES.map((t, i) => [t, i]));
     const deadAt = (t) => !peace && T.dead[T.index.get(t)];
@@ -885,8 +999,10 @@ export class WorldScene {
     const lowerDeck = new THREE.Group(), upperDeck = new THREE.Group(), ladder = new THREE.Group();
     room.add(lowerDeck, upperDeck, ladder);
     let bucket = lowerDeck;
-    const wall = WorldScene.mat(0x687a80), trim = WorldScene.mat(0xd8ad68);
-    const cutawayWall = new THREE.MeshStandardMaterial({ color: 0x82999b, roughness: 0.72, transparent: true, opacity: 0.24, depthWrite: false, side: THREE.DoubleSide });
+    // Walls like the city apartments (render/citizen.js): cream, with a strip of
+    // windows, and the camera-side wall (+x) low so you can see in.
+    const wall = WorldScene.mat(0xe8dcc8), trim = WorldScene.mat(0xd8ad68);
+    const windowMat = WorldScene.mat(0x9fd8ff, { emissive: 0x203040, metalness: 0.3, roughness: 0.2 });
     const floor = WorldScene.mat(0x68452e), cushion = WorldScene.mat(0xc78652);
     const upholstery = WorldScene.mat(0x9a5837), panel = WorldScene.mat(0x28383d);
     const upperFloor = new THREE.MeshStandardMaterial({ color: 0x9fc8c0, roughness: 0.65, transparent: true, opacity: 0.42, depthWrite: false });
@@ -896,14 +1012,18 @@ export class WorldScene {
       bucket = target;
       box(5.1, 0.14, 5.5, mat, 0, y, 0);
       box(0.16, 2.05, 5.5, wall, -2.55, y + 1.08, 0);
-      box(0.16, 2.05, 5.5, cutawayWall, 2.55, y + 1.08, 0);
+      box(0.2, 0.6, 5.5 * 0.8, windowMat, -2.55, y + 1.2, 0);              // window strip
+      box(0.16, 0.7, 5.5, wall, 2.55, y + 0.42, 0);                         // low wall, camera side
       for (const z of [-2.72, 2.72]) {
-        for (const x of [-1.65, 1.65]) box(1.7, 2.05, 0.14, wall, x, y + 1.08, z);
+        for (const x of [-1.65, 1.65]) {
+          box(1.7, 2.05, 0.14, wall, x, y + 1.08, z);
+          box(1.7 * 0.8, 0.6, 0.18, windowMat, x, y + 1.2, z);
+        }
       }
       box(0.12, 0.45, 5.5, trim, -2.55, y + 0.24, 0);
       box(0.12, 0.45, 5.5, trim, 2.55, y + 0.24, 0);
       for (const z of [-2.72, 2.72]) {
-        box(0.12, 0.14, 3.3, trim, 0, y + 2.12, z);
+        box(3.3, 0.14, 0.12, trim, 0, y + 2.12, z);
       }
     };
     deck(-1.0, floor, lowerDeck);
@@ -913,7 +1033,7 @@ export class WorldScene {
       box(0.1, 2.25, 0.1, trim, x, 0.13, 0);
       for (let y = -0.86; y < 1.3; y += 0.36) box(0.56, 0.08, 0.1, trim, 1.55, y, 0);
     }
-    // Furniture is kept along the left wall (-x) and the ends, so the see-through
+    // Furniture is kept along the left wall (-x) and the ends, so the low
     // right wall (the camera side), the ladder (+x) and the walkway stay clear.
     // Lower deck floor top: y -0.93. Upper deck floor top: y 1.27.
     const M = (c, extra) => WorldScene.mat(c, extra);
@@ -924,14 +1044,6 @@ export class WorldScene {
     const screen = new THREE.MeshBasicMaterial({ color: 0x40d0a0 }), screen2 = new THREE.MeshBasicMaterial({ color: 0x4090ff });
     const flame = new THREE.MeshBasicMaterial({ color: 0xff7030 });
     const bulbs = [0xffc76a, 0xff8a7a, 0x8ad0ff, 0xa0ff9a].map((c) => new THREE.MeshBasicMaterial({ color: c }));
-    // A round porthole on the left wall
-    const porthole = (y, z) => {
-      const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.06, 20).rotateZ(Math.PI / 2), trim);
-      rim.position.set(-2.46, y, z);
-      const pane = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.27, 0.07, 20).rotateZ(Math.PI / 2), glass);
-      pane.position.set(-2.45, y, z);
-      bucket.add(rim, pane);
-    };
     // Warm string lights along the top of the left wall
     const stringLights = (y) => {
       box(0.03, 0.03, 5.2, pineDark, -2.42, y, 0);
@@ -957,7 +1069,6 @@ export class WorldScene {
     [0xc04040, 0x4060c0, 0x40a060, 0xe0b040, 0x8a50b0].forEach((c, i) => box(0.24, 0.3 + (i % 2) * 0.06, 0.07, M(c), -2.3, F + 1.64 + (i % 2) * 0.03, -0.95 + i * 0.09));
     box(0.12, 0.14, 0.12, steel, -2.3, F + 1.55, 0.2);
     box(0.16, 0.12, 0.16, glow, -2.3, F + 1.68, 0.2);
-    porthole(F + 1.0, -0.3);
 
     // Kitchenette along the left wall, toward the front: counter, sink,
     // two-burner stove, cupboards above, and a mini fridge at the end.
@@ -1007,7 +1118,6 @@ export class WorldScene {
     bucket.add(hatchWin);
     box(0.08, 0.2, 0.06, trim, 0.38, F + 0.95, -2.6);
     stringLights(F + 2.05);
-    porthole(F + 1.25, -1.75);
     box(0.22, 0.12, 0.22, glow, 0.1, F + 2.05, 0.4);                      // ceiling lamp
 
     // ---- Upper deck: the cockpit
@@ -1024,12 +1134,10 @@ export class WorldScene {
     box(0.72, 0.72, 0.16, upholstery, 0, 1.83, 0.62);
     box(0.62, 0.12, 0.6, cushion, -1.35, 1.42, 1.0);                      // passenger seat
     box(0.62, 0.62, 0.14, upholstery, -1.35, 1.76, 0.72);
-    box(0.95, 0.55, 0.04, M(0xe8d8b0), -2.44, U + 1.1, -0.6);             // a world map on the wall
-    box(0.5, 0.3, 0.042, M(0x6aa060), -2.44, U + 1.15, -0.7);
+    box(0.04, 0.55, 0.95, M(0xe8d8b0), -2.4, U + 1.1, -0.6);             // a world map on the wall
+    box(0.042, 0.3, 0.5, M(0x6aa060), -2.39, U + 1.15, -0.7);
     box(0.7, 0.9, 0.45, pineDark, -2.15, U + 0.45, -2.25);                // storage locker
     box(0.02, 0.8, 0.02, trim, -1.92, U + 0.45, -2.25);
-    porthole(U + 1.1, 0.9);
-    porthole(U + 1.1, -1.6);
     stringLights(U + 2.0);
     room.lowerDeck = lowerDeck;
     room.upperDeck = upperDeck;
@@ -1141,6 +1249,14 @@ export class WorldScene {
 
   // ---------------------------------------------------------------- people and monsters
   // Shared tail for figures built here: shadows, contact shadow, add to the scene
+  // Take a figure out of the scene and free what's its own (shared shapes stay)
+  static dropFigure(scene, fig) {
+    scene.remove(fig.root, fig.shadow);
+    fig.root.traverse((o) => { if (o.geometry && !o.geometry.userData.keep) o.geometry.dispose(); });
+    if (fig.smooth) for (const m of fig.mats) m.dispose();
+    if (fig.shadow) { fig.shadow.geometry.dispose(); fig.shadow.material.dispose(); }
+  }
+
   finishFigure(fig, e) {
     fig.root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
     const sh = new THREE.Mesh(new THREE.CircleGeometry(e.r * 1.1, 16).rotateX(-Math.PI / 2),
@@ -1153,72 +1269,83 @@ export class WorldScene {
     return fig;
   }
 
+  // People are round cartoon folks (render/cozy.js); night monsters keep
+  // the Dungeon's spooky block look.
   buildFigure(e) {
+    const M = WorldScene.mat;
     if (e.kind === 'villager') {
-      const fig = this.dg.buildHumanoid({ ...e.look });
-      this.dg.addEyes(fig, 0x222244);
-      if (e.giver) fig.head.add(DungeonScene.box(0.5, 0.08, 0.5, WorldScene.mat(0x5a3a1a), 0.43)).position.y = 0.43;   // a hat
+      const fig = smoothHumanoid({ ...e.look });
+      smoothEyes(fig, 0x2a2a44);
+      if (e.giver) LOOK.hat(fig, 0x5a3a1a);
       return this.finishFigure(fig, e);
     }
+    if (e.kind === 'hero') return this.finishFigure(this.heroFigure(e), e);
     if (e.kind === 'duelist' && e.boxer) {
       // A Red Army boxing champion: bare-chested, red shorts and big red gloves
-      const fig = this.dg.buildHumanoid({ skin: 0xc68642, shirt: 0xc68642, pants: 0xc81e1e, hair: 0x111111 });
-      this.dg.addEyes(fig, 0x101010);
-      const glove = WorldScene.mat(0xd01818);
-      fig.mats.push(glove);
-      fig.hand.add(DungeonScene.box(0.3, 0.3, 0.3, glove, 0.05));
-      fig.offHand.add(DungeonScene.box(0.3, 0.3, 0.3, glove, 0.05));
-      fig.body.add(DungeonScene.box(0.5, 0.1, 0.3, WorldScene.mat(0xffd23f), 0.62));   // a belt
+      const fig = smoothHumanoid({ skin: 0xc68642, shirt: 0xc68642, pants: 0xc81e1e, hair: 0x111111, shoes: 0xf0f0f0, sleeves: false });
+      smoothEyes(fig, 0x101010);
+      LOOK.gloves(fig, 0xd01818);
+      LOOK.belt(fig, 0xffd23f, 0xffffff);
       return this.finishFigure(fig, e);
     }
     if (e.kind === 'duelist' && e.bone) {
       // The Bone Knight: a skeleton in black armor with a sword
-      const fig = this.dg.buildHumanoid({ skin: 0xe8e4d8, shirt: 0x1a1a22, pants: 0x1a1a22 });
-      this.dg.addEyes(fig, 0xff3030, 0.24, true);
-      fig.head.add(DungeonScene.box(0.46, 0.2, 0.46, WorldScene.mat(0x2a2a30), 0.42));
+      const fig = smoothHumanoid({ skin: 0xe8e4d8, shirt: 0x1a1a22, pants: 0x1a1a22, thin: true });
+      smoothEyes(fig, 0xff3030, true);
+      LOOK.knightHelm(fig, 0x2a2a30, null);
       const sword = this.dg.weaponMesh('sword');
       sword.rotation.x = -0.7;
       fig.hand.add(sword);
       return this.finishFigure(fig, e);
     }
     if (e.kind === 'duelist') {
-      // Swordsmen: dark armor, a cape, a helmet with a plume, and a sword
+      // Swordsmen: steel armor, a cape, a helmet with a plume, and a sword
       const boss = e.boss || e.challenger;
-      const fig = this.dg.buildHumanoid({ skin: 0xe0ac69, shirt: boss ? 0x2a2a3a : 0x8a2a2a, pants: 0x2a2a2a, hair: 0x2a1a0a });
-      this.dg.addEyes(fig, 0x101010);
-      const steel = WorldScene.mat(0x9aa0aa, { metalness: 0.5, roughness: 0.4 });
-      fig.mats.push(steel);
-      fig.head.add(DungeonScene.box(0.46, 0.2, 0.46, steel, 0.42));
-      fig.head.add(DungeonScene.box(0.08, 0.25, 0.3, WorldScene.mat(boss ? 0xffd23f : 0xd03020), 0.62));
-      fig.body.add(DungeonScene.box(0.5, 0.36, 0.3, steel, 1.08));
-      const cape = new THREE.Group(); cape.position.set(0, 1.16, -0.15);
-      cape.add(DungeonScene.box(0.46, 0.85, 0.04, WorldScene.mat(boss ? 0x5a1a8a : 0x8a1a1a)));
-      fig.body.add(cape);
-      fig.cape = cape;
+      const fig = smoothHumanoid({ skin: 0xe0ac69, shirt: boss ? 0x2a2a3a : 0x8a2a2a, pants: 0x2a2a2a, hair: 0x2a1a0a, shoes: 0x3a2a1a });
+      smoothEyes(fig, 0x101010);
+      LOOK.knightHelm(fig, 0xa8aeb8, boss ? 0xffd23f : 0xd03020);
+      LOOK.breastplate(fig, 0xa8aeb8);
+      LOOK.cape(fig, boss ? 0x5a1a8a : 0x8a1a1a);
       const sword = this.dg.weaponMesh('sword');
       sword.rotation.x = -0.7;
       fig.hand.add(sword);
       return this.finishFigure(fig, e);
     }
     if (e.kind !== 'soldier') return this.dg.buildFigure(e);
-    // Red soldiers: helmet and rifle on a Dungeon humanoid
-    const fig = this.dg.buildHumanoid({ skin: 0xe0ac69, shirt: 0xb02a2a, pants: 0x5a3a2a });
-    this.dg.addEyes(fig, 0x222222);
-    const helm = WorldScene.mat(0x4a5a3a);
-    fig.mats.push(helm);
-    fig.head.add(DungeonScene.box(0.46, 0.16, 0.46, helm, 0.46));
-    const gun = new THREE.Group();
-    gun.add(DungeonScene.box(0.08, 0.1, 0.8, WorldScene.mat(0x2a2a2a), 0));
-    gun.children[0].position.z = 0.3;
-    fig.hand.add(gun);
-    fig.root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
-    const sh = new THREE.Mesh(new THREE.CircleGeometry(e.r * 1.1, 16).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false }));
-    fig.shadow = sh;
-    this.scene.add(sh);
-    fig.root.rotation.order = 'YXZ';
-    this.scene.add(fig.root);
+    // Red soldiers: uniform, helmet and rifle
+    const fig = this.soldierFigure({ skin: 0xe0ac69, shirt: 0xa82a28, pants: 0x4a3a2a, helmet: 0x4a5a3a });
+    this.finishFigure(fig, e);
     fig.kind = 'soldier';
+    return fig;
+  }
+
+  // A soldier (red army here, blue allies in render/warzones.js)
+  soldierFigure({ skin, shirt, pants, helmet }) {
+    const fig = smoothHumanoid({ skin, shirt, pants, shoes: 0x2a2018 });
+    smoothEyes(fig, 0x222222);
+    LOOK.helmet(fig, helmet);
+    LOOK.belt(fig, 0x3a2a1a, 0x8a8a70);
+    fig.hand.add(this.rifleMesh());
+    return fig;
+  }
+
+  // You: the Dungeon hero's armor, cape and weapons on a smooth body (the
+  // Dungeon's pose code puts your weapons in your hand and on your back).
+  heroFigure(e) {
+    const fig = smoothHumanoid({ skin: 0xe0ac69, shirt: e.color, pants: 0x3a3048, hair: e.slot === 1 ? 0xd8b040 : 0x3a2210, shoes: 0x4a3020 });
+    smoothEyes(fig, 0x223355);
+    LOOK.belt(fig, 0x5a3a22);
+    const metal = new THREE.MeshStandardMaterial({ color: 0xb8bcc8, roughness: 0.35, metalness: 0.75 });
+    fig.mats.push(metal);
+    // Shoulder guards
+    for (const arm of fig.arms) { const pad = new THREE.Mesh(this.padGeo || (this.padGeo = new THREE.SphereGeometry(0.09, 14, 6, 0, Math.PI * 2, 0, Math.PI / 2)), metal); pad.scale.set(1.15, 0.8, 1.15); pad.geometry.userData.keep = true; arm.add(pad); }
+    LOOK.cape(fig, new THREE.Color(e.color).multiplyScalar(0.6).getHex(), 0.8);
+    fig.weaponId = null;
+    fig.bowId = null;
+    fig.back = new THREE.Group();
+    fig.back.position.set(0, 1.0, -0.17);
+    fig.back.rotation.z = 0.6;
+    fig.body.add(fig.back);
     return fig;
   }
 
@@ -1361,15 +1488,42 @@ export class WorldScene {
     // At war, a dusty brown haze hangs over everything
     if (!this.peace) sky.lerp(this.hazeSky || (this.hazeSky = new THREE.Color(0x8a8276)), 0.45 * (0.4 + 0.6 * day));
     this.scene.background.copy(sky);
-    this.scene.fog.color.copy(sky);
+    // The sky dome: deeper blue overhead, paler at the horizon (where the fog
+    // matches it), the sun's disk and glow, clouds, and the moon at night.
+    const U = this.skyDome.uniforms;
+    U.uTop.value.copy(sky).multiplyScalar(0.62 + 0.1 * (1 - day)).lerp(this.zenith || (this.zenith = new THREE.Color(0x2e94f0)), 0.5 * day * (this.peace ? 1 : 0.4));
+    U.uHorizon.value.copy(sky).lerp(this.white || (this.white = new THREE.Color(0xffffff)), 0.3 * day);
+    U.uGround.value.copy(U.uHorizon.value).multiplyScalar(0.8);
+    this.scene.fog.color.copy(U.uHorizon.value);
+    // The sun rises in the east (clock 0.25), sets in the west, a little to the south
+    const a = 2 * Math.PI * ((w.clock ?? 0.5) - 0.25);
+    this.sunDir.set(Math.cos(a), Math.sin(a) * 0.92, 0.38).normalize();
+    U.uSunDir.value.copy(this.sunDir);
+    U.uMoonDir.value.copy(this.sunDir).negate();
+    U.uSun.value = clamp((sunH + 0.08) / 0.2, 0, 1);
+    U.uMoon.value = clamp(-sunH / 0.15, 0, 1);
+    U.uSunColor.value.setHex(0xfff0d0).lerp(this.duskSunSky || (this.duskSunSky = new THREE.Color(0xff8a40)), dusk);
+    U.uCloudLit.value.setHex(0xffffff).lerp(this.duskCloud || (this.duskCloud = new THREE.Color(0xffb080)), dusk * 0.8).multiplyScalar(0.25 + 0.75 * day);
+    U.uCloudShade.value.copy(sky).lerp(this.cloudGrey || (this.cloudGrey = new THREE.Color(0xdce4f0)), 0.7).multiplyScalar(0.45 + 0.5 * day);
+    U.uCloudCover.value = this.peace ? 0.36 : 0.5;   // the war's smoke makes it cloudier
+    U.uTime.value = this.time;
+    // The world's light follows the sky (redone only when it changed enough)
+    this.envT -= 1 / 60;
+    if (this.envT <= 0) {
+      this.envT = 0.5;
+      const tex = this.env.update([U.uTop.value.r, U.uTop.value.g, U.uTop.value.b, U.uHorizon.value.r, U.uHorizon.value.g, U.uSun.value, this.sunDir.x * 0.5]);
+      if (tex) this.scene.environment = tex;
+    }
+    this.scene.environmentIntensity = 0.3 + 0.5 * day;
     // Shorter view at night (and in the war's haze)
     const haze = this.peace ? 1 : 0.8;
     this.scene.fog.near = (120 + 100 * day) * haze;
     this.scene.fog.far = (420 + 340 * day) * haze;
-    this.sun.intensity = 0.25 + 1.95 * day;
+    this.sun.intensity = 0.25 + 1.75 * day;
     this.sun.color.setHex(day > 0.3 ? 0xfff0d8 : 0xa8b8ff).lerp(this.duskSun || (this.duskSun = new THREE.Color(0xffb070)), dusk * 0.6);
-    this.hemi.intensity = 0.4 + 0.9 * day;
-    this.hemi.color.setHex(day > 0.3 ? 0xdff0ff : 0x6a7ab8);
+    this.hemi.intensity = (0.45 + 0.85 * day) * 0.85;   // soft, even fill: cartoon shadows aren't black
+    this.hemi.color.setHex(day > 0.3 ? 0xeaf6ff : 0x7a8ad0);
+    this.hemi.groundColor.setHex(day > 0.3 ? 0x9ab868 : 0x3a4a5a);
     if (this.stars) {
       this.stars.material.opacity = clamp(1 - day * 1.6, 0, 1);
       this.stars.visible = this.stars.material.opacity > 0.01;
@@ -1386,7 +1540,7 @@ export class WorldScene {
     if (this.peace !== !!w.warWon) this.setPeace(!!w.warWon);   // the land heals when the war is won
     this.updateWasteland(dt);
     this.updateDayNight();
-    this.seaTex.offset.x += dt * 0.004;
+    for (const wt of this.waterTex) { wt.offset.x += dt * 0.012; wt.offset.y += dt * 0.007; }
     if (this.radar) this.radar.rotation.y += dt * 1.5;
 
     // People and monsters
@@ -1399,8 +1553,7 @@ export class WorldScene {
     }
     for (const [id, fig] of this.figures) {
       if (seen.has(id)) continue;
-      this.scene.remove(fig.root, fig.shadow);
-      fig.root.traverse((o) => o.geometry && o.geometry.dispose());
+      WorldScene.dropFigure(this.scene, fig);
       this.figures.delete(id);
     }
 
@@ -1413,7 +1566,8 @@ export class WorldScene {
     });
     this.updateSigns();
     const home = w.heroes.some((h) => !h.inJet && insideHome(h.x, h.z));
-    if (this.homeRoof) { this.homeRoof.visible = !home; this.homeFront.visible = !home; }
+    // First person: the roof and front wall stay up (you're inside, looking around)
+    if (this.homeRoof) { const fp = this.w.heroes.every((x) => x.cameraMode === 'first'); this.homeRoof.visible = fp || !home; this.homeFront.visible = fp || !home; }
     // Quest markers over the givers, bobbing
     for (const n of w.npcs) {
       if (!n.giver) continue;
@@ -1437,12 +1591,16 @@ export class WorldScene {
     this.dg.drawParticles(dt);
     if (this.warArt) this.warArt.render(dt);
     if (this.citizenArt) this.citizenArt.render(dt);
+    if (this.ranchArt) this.ranchArt.render(dt);
     this.drawBombs(dt);
 
     const gl = this.gl, H = window.innerHeight, split = this.views.length > 1;
     if (split) gl.setScissorTest(true);
     for (const view of this.views) {
       this.updateCamera(view, dt);
+      // Only this player's own arms show in this view
+      for (const other of this.views) if (other.fp) other.fp.root.visible = false;
+      this.updateFirstPersonArms(view, dt);
       // Looking through the scope: hide your own vehicle in your own view
       const own = this.jetParts[view.hero.index], j = w.jets[view.hero.index];
       const firstPerson = view.hero.cameraMode === 'first';
@@ -1456,7 +1614,10 @@ export class WorldScene {
       const c = view.camLook;
       const sx = Math.round(c.x), sz = Math.round(c.z);
       this.sun.target.position.set(sx, 0, sz);
-      this.sun.position.set(sx - 30, 80, sz + 20);
+      // From the sun, or the moon at night (whichever is up)
+      const ld = this.sunDir.y > -0.05 ? this.sunDir : this.skyDome.uniforms.uMoonDir.value;
+      this.sun.position.set(sx + ld.x * 100, Math.max(15, ld.y * 100), sz + ld.z * 100);
+      this.skyDome.mesh.position.copy(view.camera.position);
       const r = view.rect;
       gl.setViewport(r.x, H - r.y - r.h, r.w, r.h);
       if (split) gl.setScissor(r.x, H - r.y - r.h, r.w, r.h);
@@ -1628,12 +1789,86 @@ export class WorldScene {
     this.bulletMesh.instanceMatrix.needsUpdate = true;
   }
 
+  // First person: your own arms in front of you, holding your weapon (right)
+  // and your bow or gun (left). They swing when you attack, kick back when
+  // you shoot, and bob as you walk.
+  updateFirstPersonArms(view, dt) {
+    const h = view.hero;
+    if (!view.fp) {
+      view.fp = firstPersonArms(h.color);
+      view.fp.melee = view.fp.ranged = undefined;
+      view.camera.add(view.fp.root);
+      if (!view.camera.parent) this.scene.add(view.camera);
+    }
+    const fp = view.fp, j = this.w.jets[h.index];
+    const show = !this.w.demo && h.cameraMode === 'first' && h.alive && !h.scope && !h.tower && (!h.inJet || h.inRocket) && !(h.inJet && j && j.scope);
+    fp.root.visible = show;
+    if (!show) return;
+    const [left, right] = fp.arms;
+    const fists = h.melee === 'fists' || h.fistMode;
+    // The weapons in your hands (rebuilt when they change)
+    const meleeId = fists ? null : h.melee, rangedId = fists ? null : h.ranged;
+    const hold = (arm, id, kind) => {
+      const g = arm.userData.grip;
+      if (fp[kind] === id) return;
+      fp[kind] = id;
+      for (const c of [...g.children]) { g.remove(c); c.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); }
+      if (!id) return;
+      const m = this.dg.weaponMesh(id);
+      m.traverse((o) => { if (o.isMesh) o.castShadow = false; });
+      g.add(m);
+      // Blades point forward and up; guns straight ahead; bows stand upright
+      const gun = ['rifle', 'sniper', 'pistol', 'crossbow'].includes(id);
+      g.rotation.set(kind === 'ranged' ? (gun ? Math.PI / 2 : 0.2) : Math.PI / 2 + 0.6, 0, kind === 'ranged' && !gun ? 0.25 : 0);
+    };
+    hold(right, meleeId, 'melee');
+    hold(left, rangedId, 'ranged');
+    // A new swing starts: remember how long it lasts, for the animation
+    if (h.swingT > (fp.lastSwing || 0) + 0.001) fp.swingLen = h.swingT;
+    fp.lastSwing = h.swingT;
+    const sw = h.swingT > 0 && fp.swingLen ? 1 - h.swingT / fp.swingLen : -1;   // 0..1 through a swing
+    const bob = h.moving ? Math.sin(h.walk * 1.4) * 0.014 : Math.sin(this.time * 1.6) * 0.004;
+    const sway = h.moving ? Math.cos(h.walk * 0.7) * 0.012 : 0;
+    // Rest: hands low on either side, reaching forward
+    right.position.set(0.27 + sway, -0.3 + bob, -0.52);
+    right.rotation.set(0.12, 0.12, 0);
+    left.position.set(-0.27 + sway, -0.31 - bob, -0.52);
+    left.rotation.set(0.12, -0.12, 0);
+    if (fists) {
+      // Guard up, and punches straight out (jab, cross, then a hook)
+      right.position.set(0.2, -0.25 + bob, -0.5); left.position.set(-0.2, -0.25 - bob, -0.5);
+      if (sw >= 0) {
+        const arm = h.combo === 1 ? left : right, k = Math.sin(sw * Math.PI);
+        arm.position.z -= k * 0.22; arm.position.x *= 1 - k * 0.6; arm.position.y += k * 0.05;
+      }
+    } else if (sw >= 0) {
+      // A sweep from right to left (a big overhead chop on the third hit)
+      const k = sw < 0.25 ? sw / 0.25 : 1, back = Math.sin(sw * Math.PI);
+      if (h.combo === 0) { right.rotation.x = 0.12 + 0.9 - k * 1.8; right.position.y += back * 0.08; }
+      else { right.rotation.y = 0.12 + 0.9 - k * 2.0; right.position.x -= back * 0.14; right.rotation.z = -back * 0.5; }
+      right.position.z -= back * 0.1;
+    }
+    if (h.shootT > 0) {
+      // Recoil: the left hand kicks back and up
+      const k = h.shootT / 0.25;
+      left.position.z += k * 0.08; left.rotation.x += k * 0.35;
+    }
+  }
+
   // On foot: up and behind, looking down a little ahead of the hero. In the
   // jet: a chase camera. The demo (menu background) circles Home Island.
   updateCamera(view, dt) {
     const w = this.w, h = view.hero, j = w.jets[h.index], cam = view.camera;
     const firstPerson = h.cameraMode === 'first';
-    let pos, look, fov = 50;
+    let pos, look, fov = 50, snap = false;
+    // First person on foot: your eyes, looking where you've turned (and up / down)
+    const eyes = (height) => {
+      const p = h.pitch || 0, cp = Math.cos(p), bob = h.moving ? Math.abs(Math.sin(h.walk * 1.4)) * 0.05 : 0;
+      pos = v(h.x, LAND_Y + (h.elev || 0) + height + bob, h.z);
+      look = v(pos.x + Math.cos(h.face) * cp * 10, pos.y + Math.sin(p) * 10, pos.z + Math.sin(h.face) * cp * 10);
+      fov = 74;
+      snap = true;     // no lag: the view turns exactly with the stick / mouse
+    };
     if (w.demo) {
       const a = this.time * 0.08;
       pos = v(Math.cos(a) * 70, 38, Math.sin(a) * 70 + 10);
@@ -1651,12 +1886,8 @@ export class WorldScene {
       if (Math.abs(cam.fov - 18) > 0.1) { cam.fov = 18; cam.updateProjectionMatrix(); }
       return;
     } else if (h.inRocket && j.alive) {
-      if (firstPerson) {
-        const fx = Math.cos(h.face), fz = Math.sin(h.face);
-        pos = v(h.x, LAND_Y + h.elev + 1.45, h.z);
-        look = v(h.x + fx * 16, LAND_Y + h.elev + 1.35, h.z + fz * 16);
-        fov = 74;
-      } else {
+      if (firstPerson) eyes(1.45);
+      else {
         const sideX = Math.cos(j.yaw), sideZ = -Math.sin(j.yaw);
         pos = v(j.x + sideX * 9, LAND_Y + h.elev + 4, j.z + sideZ * 9);
         look = v(j.x, LAND_Y + h.elev + 0.5, j.z);
@@ -1676,12 +1907,8 @@ export class WorldScene {
         pos.y = Math.max(pos.y, groundAt(pos.x, pos.z).h + 1.5);
       }
     } else {
-      if (firstPerson) {
-        const fx = Math.cos(h.face), fz = Math.sin(h.face);
-        pos = v(h.x, LAND_Y + (h.elev || 0) + 1.5, h.z);
-        look = v(h.x + fx * 18, LAND_Y + (h.elev || 0) + 1.4, h.z + fz * 18);
-        fov = 74;
-      } else if (h.inBuilding) {
+      if (firstPerson) eyes(h.alive ? 1.5 : 0.4);
+      else if (h.inBuilding) {
         // Inside a city building: look down into the room from above (the
         // building around you isn't drawn), at whatever floor you're on
         const y = LAND_Y + (h.elev || 0);
@@ -1694,7 +1921,7 @@ export class WorldScene {
       }
     }
     const k = dt > 0 ? 1 - Math.exp(-(h.inJet ? 6 : 5) * dt) : 1;
-    if (view.camPos.distanceTo(pos) > 120) { view.camPos.copy(pos); view.camLook.copy(look); }
+    if (snap || view.camPos.distanceTo(pos) > 120) { view.camPos.copy(pos); view.camLook.copy(look); }
     view.camPos.lerp(pos, k);
     view.camLook.lerp(look, Math.min(1, k * 1.4));
     cam.position.copy(view.camPos);

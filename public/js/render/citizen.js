@@ -161,7 +161,21 @@ export class CitizenArt {
       top.scale.set(t.w + 0.4, 0.5, t.d + 0.4);
       top.position.set(t.x, LAND_Y + t.h + 0.25, t.z);
       sceneAdd(top);
-      if (t.roof) {
+      if (!t.roof && t.h <= 30) {
+        // A helipad: land on it (world.js ROOFS). Dark pad, white H, yellow ring.
+        const r = Math.min(t.w, t.d) * 0.36;
+        const pad = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.06, 24), this.mat(0x3a3c40));
+        pad.position.set(t.x, LAND_Y + t.h + 0.53, t.z);
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(r * 0.9, 0.12, 6, 32).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffd23f }));
+        ring.position.set(t.x, LAND_Y + t.h + 0.58, t.z);
+        sceneAdd(pad, ring);
+        for (const [w2, d2, ox] of [[0.35, r * 1.0, -r * 0.3], [0.35, r * 1.0, r * 0.3], [r * 0.6, 0.35, 0]]) {
+          const bar = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xf8f8f8 }));
+          bar.scale.set(w2, 0.04, d2);
+          bar.position.set(t.x + ox, LAND_Y + t.h + 0.58, t.z);
+          sceneAdd(bar);
+        }
+      } else if (t.roof) {
         const box = new THREE.Mesh(geo, this.mat(0x8a8e96));
         box.scale.set(t.w * 0.4, 2, t.d * 0.4);
         box.position.set(t.x, LAND_Y + t.h + 1.5, t.z);
@@ -185,6 +199,17 @@ export class CitizenArt {
       const along = r.along === 'x';
       m4.compose(v(r.x, LAND_Y + 0.06, r.z), q, v(along ? 8.2 : 7, 0.08, along ? 7 : 8.2)); roads.setMatrixAt(i, m4);
       m4.compose(v(r.x, LAND_Y + 0.11, r.z), q, v(along ? 3 : 0.25, 0.02, along ? 0.25 : 3)); lines.setMatrixAt(i, m4);
+    });
+    // Sidewalks: a raised strip with a curb on both sides of every avenue
+    const walks = inst(geo, this.mat(0xb8b4ac), C.roads.length * 2), curbs = inst(geo, this.mat(0x8a8680), C.roads.length * 2);
+    C.roads.forEach((r, i) => {
+      const along = r.along === 'x';
+      for (const [k, side] of [[0, -1], [1, 1]]) {
+        const ox = along ? 0 : side * 4.7, oz = along ? side * 4.7 : 0;
+        m4.compose(v(r.x + ox, LAND_Y + 0.12, r.z + oz), q, v(along ? 8.2 : 2.4, 0.2, along ? 2.4 : 8.2)); walks.setMatrixAt(i * 2 + k, m4);
+        const cx = along ? 0 : side * 3.55, cz = along ? side * 3.55 : 0;
+        m4.compose(v(r.x + cx, LAND_Y + 0.14, r.z + cz), q, v(along ? 8.2 : 0.25, 0.26, along ? 0.25 : 8.2)); curbs.setMatrixAt(i * 2 + k, m4);
+      }
     });
     // Street lights: a pole, an arm and a glowing lamp
     const poles = inst(geo, this.mat(0x4a4e56), C.lights.length);
@@ -238,7 +263,7 @@ export class CitizenArt {
     const cz = this.w.citizen, kind = cz.floorKind(t, floor), sp = cz.spots(t);
     const g = new THREE.Group();
     const roof = kind === 'roof';
-    g.position.set(t.x, LAND_Y + floor * FLOOR_H + (roof ? 0.5 : 0), t.z);
+    g.position.set(t.x, LAND_Y + (roof ? t.h + 0.5 : floor * FLOOR_H), t.z);   // the roof is on top of the building
     this.unit = this.unit || new THREE.BoxGeometry(1, 1, 1);
     const B = (w, h, d, color, x, y, z, extra) => { const m = new THREE.Mesh(this.unit, extra && extra.isMaterial ? extra : this.mat(color, extra)); m.scale.set(w, h, d); m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; g.add(m); return m; };
     const W = t.w, D = t.d, hw = W / 2, hd = D / 2;
@@ -255,10 +280,12 @@ export class CitizenArt {
       // Walls with a strip of windows; the camera-side wall (+z) is low
       const wallColor = { lobby: 0xf0ece4, apartment: 0xe8dcc8, office: 0xe0e4ea, gym: 0xd0d8e0, cafe: 0xf0e0c8, arcade: 0x3a2a5a }[kind];
       for (const [x, z, w, d, low] of [[0, -hd, W, 0.2, false], [0, hd, W, 0.2, true], [-hw, 0, 0.2, D, false], [hw, 0, 0.2, D, false]]) {
-        const hgt = low ? 0.7 : 2.9;
+        const hgt = low && !this.w.heroes.every((x) => x.cameraMode === 'first') ? 0.7 : 2.9;   // first person: all four walls
         B(w, hgt, d, wallColor, x, hgt / 2, z);
         if (!low) B(w > 1 ? w * 0.8 : 0.22, 0.9, d > 1 ? d * 0.8 : 0.22, 0x9fd8ff, x, 1.7, z, { emissive: 0x203040, metalness: 0.3, roughness: 0.2 });
       }
+      // A ceiling (you can look up in first person); it lets the sunlight in
+      B(W, 0.15, D, 0xf4f0e8, 0, 3.0, 0).castShadow = false;
       // Elevator in the back corner: steel doors and a glowing up arrow
       B(1.6, 2.4, 1.6, 0xa8b0bc, sp.elevator.x, 1.2, sp.elevator.z, { metalness: 0.6, roughness: 0.35 });
       B(0.35, 0.35, 0.35, 0xffd23f, sp.elevator.x, 2.65, sp.elevator.z, new THREE.MeshBasicMaterial({ color: 0xffd23f }));

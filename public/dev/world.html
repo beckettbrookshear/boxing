@@ -15,12 +15,19 @@
      ?demo=1         the menu background (camera circles Home Island)
      ?trophies=3     start with that many trophies
      ?x=180&z=30     start at that spot (Oakvale's square is at 180, 20)
-     ?duel=1         a challenger turns up right away -->
+     ?duel=1         a challenger turns up right away
+     ?clock=0.27     time of day (0.25 sunrise, 0.5 noon, 0.75 sunset, 0 midnight)
+     ?face=0         which way you face (radians; 0 east, -1.57 north)
+     ?fp=1           first-person view (looks at the horizon)
+     ?peace=1        the war is already won (green land)
+     ?zoom=0.4       camera closer (for checking people up close) -->
 <canvas id="game"></canvas>
 <div id="banner"></div>
 <div id="subbanner"></div>
 <div id="popups"></div>
 <div id="pad-status"></div>
+<!-- The model loaders and geometry helpers (vendor/addons) import "three" by name -->
+<script type="importmap">{ "imports": { "three": "../vendor/three.module.js" } }</script>
 <script type="module">
 import * as THREE from '../vendor/three.module.js';
 import { Input } from '../js/input.js';
@@ -44,12 +51,14 @@ window.addEventListener('resize', resize);
 
 const input = new Input(), sound = new Sound(), ui = new UI();
 let screen = 'world';
-const wui = new WorldUI({ ui, sound, input, actions: { resume: () => go('world'), quit: () => location.reload() } });
-function go(s) { screen = s; ui.show({ world: 'none', worldPause: 'wd-pause' }[s]); wui.show(s); }
+const wui = new WorldUI({ ui, sound, input, actions: { resume: () => go('world'), closeTrade: () => go('world'), quit: () => location.reload() } });
+function go(s) { screen = s; ui.show({ world: 'none', worldPause: 'wd-pause', worldTrade: 'wd-trade' }[s]); wui.show(s); }
 const world = new World({ input, demo: q.get('demo') === '1' });
 if (!q.get('demo')) world.war = new WarZones(world);
 world.on((e, w) => {
   wui.onEvent(e, w);
+  if (e.type === 'tradeOpen') { wui.openTrade(e.npc, e.hero); go('worldTrade'); }
+  if (e.type === 'buildOpen') { wui.openBuild(e.hero); go('worldTrade'); }
   if (e.type === 'mission') { console.log('MISSION ' + e.kind); setTimeout(() => world.missionDone(e.kind, true), 300); }
 });
 for (let i = 0; i < +(q.get('trophies') || 0); i++) world.trophies[TROPHY_KINDS[i]] = true;
@@ -58,9 +67,40 @@ const l = LANDMARKS.find((x) => x.kind === at);
 if (l) { world.hero.x = l.door.x; world.hero.z = l.door.z + 2; world.hero.face = -Math.PI / 2; }
 if (q.get('x')) { world.hero.x = +q.get('x'); world.hero.z = +q.get('z'); }
 if (q.get('duel')) world.challengeT = 0;
+if (q.get('clock')) world.clock = +q.get('clock');
+if (q.get('face')) world.hero.face = +q.get('face');
+if (q.get('pitch')) world.hero.pitch = +q.get('pitch');
+if (q.get('fp')) world.hero.cameraMode = 'first';
+if (q.get('peace')) world.winWar();
+// ?trade=1: open the trade window with the nearest townsperson (after ?npc=)
+if (q.get('gold')) world.gold = +q.get('gold');
+// ?ranch=1: a sample place on your land (a pen with animals, fields, a forge and an oven), things ready to collect
+if (q.get('ranch')) {
+  const r = world.ranch, X = -20, Z = 24;
+  for (let i = 0; i < 4; i++) { r.build('fence', X - 9 + i * 2, Z - 3); r.build('fence', X - 9 + i * 2, Z + 5); }
+  for (let i = 0; i < 4; i++) { r.build('fence', X - 10, Z - 2 + i * 2, 1); if (i !== 1) r.build('fence', X - 2, Z - 2 + i * 2, 1); }
+  r.build('cow', X - 7, Z + 1, 0, 0.5, { stock: 1 }); r.build('sheep', X - 4.5, Z + 2.5, 0, 2); r.build('chicken', X - 5, Z - 1, 0, 1, { stock: 2 }); r.build('pig', X - 8, Z + 3.5, 0, -0.5);
+  r.build('wheat', X + 2, Z + 1, 0, 0, { stock: 3 }); r.build('carrots', X + 5.5, Z + 1, 0, 0, { t: 30 });
+  r.build('forge', X + 3, Z + 6, 0, 0, { stock: 2 }); r.build('oven', X + 7, Z + 6); r.build('loom', X - 0.5, Z + 9, 1);
+  r.bag = { egg: 4, milk: 2, tools: 3 };
+}
+// ?place=TYPE: start placing that (the see-through preview) · ?buildmenu=1: open the build menu
+if (q.get('place')) setTimeout(() => world.ranch.startPlacing(world.hero, q.get('place')), 300);
+if (q.get('buildmenu')) setTimeout(() => { wui.openBuild(world.hero); go('worldTrade'); }, 500);
+if (q.get('trade')) setTimeout(() => {
+  const n = world.npcs.find((x) => x.trade && !x.giver); world.hero.x = n.x - 2; world.hero.z = n.z; world.talk(n);
+  // ?buy=N: press trade on row N, twice over (buy, then see the new state)
+  if (q.get('buy')) { wui.tradeMenu.index = +q.get('buy'); wui.tradeMenu.items[+q.get('buy')].action(); console.log('TRADE gold=' + world.gold + ' melee=' + world.hero.melee); }
+}, 500);
+// ?npc=N: bring the Nth person 3 m in front of you (to look at them up close)
+if (q.get('npc')) { const n = world.npcs[+q.get('npc')] || world.npcs[0], h = world.hero; if (n) { n.x = h.x + Math.cos(h.face) * 2.6; n.z = h.z + Math.sin(h.face) * 2.6; n.face = h.face + Math.PI; n.home = { x: n.x, z: n.z }; } }
 if (at === 'jet') { world.hero.x = world.jet.x + 2; world.hero.z = world.jet.z + 2; }
 if (q.get('fly')) { world.board(); Object.assign(world.jet, { landed: false, y: 40, speed: 38, spool: 1, x: 60, z: 60, yaw: 0.8 }); }
 const scene = new WorldScene({ renderer: gl }, world);
+if (q.get('zoom')) {
+  const orig = scene.updateCamera.bind(scene), z = +q.get('zoom');
+  scene.updateCamera = (view, dt) => { orig(view, dt); view.camera.position.lerp(view.camLook, 1 - z); view.camera.lookAt(view.camLook); };
+}
 wui.start(world, scene);
 go('world');
 for (let t = 0; t < +(q.get('ff') || 0); t += 1 / 60) world.update(1 / 60);
@@ -68,13 +108,16 @@ window.wd = { world, scene, wui };
 
 let last = performance.now();
 function loop(now) {
-  const dt = Math.min(0.05, (now - last) / 1000);
+  const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));   // the first frame can come out negative
   last = now;
   const s = input.poll(dt);
   if (s.anyPress) sound.unlock();
   if (screen === 'world') { if (s.pause) go('worldPause'); else world.update(dt); }
   else if (screen === 'worldPause') { if (s.pause) go('world'); else wui.pauseMenu.handle(s); }
-  scene.render(screen === 'worldPause' ? 0 : dt);
+  else if (screen === 'worldTrade') { if (s.pause) wui.closeTrade(); else wui.tradeMenu.handle(s); }
+  scene.render(screen === 'world' ? dt : 0);
+  // ?camlog=1: print the first view's camera now and then (debugging)
+  if (q.get('camlog') && (loop.n = (loop.n || 0) + 1) < 12) { const c = scene.views[0].camera; console.log('CAM ' + [c.position.x, c.position.y, c.position.z, c.up.y].map((n) => n.toFixed(2)).join(' ') + ' hero ' + world.hero.x.toFixed(1) + ',' + world.hero.z.toFixed(1) + ' mode ' + world.hero.cameraMode + ' face ' + world.hero.face.toFixed(2)); }
   wui.update(dt);
   requestAnimationFrame(loop);
 }

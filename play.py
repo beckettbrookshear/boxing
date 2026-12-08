@@ -52,8 +52,14 @@ def open_window(url):
         exe = shutil.which(name)
         if exe:
             os.makedirs(PROFILE, exist_ok=True)
+            # On Wayland, Chrome names its window so the app menu entry can't
+            # match it (the dock shows a plain gear). Run it through X11 when
+            # that's there: the window is then "BlockBrawlers", like the
+            # menu entry's StartupWMClass, so the dock shows the game's icon.
+            x11 = ["--ozone-platform=x11"] if os.environ.get("WAYLAND_DISPLAY") and os.environ.get("DISPLAY") else []
             return subprocess.Popen([
                 exe,
+                *x11,
                 f"--app={url}",
                 f"--user-data-dir={PROFILE}",
                 "--window-size=1280,760",

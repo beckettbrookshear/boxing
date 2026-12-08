@@ -20,6 +20,8 @@ import { WorldScene } from './render/world.js';
 import { WorldUI } from './worldui.js';
 import { WarZones } from './game/warzones.js';
 import { Citizen } from './game/citizen.js';
+import { snapshot, restore, describe } from './game/save.js';
+import { loadSave, writeSave } from './savestore.js';
 import { ArmyGame, GUNS, GUN_IDS } from './game/army.js';
 import { ArmyScene } from './render/army.js';
 import { ArmyUI } from './armyui.js';
@@ -547,7 +549,7 @@ function armyDemo() {
 // missions; when a mission ends you're back in the world (with a trophy if you won).
 const worldUI = new WorldUI({
   ui, sound, input,
-  actions: { resume: () => goto('world'), quit: () => { setWorld(null); toMenu('world'); } },
+  actions: { resume: () => goto('world'), closeTrade: () => { if (app.screen === 'worldTrade') goto('world'); }, quit: () => { setWorld(null); toMenu('world'); } },
 });
 
 // A mission from a 2-player Mega Mix starts that game with both players on
@@ -559,9 +561,27 @@ function setWorldScene(on) {
   if (on && app.world) app.wscene = new WorldScene(renderer, app.world);
 }
 function setWorld(world) {
+  if (app.world && app.world !== world) saveWorld();   // quitting (or replacing) a game saves it
   app.world = world;
   setWorldScene(!!world);
 }
+
+// ------------------------------------------------------------------ saving
+// Mega Mix saves itself (game/save.js, stored by savestore.js): every
+// SAVE_EVERY seconds while you play, soon after anything big happens, and when
+// you quit or close the window. "Continue Adventure" picks it back up.
+const SAVE_SLOT = 'megamix', SAVE_EVERY = 15;
+const SAVE_SOON = new Set(['chest', 'questStart', 'questDone', 'liberated', 'trophy', 'warWon', 'zoneSecured', 'swapCraft', 'landed', 'getOut']);
+let worldSave = null;
+loadSave(SAVE_SLOT).then((s) => { worldSave = s; if (app.screen === 'title' && app.menu === 'world') syncTitleItems(); });
+function saveWorld() {
+  const w = app.world;
+  if (!w || w.demo || w.noSave) return;
+  worldSave = snapshot(w);
+  writeSave(SAVE_SLOT, worldSave);
+}
+window.addEventListener('pagehide', saveWorld);
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveWorld(); });
 
 // ------------------------------------------------------------------ dev shortcuts
 // Only when the game is served from this computer or the home network
@@ -599,15 +619,24 @@ function startWorld(opts = {}) {
   const world = new World({ input, players: settings.worldPlayers, crafts: [settings.worldCraft, settings.worldCraft2] });
   world.war = new WarZones(world);   // the battles all over the countryside
   world.citizen = new Citizen(world);   // peacetime once the war is won: businesses and jobs
+  // Continue a saved game, or start over (the old save is kept as a backup)
+  if (opts.save) restore(world, opts.save);
+  else if (worldSave && !opts.skipWar) writeSave(SAVE_SLOT + '-backup', worldSave);
+  world.noSave = !!opts.skipWar;   // a dev shortcut game never replaces your real save
+  app.saveT = 2;
   world.on((e, w) => {
+    if (SAVE_SOON.has(e.type)) app.saveT = Math.min(app.saveT, 1);
     worldUI.onEvent(e, w);
     if (e.type === 'mission') startMission(e.kind, e);
+    if (e.type === 'tradeOpen' && app.screen === 'world') { worldUI.openTrade(e.npc, e.hero); goto('worldTrade'); }
+    if (e.type === 'buildOpen' && app.screen === 'world') { worldUI.openBuild(e.hero); goto('worldTrade'); }
   });
   setWorld(world);
   worldUI.start(world, app.wscene);
   if (opts.skipWar) devSkipWar();
   goto('world');
-  ui.flash('🌍 MEGA MIX', 'Win the 4 trophies: 🥊 ✈️ ⚔️ 🎯', 2600, 'fight');
+  if (opts.save) ui.flash('🌍 WELCOME BACK', describe(opts.save), 2600, 'fight');
+  else ui.flash('🌍 MEGA MIX', 'Win the 4 trophies: 🥊 ✈️ ⚔️ 🎯', 2600, 'fight');
 }
 
 // Background for the Mega Mix menu: the camera circles Home Island.
@@ -694,7 +723,8 @@ const MENUS = {
   world: {
     heading: '🌍 MEGA MIX',
     items: [
-      { label: 'Start Adventure', action: () => startWorld() },
+      { show: () => !!worldSave, label: () => `▶ Continue Adventure <small>(${describe(worldSave)})</small>`, action: () => startWorld({ save: worldSave }) },
+      { label: () => (worldSave ? 'New Adventure <small>(starts over; your old save is kept as a backup)</small>' : 'Start Adventure'), action: () => startWorld() },
       // Local only (see LOCAL_DEV): start with the war already won
       { show: () => LOCAL_DEV, label: '🛠️ Dev: Skip the war → peacetime <small>(only on this computer / home network; F9 in game)</small>', action: () => startWorld({ skipWar: true }) },
       { label: () => (settings.worldPlayers === 2 ? 'Players: 2 (together, split screen)' : 'Players: 1'),
@@ -971,7 +1001,7 @@ function goto(screen) {
     air: 'none', airPause: 'air-pause', airResult: 'air-result', airDesign: 'air-design',
     dungeon: 'none', dungeonPause: 'dg-pause', dungeonResult: 'dg-result',
     army: 'none', armyPause: 'ar-pause', armyResult: 'ar-result',
-    world: 'none', worldPause: 'wd-pause' }[screen]);
+    world: 'none', worldPause: 'wd-pause', worldTrade: 'wd-trade' }[screen]);
   ui.showHud(screen === 'fight' || screen === 'paused');
   airUI.show(screen);
   dungeonUI.show(screen);
@@ -1043,6 +1073,9 @@ function frame(now) {
   // would push the camera away and run physics backwards.
   const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
   last = now;
+  // Mega Mix is first person: the arrows / right stick / mouse look around
+  input.fpLook = app.screen === 'world';
+  if (!input.fpLook && document.pointerLockElement) document.exitPointerLock();
   const s = input.poll(dt);
   if (s.anyPress) sound.unlock();
   // With 2 players set up, show who plays on what (it changes as controllers connect).
@@ -1051,6 +1084,7 @@ function frame(now) {
   const padKey = input.padName + (input.gamepadBlocked ? '#blocked' : '') + (showSlots ? input.slotSummary : '');
   if (padShown !== padKey) { padShown = padKey; ui.setPad(input.padName, input.gamepadBlocked, showSlots ? input.slots.map((x) => x.label) : null); }
   updateFocusOverlay();
+  if (app.world && !app.world.demo && app.screen === 'world' && (app.saveT -= dt) <= 0) { app.saveT = SAVE_EVERY; saveWorld(); }
 
   const m = app.match;
   switch (app.screen) {
@@ -1181,6 +1215,11 @@ function frame(now) {
       if (s.pause) { goto('world'); break; }
       worldUI.pauseMenu.handle(s);
       break;
+    case 'worldTrade':
+      // Trading with a townsperson: the world waits (worldui.js tradeMenu)
+      if (s.pause) { worldUI.closeTrade(); break; }
+      worldUI.tradeMenu.handle(s);
+      break;
   }
 
   if (app.sky) {
@@ -1199,8 +1238,8 @@ function frame(now) {
     return;
   }
   if (app.wscene) {
-    app.wscene.render(app.screen === 'worldPause' ? 0 : dt);
-    if (app.screen === 'world' || app.screen === 'worldPause') worldUI.update(dt);
+    app.wscene.render(app.screen === 'worldPause' || app.screen === 'worldTrade' ? 0 : dt);
+    if (app.screen === 'world' || app.screen === 'worldPause' || app.screen === 'worldTrade') worldUI.update(dt);
     return;
   }
   const mode = app.screen === 'title' || app.screen === 'controls' ? 'orbit' : app.screen === 'create' ? 'side' : app.camMode;

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Block Brawlers
+GenericName=Arcade Game
+Comment=Boxing, airplane dogfights, dungeons and the Mega Mix world, built for Xbox controllers
+Exec=/usr/bin/block-brawlers
+Icon=block-brawlers
+Terminal=false
+Categories=Game;ActionGame;
+Keywords=boxing;airplane;dungeon;xbox;controller;
+StartupWMClass=BlockBrawlers

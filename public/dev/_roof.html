@@ -1,0 +1,55 @@
+<!doctype html><meta charset="utf-8"><pre id="out">running</pre>
+<script type="importmap">{ "imports": { "three": "../vendor/three.module.js" } }</script>
+<script type="module">
+const out = [];
+try {
+  const { World, CAMP_IDS, groundAt, LAND_Y } = await import('../js/game/world.js');
+  const { WarZones } = await import('../js/game/warzones.js');
+  const { Citizen } = await import('../js/game/citizen.js');
+  const { WorldScene } = await import('../js/render/world.js');
+  await import('../js/worldui.js');
+  const st = {}; const input = { state: st, players: [st, st] };
+  const set = (o) => { for (const k of Object.keys(st)) delete st[k]; Object.assign(st, o); };
+  const press = (w, o) => { set(o); w.update(1 / 60); set({}); w.update(1 / 60); };
+  const run = (w, sec, o = {}) => { set(o); for (let i = 0; i < sec * 60; i++) w.update(1 / 60); set({}); };
+  const w = new World({ input, players: 1, crafts: ['heli', 'jet'] }); w.war = new WarZones(w); w.citizen = new Citizen(w);
+  const sc = new WorldScene({ renderer: null }, w);
+  for (const id of CAMP_IDS) w.liberateCamp(id); w.winWar(); run(w, 0.5);
+  sc.citizenArt.render(1 / 60);
+  const cz = w.citizen, t = cz.city.towers.find((x) => !x.roof && x.h <= 30 && x.h > 15);
+  const g = groundAt(t.x, t.z);
+  out.push(`roof lookup over a ${Math.round(t.h)} m building: kind=${g.kind} height=${g.h.toFixed(1)}; next to it: ${groundAt(t.x + t.w, t.z).kind}`);
+  // Fly the helicopter in above the roof, hover, then sink straight down
+  const h = w.heroes[0], j = w.jets[0];
+  w.hero = h; w.jet = j; w.board(); j.engineOn = true; j.spool = 1;
+  Object.assign(j, { landed: false, x: t.x, z: t.z, y: LAND_Y + t.h + 20, speed: 0 });
+  press(w, { slipR: true });                    // hold to hover
+  run(w, 8, { moveY: -0.6 });                  // sink
+  out.push(`helicopter sinking onto the roof: landed=${j.landed} on roof=${!!j.roof} y=${j.y.toFixed(1)} alive=${j.alive}`);
+  press(w, { slipR: true }); run(w, 1);
+  press(w, { upper: true });                    // get out
+  out.push(`  got out: inBuilding=${!!h.inBuilding} floor=${h.inBuilding && h.inBuilding.floor} (roof is ${t.floors + 1}) height=${h.elev.toFixed(1)} prompt="${h.use && h.use.label}"`);
+  w.update(1 / 60);
+  out.push(`  next to the helicopter: "${h.use && h.use.label}"`);
+  // ride the elevator down to the lobby and back up to the roof
+  const sp = cz.spots(t);
+  h.inBuilding.lx = sp.elevator.x; h.inBuilding.lz = sp.elevator.z; w.update(1 / 60); press(w, { upper: true });
+  out.push(`  elevator from the roof → floor ${h.inBuilding.floor}`);
+  for (let f = 0; f <= t.floors; f++) { w.update(1 / 60); press(w, { upper: true }); }
+  out.push(`  back up → floor ${h.inBuilding.floor}`);
+  h.inBuilding.lx = j.x - t.x - 1.5; h.inBuilding.lz = j.z - t.z; w.update(1 / 60);
+  out.push(`  walked back to it: "${h.use && h.use.label}"`); press(w, { upper: true });
+  out.push(`  climbed in: inJet=${h.inJet} inBuilding=${!!h.inBuilding}`);
+  run(w, 3, { moveY: 1 });
+  out.push(`  lifted off: landed=${j.landed} y=${j.y.toFixed(1)} roof=${j.roof}`);
+  // Fly level straight into the side of another building: crash
+  const t2 = cz.city.towers.find((x) => x.h > 25 && x !== t);
+  Object.assign(j, { x: t2.x - t2.w / 2 - 25, z: t2.z, y: LAND_Y + t2.h * 0.5, yaw: Math.PI / 2, speed: 20, pitch: 0, landed: false, hold: false });
+  let ev = []; w.on((e) => ev.push(e.type));
+  run(w, 3);
+  out.push(`flying level into a ${Math.round(t2.h)} m building's wall: alive=${j.alive} (crash expected) events=${[...new Set(ev)].filter((e) => /crash|landed/i.test(e)).join(',')}`);
+  sc.citizenArt.render(1 / 60);
+  out.push(`render ok`);
+} catch (e) { out.push('ERROR ' + e.stack); }
+document.getElementById('out').textContent = out.join('\n');
+</script>

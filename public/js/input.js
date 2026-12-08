@@ -28,12 +28,14 @@ export const KEYMAPS = {
     camToggle: ['KeyC'],
     keys: {
       up: ['KeyW', 'ArrowUp'], down: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'],
-      jab: ['KeyJ'], cross: ['KeyK'], hook: ['KeyL'], upper: ['KeyI'],
+      jab: ['KeyJ', 'Mouse0'], cross: ['KeyK'], hook: ['KeyL', 'Mouse2'], upper: ['KeyI'],
       block: ['Space', 'ShiftLeft', 'ShiftRight'], slipL: ['KeyQ'], slipR: ['KeyE'], power: ['KeyU'],
     },
+    // First person (Mega Mix): the arrows look around instead of walking
+    look: { left: ['ArrowLeft'], right: ['ArrowRight'], up: ['ArrowUp'], down: ['ArrowDown'] },
   },
   left: {
-    label: '⌨ Keyboard left (WASD)', power: 'V',
+    label: '⌨ Keyboard left (WASD)', power: 'V', tank: true,
     camToggle: ['KeyC'],
     keys: {
       up: ['KeyW'], down: ['KeyS'], left: ['KeyA'], right: ['KeyD'],
@@ -42,7 +44,7 @@ export const KEYMAPS = {
     },
   },
   right: {
-    label: '⌨ Keyboard right (arrows)', power: 'Enter',
+    label: '⌨ Keyboard right (arrows)', power: 'Enter', tank: true,
     camToggle: ['KeyN'],
     keys: {
       up: ['ArrowUp'], down: ['ArrowDown'], left: ['ArrowLeft'], right: ['ArrowRight'],
@@ -77,6 +79,25 @@ export class Input {
       this.keys.add(e.code);
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
+    // First person: with the mouse captured (click the game), moving it looks
+    // around, left click attacks and right click shoots.
+    this.fpLook = false;
+    this.mouseDX = 0; this.mouseDY = 0;
+    window.addEventListener('mousemove', (e) => {
+      if (!document.pointerLockElement) return;
+      this.mouseDX += e.movementX || 0; this.mouseDY += e.movementY || 0;
+    });
+    window.addEventListener('mousedown', (e) => {
+      if (!document.pointerLockElement) {
+        if (this.fpLook && e.target && e.target.tagName === 'CANVAS' && e.target.requestPointerLock) {
+          try { const p = e.target.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch { /* ignore */ }
+        }
+        return;
+      }
+      this.keysDown.add('Mouse' + e.button); this.keys.add('Mouse' + e.button);
+    });
+    window.addEventListener('mouseup', (e) => this.keys.delete('Mouse' + e.button));
+    window.addEventListener('contextmenu', (e) => { if (document.pointerLockElement) e.preventDefault(); });
     window.addEventListener('blur', () => this.keys.clear());
     window.addEventListener('gamepaddisconnected', () => { this.justDisconnected = true; });
   }
@@ -120,6 +141,13 @@ export class Input {
     if (btns[BTN.RIGHT]) s.moveX = 1;
     if (btns[BTN.UP]) s.moveY = 1;
     if (btns[BTN.DOWN]) s.moveY = -1;
+    // Right stick: look around (first person). Curved so small pushes aim finely.
+    const rx = pad.axes[2] || 0, ry = pad.axes[3] || 0, rmag = Math.hypot(rx, ry);
+    if (rmag > DEADZONE) {
+      const k = Math.min(1, (rmag - DEADZONE) / (1 - DEADZONE)), scale = (k * k) / rmag;
+      s.lookX = rx * scale;
+      s.lookY = -ry * scale;
+    }
     s.block = btns[BTN.LT] || btns[BTN.RT];
     s.fireHeld = btns[BTN.A];     // airplanes: hold to keep firing
     s.jab = edge(BTN.A);
@@ -150,10 +178,20 @@ export class Input {
     const hit = (codes) => codes.some((c) => pressed.has(c));
     const s = emptyState();
     s.camToggle = hit(map.camToggle || []);
-    if (held(k.left)) s.moveX = -1;
-    if (held(k.right)) s.moveX = 1;
-    if (held(k.up)) s.moveY = 1;
-    if (held(k.down)) s.moveY = -1;
+    // First person: keys that look around don't also walk
+    const look = this.fpLook && map.look;
+    const walk = (codes) => held(look ? codes.filter((c) => !c.startsWith('Arrow')) : codes);
+    if (walk(k.left)) s.moveX = -1;
+    if (walk(k.right)) s.moveX = 1;
+    if (walk(k.up)) s.moveY = 1;
+    if (walk(k.down)) s.moveY = -1;
+    if (look) {
+      if (held(look.left)) s.lookX -= 1;
+      if (held(look.right)) s.lookX += 1;
+      if (held(look.up)) s.lookY += 1;
+      if (held(look.down)) s.lookY -= 1;
+    }
+    s.tank = !!(this.fpLook && map.tank);
     if (s.moveX && s.moveY) { s.moveX *= Math.SQRT1_2; s.moveY *= Math.SQRT1_2; }
     s.block = held(k.block);
     s.fireHeld = held(k.jab);
@@ -202,6 +240,10 @@ export class Input {
     if (kEdge('ArrowRight', 'KeyD')) s.navRight = true;
 
     s.anyPress = s.anyPress || kd.size > 0;
+    // Mouse look (pixels this frame) goes to the keyboard player
+    const mdx = this.mouseDX, mdy = this.mouseDY;
+    this.mouseDX = this.mouseDY = 0;
+    s.mouseDX = mdx; s.mouseDY = mdy;
     s.disconnected = this.justDisconnected;
     this.justDisconnected = false;
     this.state = s;
@@ -212,6 +254,7 @@ export class Input {
     const slots = pads.length >= 2 ? [padSlot(0), padSlot(1)]
       : pads.length === 1 ? [padSlot(0), keySlot('full')]
         : [keySlot('left'), keySlot('right')];
+    for (const x of slots) if (!x.pad && x.label === KEYMAPS.full.label) { x.s.mouseDX = mdx; x.s.mouseDY = mdy; }
     this.slots = slots;
     this.players = slots.map((x) => x.s);
     return s;
@@ -238,7 +281,11 @@ function merge(list) {
     for (const k of Object.keys(s)) if (typeof s[k] === 'boolean') s[k] = s[k] || x[k];
     s.moveX += x.moveX;
     s.moveY += x.moveY;
+    s.lookX += x.lookX;
+    s.lookY += x.lookY;
   }
+  s.lookX = Math.max(-1, Math.min(1, s.lookX));
+  s.lookY = Math.max(-1, Math.min(1, s.lookY));
   s.moveX = Math.max(-1, Math.min(1, s.moveX));
   s.moveY = Math.max(-1, Math.min(1, s.moveY));
   const m = Math.hypot(s.moveX, s.moveY);
@@ -250,7 +297,7 @@ function cap(s) { return s[0].toUpperCase() + s.slice(1); }
 
 function emptyState() {
   return {
-    moveX: 0, moveY: 0, block: false, fireHeld: false,
+    moveX: 0, moveY: 0, lookX: 0, lookY: 0, mouseDX: 0, mouseDY: 0, tank: false, block: false, fireHeld: false,
     jab: false, cross: false, hook: false, upper: false, power: false, slipL: false, slipR: false,
     pause: false, camToggle: false, confirm: false, back: false,
     navUp: false, navDown: false, navLeft: false, navRight: false,

@@ -41,6 +41,19 @@ Inside VS Code the Fullscreen option is hidden because the built-in browser does
 the bottom-right corner says the view blocks controllers, open the same address in Chrome or Edge
 to use the controller. A USB cable is the easiest way to connect it on Linux.
 
+### As a Linux app
+
+Block Brawlers installs as a normal app: it shows up in your app menu with its icon and opens in
+its own window (no tabs or address bar). It needs Python 3 and Chrome, Chromium, Edge or Brave
+(Firefox works too, as a normal tab).
+
+- **Just for you (no sudo):** `linux/install.sh`. Add `--link` to run straight from this folder,
+  so your changes show up without installing again. `linux/install.sh --remove` uninstalls it.
+- **A package to share** (Ubuntu, Debian, Mint, Pop!_OS…): `linux/build-deb.sh` builds
+  `dist/block-brawlers_<version>_all.deb`. Install it with
+  `sudo apt install ./dist/block-brawlers_<version>_all.deb`, then run it from the app menu or with
+  `block-brawlers`.
+
 ### GitHub Pages (free hosting, no server)
 
 The game is plain HTML and JavaScript that runs entirely in the browser, so GitHub Pages can host

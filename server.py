@@ -7,7 +7,9 @@
 Open the printed LAN address in the Microsoft Edge browser on your Xbox (same Wi-Fi).
 """
 import http.server
+import json
 import os
+import re
 import socket
 import socketserver
 from functools import partial
@@ -15,6 +17,12 @@ from functools import partial
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "public")
 PORT = int(os.environ.get("PORT", "8080"))
 HOST = os.environ.get("HOST", "0.0.0.0")
+# Saved games live in files here (kept when the app is reinstalled or removed).
+# GET /api/save/<slot> reads one (null if there isn't one), POST writes it.
+SAVE_DIR = os.environ.get("BLOCK_BRAWLERS_SAVES") or os.path.join(
+    os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share")), "block-brawl-boxing", "saves")
+SAVE_PATH = re.compile(r"^/(?:[\w.-]+/)*api/save/([a-z0-9-]{1,32})$")
+SAVE_MAX = 512 * 1024
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -45,7 +53,42 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        m = SAVE_PATH.match(self.path)
+        if m:
+            try:
+                with open(os.path.join(SAVE_DIR, m.group(1) + ".json"), "rb") as f:
+                    body = f.read()
+            except FileNotFoundError:
+                body = b"null"
+            self.send_json(200, body)
+            return
         super().do_GET()
+
+    def do_POST(self):
+        m = SAVE_PATH.match(self.path)
+        length = int(self.headers.get("Content-Length") or 0)
+        if not m or length <= 0 or length > SAVE_MAX:
+            self.send_json(400, b'{"ok":false}')
+            return
+        body = self.rfile.read(length)
+        try:
+            json.loads(body)
+        except ValueError:
+            self.send_json(400, b'{"ok":false}')
+            return
+        os.makedirs(SAVE_DIR, exist_ok=True)
+        path = os.path.join(SAVE_DIR, m.group(1) + ".json")
+        with open(path + ".tmp", "wb") as f:   # write, then swap in: a crash never leaves half a save
+            f.write(body)
+        os.replace(path + ".tmp", path)
+        self.send_json(200, b'{"ok":true}')
+
+    def send_json(self, code, body):
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def log_message(self, fmt, *args):
         if os.environ.get("QUIET") != "1":
@@ -55,6 +98,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    request_queue_size = 64   # the game loads lots of files at once; the default (5) drops some
 
 
 def lan_ip():

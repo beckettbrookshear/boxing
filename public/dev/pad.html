@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Controller test</title>
+<style>
+  body { background: #14121c; color: #eee; font: 18px system-ui, sans-serif; margin: 24px; }
+  h1 { margin: 0 0 8px; }
+  #status { font-size: 22px; margin: 12px 0 20px; }
+  .pad { background: #221f2e; border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  .row { display: flex; gap: 24px; flex-wrap: wrap; align-items: center; }
+  .stick { width: 120px; height: 120px; border-radius: 50%; background: #333; position: relative; }
+  .dot { width: 22px; height: 22px; border-radius: 50%; background: #4cf; position: absolute; left: 49px; top: 49px; }
+  .btn { display: inline-block; min-width: 46px; padding: 6px 8px; margin: 3px; border-radius: 8px; background: #333; text-align: center; }
+  .btn.on { background: #3c3; color: #000; font-weight: bold; }
+  .bar { width: 120px; height: 14px; background: #333; border-radius: 7px; overflow: hidden; }
+  .bar div { height: 100%; background: #fc4; width: 0; }
+  small { color: #aaa; }
+</style>
+</head>
+<body>
+<!-- Shows what the browser sees from each controller (Gamepad API), and reports
+     it to the game server's log as GET /dev/padreport?... (a 404, just for the log). -->
+<h1>🎮 Controller test</h1>
+<div id="status">Press any button on the controller…</div>
+<div id="pads"></div>
+<small>Every stick, trigger and button should light up here when you use it.</small>
+<script>
+const NAMES = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'View', 'Menu', 'L-stick', 'R-stick', '↑', '↓', '←', '→', 'Xbox', 'Share'];
+const seen = new Set();
+let lastReport = 0, everSeen = false;
+const report = (msg) => fetch('/dev/padreport?' + encodeURIComponent(msg)).catch(() => {});
+report('page-open ua=' + navigator.userAgent.replace(/\s+/g, '_').slice(0, 120) + ' secure=' + window.isSecureContext + ' api=' + !!navigator.getGamepads);
+window.addEventListener('gamepadconnected', (e) => report('connected id=' + e.gamepad.id + ' mapping=' + e.gamepad.mapping));
+window.addEventListener('gamepaddisconnected', (e) => report('disconnected id=' + e.gamepad.id));
+function frame(now) {
+  let pads = [];
+  try { pads = [...navigator.getGamepads()].filter(Boolean); } catch (err) { document.getElementById('status').textContent = 'Gamepad API error: ' + err; }
+  const st = document.getElementById('status');
+  if (!pads.length) st.textContent = everSeen ? '⚠️ Controller disappeared!' : 'No controller seen yet. Press any button on the controller…';
+  else { everSeen = true; st.textContent = `✅ Chrome sees ${pads.length} controller${pads.length > 1 ? 's' : ''}`; }
+  document.getElementById('pads').innerHTML = pads.map((p) => {
+    const ax = p.axes.map((v) => v || 0);
+    p.buttons.forEach((b, i) => { if (b.pressed) seen.add(i); });
+    const dot = (x, y) => `<div class="stick"><div class="dot" style="transform:translate(${x * 49}px,${y * 49}px)"></div></div>`;
+    const bar = (v) => `<div class="bar"><div style="width:${Math.round(v * 100)}%"></div></div>`;
+    return `<div class="pad"><b>#${p.index}</b> ${p.id} <small>mapping: ${p.mapping || '(none)'}</small>
+      <div class="row" style="margin-top:12px">${dot(ax[0], ax[1])}${dot(ax[2], ax[3])}
+        <div>LT ${bar(p.buttons[6] ? p.buttons[6].value : 0)}<br>RT ${bar(p.buttons[7] ? p.buttons[7].value : 0)}</div></div>
+      <div style="margin-top:10px">${p.buttons.map((b, i) => `<span class="btn ${b.pressed ? 'on' : ''}">${NAMES[i] || i}</span>`).join('')}</div>
+      <small>Pressed at least once: ${[...seen].map((i) => NAMES[i] || i).join(' ') || '–'}</small></div>`;
+  }).join('');
+  // Report to the server log about once a second
+  if (now - lastReport > 1000) {
+    lastReport = now;
+    report('tick pads=' + pads.length + (pads.length ? pads.map((p) => ` [${p.index}] ${p.id} map=${p.mapping} axes=${p.axes.map((v) => v.toFixed(2)).join(',')} down=${p.buttons.map((b, i) => (b.pressed ? NAMES[i] || i : '')).filter(Boolean).join('+')} seen=${[...seen].length}`).join('') : '') + ' focus=' + document.hasFocus());
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
