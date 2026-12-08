@@ -571,7 +571,7 @@ function setWorld(world) {
 // SAVE_EVERY seconds while you play, soon after anything big happens, and when
 // you quit or close the window. "Continue Adventure" picks it back up.
 const SAVE_SLOT = 'megamix', SAVE_EVERY = 15;
-const SAVE_SOON = new Set(['chest', 'questStart', 'questDone', 'liberated', 'trophy', 'warWon', 'zoneSecured', 'swapCraft', 'landed', 'getOut']);
+const SAVE_SOON = new Set(['chest', 'questStart', 'questDone', 'liberated', 'trophy', 'warWon', 'zoneSecured', 'swapCraft', 'landed', 'getOut', 'trade', 'boatOut', 'build']);
 let worldSave = null;
 loadSave(SAVE_SLOT).then((s) => { worldSave = s; if (app.screen === 'title' && app.menu === 'world') syncTitleItems(); });
 function saveWorld() {

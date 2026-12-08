@@ -10,6 +10,7 @@
 // while it's open.
 import { MELEE, RANGED } from './world.js';
 import { GOODS } from './ranch.js';
+import { BOATS } from './boats.js';
 
 // What things cost (buying). Traders sell for these, give or take a little,
 // and buy things back for about 40%.
@@ -20,14 +21,25 @@ export const WARES = {
   pie:      { price: 6,  name: 'Berry Pie', icon: '🥧', desc: 'Eat it now: full health' },
   stew:     { price: 45, name: 'Hearty Stew', icon: '🍲', desc: 'Eat it now: +10 max health for good' },
   apple:    { price: 2,  name: 'Apple', icon: '🍎', desc: 'Eat it now: +25 health' },
+  // More food: `heal` health now, `maxHp` more max health for good
+  juice:    { price: 1,  name: 'Orange Juice', icon: '🧃', desc: 'Drink it now: +15 health', heal: 15 },
+  sandwich: { price: 4,  name: 'Sandwich', icon: '🥪', desc: 'Eat it now: +50 health', heal: 50 },
+  fish:     { price: 5,  name: 'Grilled Fish', icon: '🐟', desc: 'Eat it now: +60 health', heal: 60 },
+  pizza:    { price: 8,  name: 'Pizza', icon: '🍕', desc: 'Eat it now: full health', heal: 999 },
+  burger:   { price: 7,  name: 'Burger', icon: '🍔', desc: 'Eat it now: +80 health', heal: 80 },
+  cake:     { price: 30, name: 'Birthday Cake', icon: '🎂', desc: 'Eat it now: full health and +5 max health for good', heal: 999, maxHp: 5 },
+  // Boats (game/boats.js): bought ones wait at the nearest water
+  ...Object.fromEntries(Object.entries(BOATS).map(([id, b]) => [id, { price: b.price, name: b.name, icon: b.icon, desc: `${b.desc}. It'll be waiting at the nearest water`, boat: true }])),
 };
 export const TRADES = {
   smith:    { title: 'Blacksmith', icon: '⚒️', stock: ['sword', 'axe', 'spear', 'daggers', 'hammer'], hello: 'Fresh off the anvil! Want to trade?' },
   fletcher: { title: 'Fletcher', icon: '🏹', stock: ['bow', 'crossbow', 'triple', 'arrows', 'rifle'], hello: 'Straight arrows, true bows. Take a look!' },
-  cook:     { title: 'Cook', icon: '🍳', stock: ['pie', 'apple', 'stew'], hello: 'Hungry, hero? It\'s still warm!' },
-  peddler:  { title: 'Peddler', icon: '🎒', stock: ['apple', 'arrows', 'daggers', 'bow', 'pie', 'spear'], hello: 'I\'ve got a little of everything. Let\'s haggle!' },
+  cook:     { title: 'Cook', icon: '🍳', stock: ['pie', 'apple', 'stew', 'sandwich', 'pizza', 'burger', 'cake', 'juice', 'fish'], hello: 'Hungry, hero? It\'s still warm!' },
+  peddler:  { title: 'Peddler', icon: '🎒', stock: ['apple', 'arrows', 'daggers', 'bow', 'pie', 'spear', 'juice', 'sandwich'], hello: 'I\'ve got a little of everything. Let\'s haggle!' },
+  // One in every town (setupTraders), selling every boat and a snack for the trip
+  boatwright: { title: 'Boatwright', icon: '⛵', stock: ['rowboat', 'sailboat', 'speedboat', 'fish'], all: true, hello: 'Fancy a boat? Rivers, lakes, the open sea: she\'ll take you anywhere!' },
 };
-const KINDS = Object.keys(TRADES);
+const KINDS = Object.keys(TRADES).filter((k) => k !== 'boatwright');
 const SELL_SHARE = 0.4, FRIEND_DISCOUNT = 0.8, DEAL_DISCOUNT = 0.6, LIKE_BONUS = 1.4;
 // Who pays extra for what you make: cooks for food, blacksmiths for metal,
 // fletchers for wool (bowstrings) and tools, peddlers for crafts
@@ -44,12 +56,15 @@ function hash(s) { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.ch
 // 3-4 things from their trade's list, each a little cheaper or dearer.
 export function setupTraders(npcs) {
   let k = 0;
+  const boatTowns = new Set();
   for (const n of npcs) {
     if (n.giver || n.biz) continue;
     const h = hash(n.name + n.town);
-    const kind = KINDS[k++ % KINDS.length];
+    // The first trader in each town builds boats; the rest take turns at the other trades
+    const kind = boatTowns.has(n.town) ? KINDS[k++ % KINDS.length] : 'boatwright';
+    boatTowns.add(n.town);
     const pool = TRADES[kind].stock.slice();
-    const count = Math.min(pool.length, 3 + (h % 2));
+    const count = TRADES[kind].all ? pool.length : Math.min(pool.length, 3 + (h % 2));
     const items = [];
     for (let i = 0; i < count; i++) items.push(pool.splice((h >>> (i * 3)) % pool.length, 1)[0]);
     const prices = {};
@@ -88,7 +103,8 @@ export function offers(w, h, n) {
     const old = melee ? h.melee : ranged ? h.ranged : null, back = tradeIn(old);
     if (!why && back > 0) { cost = Math.max(0, price - back); extra = ` (trade in your ${nameOf(old)})`; }
     if (!why && cost > gold) why = `Need ${cost - gold} more 🪙`;
-    if (!why && id === 'pie' && h.hp >= h.maxHp) why = 'You\'re not hungry';
+    if (!why && (id === 'pie' || id === 'apple' || (WARES[id].heal && !WARES[id].maxHp)) && h.hp >= h.maxHp) why = 'You\'re not hungry';
+    if (!why && WARES[id].boat && w.boats && w.boats.list.length >= 8) why = 'You have enough boats';
     rows.push({ id, act: 'buy', cost, ok: !why, why, deal: id === deal,
       label: `${iconOf(id)} ${nameOf(id)}${extra}`, desc: (WARES[id].desc || (MELEE[id] || RANGED[id]).desc || '') });
   }
@@ -125,7 +141,15 @@ export function trade(w, h, n, row) {
     return ['Pleasure doing business!', 'I\'ll put that to good use.', 'Deal! Here\'s your gold.'][hash(row.id) % 3];
   }
   const id = row.id;
-  if (id === 'arrows') h.arrows += 20;
+  if (WARES[id].boat) {
+    const b = w.boats.buy(id, n);
+    if (!b) { w.gold += row.cost; return 'Hmm, there\'s no water near here to put a boat in.'; }
+    w.emit('trade', { hero: h, npc: n, row });
+    const dist = Math.round(Math.hypot(b.x - n.x, b.z - n.z));
+    return dist < 40 ? 'She\'s all yours! She\'s tied up at the water, just over there.' : `She's all yours! She's waiting at the nearest water, about ${dist} meters away. Look for the ${BOATS[id].icon} on your map.`;
+  }
+  if (WARES[id].heal || WARES[id].maxHp) { h.maxHp += WARES[id].maxHp || 0; h.hp = Math.min(h.maxHp, h.hp + (WARES[id].heal || 0)); }
+  else if (id === 'arrows') h.arrows += 20;
   else if (id === 'pie') h.hp = h.maxHp;
   else if (id === 'apple') h.hp = Math.min(h.maxHp, h.hp + 25);
   else if (id === 'stew') { h.maxHp += 10; h.hp = h.maxHp; }

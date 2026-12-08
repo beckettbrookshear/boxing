@@ -42,6 +42,7 @@ export function snapshot(w) {
     }),
     war: war ? { zones: war.zones.map((zn) => ({ id: zn.id, secured: zn.secured, tower: zn.tower ? zn.tower.kills : 0, crypt: !!(zn.crypt && zn.crypt.cleared), ring: !!(zn.ring && zn.ring.won) })) } : null,
     ranch: w.ranch ? w.ranch.save() : null,   // your land: what you built, your animals, your bag (game/ranch.js)
+    boats: w.boats ? w.boats.save() : [],     // boats you bought, where you left them (game/boats.js)
     citizen: cz ? { helped: [...cz.helped], shifts: { ...cz.shifts }, earned: cz.earned, bought: JSON.parse(JSON.stringify(cz.bought || {})) } : null,
   };
 }
@@ -78,6 +79,7 @@ export function restore(w, s) {
     }
   }
   if (w.ranch && s.ranch) w.ranch.load(s.ranch);
+  if (w.boats && s.boats) w.boats.load(s.boats);
   if (w.citizen && s.citizen) {
     const cz = w.citizen;
     cz.helped = new Set(s.citizen.helped || []);

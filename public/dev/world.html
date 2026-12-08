@@ -124,6 +124,13 @@ if (q.get('trade')) setTimeout(() => {
 // ?npc=N: bring the Nth person 3 m in front of you (to look at them up close)
 if (q.get('npc')) { const n = world.npcs[+q.get('npc')] || world.npcs[0], h = world.hero; if (n) { n.x = h.x + Math.cos(h.face) * 2.6; n.z = h.z + Math.sin(h.face) * 2.6; n.face = h.face + Math.PI; n.home = { x: n.x, z: n.z }; } }
 if (at === 'jet') { world.hero.x = world.jet.x + 2; world.hero.z = world.jet.z + 2; }
+// ?boats=1: one of each boat in the water by you, ?sail=1: sitting in the first
+if (q.get('boats')) {
+  const h = world.hero;
+  for (const k of ['speedboat', 'sailboat', 'rowboat']) world.boats.buy(k, h);
+  world.boats.list.forEach((b, i) => { const s = world.boats.nearWater(b.x + i * 9, b.z + i * 4); if (s) Object.assign(b, s); });
+  if (q.get('sail')) world.boats.board(h, world.boats.list[0]);
+}
 if (q.get('fly')) { world.board(); Object.assign(world.jet, { landed: false, y: 40, speed: 38, spool: 1, x: 60, z: 60, yaw: 0.8 }); }
 const scene = new WorldScene({ renderer: gl }, world);
 if (q.get('zoom')) {

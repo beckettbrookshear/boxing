@@ -883,6 +883,69 @@ export class WorldScene {
     }
   }
 
+  // Boats (game/boats.js): bob on the water, a little wake behind when moving
+  updateBoats(t) {
+    if (!this.w.boats) return;
+    if (!this.boatMeshes) this.boatMeshes = new Map();
+    const seen = new Set();
+    for (const b of this.w.boats.list) {
+      seen.add(b.id);
+      let g = this.boatMeshes.get(b.id);
+      if (!g) { g = this.boatModel(b.kind); this.scene.add(g); this.boatMeshes.set(b.id, g); }
+      const sp = Math.abs(b.speed);
+      g.position.set(b.x, 0.05 + Math.sin(t * 1.8 + b.id) * 0.06, b.z);
+      g.rotation.set(Math.sin(t * 1.3 + b.id) * 0.04, -b.face, Math.min(0.12, sp * 0.006));
+      if (g.userData.wake) { g.userData.wake.visible = sp > 1.5; g.userData.wake.scale.set(0.6 + sp * 0.08, 1, 1); }
+    }
+    for (const [id, g] of this.boatMeshes) if (!seen.has(id)) { this.scene.remove(g); this.boatMeshes.delete(id); }
+  }
+
+  // A boat, facing +x, its deck about 0.35 m above the water
+  boatModel(kind) {
+    const g = new THREE.Group(), M = WorldScene.mat, B = (w, h, d, m, x, y, z) => WorldScene.box(g, w, h, d, m, x, y, z);
+    const hullShape = (len, wide) => {
+      // A pointed bow (+x), square stern: a flat outline pulled up into a hull
+      const s = new THREE.Shape();
+      s.moveTo(-len / 2, -wide / 2); s.lineTo(len / 2 - wide * 0.9, -wide / 2); s.quadraticCurveTo(len / 2, -wide * 0.2, len / 2, 0);
+      s.quadraticCurveTo(len / 2, wide * 0.2, len / 2 - wide * 0.9, wide / 2); s.lineTo(-len / 2, wide / 2); s.closePath();
+      return new THREE.ExtrudeGeometry(s, { depth: 0.55, bevelEnabled: true, bevelSize: 0.12, bevelThickness: 0.1, bevelSegments: 2 }).rotateX(-Math.PI / 2).translate(0, -0.25, 0);
+    };
+    const hull = (len, wide, color, deck) => {
+      const m = new THREE.Mesh(hullShape(len, wide), M(color));
+      m.castShadow = m.receiveShadow = true;
+      g.add(m);
+      B(len - wide * 0.9, 0.06, wide - 0.2, M(deck), -wide * 0.35, 0.33, 0);
+    };
+    if (kind === 'rowboat') {
+      hull(3.2, 1.3, 0x9a6438, 0xc8955a);
+      for (const x of [-0.6, 0.5]) B(0.3, 0.08, 1.2, M(0x7a4e2a), x, 0.5, 0);      // seats
+      for (const s of [-1, 1]) { const oar = B(0.08, 0.08, 1.8, M(0xc8955a), 0, 0.6, s * 0.9); oar.rotation.x = s * 0.5; }
+    } else if (kind === 'sailboat') {
+      hull(4.4, 1.6, 0xf4f4f0, 0xc8955a);
+      B(4.0, 0.08, 0.06, M(0x2f6ab0), 0, 0.35, 0.82); B(4.0, 0.08, 0.06, M(0x2f6ab0), 0, 0.35, -0.82);   // stripes
+      B(0.14, 5, 0.14, M(0x7a4e2a), 0.4, 2.8, 0);                                  // mast
+      B(2.4, 0.1, 0.1, M(0x7a4e2a), -0.8, 0.9, 0);                                 // boom
+      const sail = new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(-2.4, 0), new THREE.Vector2(0, 4.2)])),
+        new THREE.MeshStandardMaterial({ color: 0xfaf6ea, roughness: 1, side: THREE.DoubleSide }));
+      sail.position.set(0.35, 1.0, 0.02);
+      sail.castShadow = true;
+      g.add(sail);
+    } else {
+      hull(4.2, 1.7, 0xe03a3a, 0xf0f0f0);
+      B(0.1, 0.5, 1.3, new THREE.MeshStandardMaterial({ color: 0xa8d8ff, transparent: true, opacity: 0.55, roughness: 0.1 }), 0.6, 0.7, 0);   // windshield
+      B(0.7, 0.5, 1.2, M(0x2a2a2e), 0, 0.55, 0);                                   // seat
+      B(0.6, 0.7, 0.5, M(0x3a3a40), -2.0, 0.3, 0);                                 // motor
+    }
+    // The wake: a white V behind it (shown while moving)
+    const wake = new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(-6, 2.2), new THREE.Vector2(-6, -2.2)])).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35, depthWrite: false }));
+    wake.position.set(-1.6, 0.02, 0);
+    wake.visible = false;
+    g.add(wake);
+    g.userData.wake = wake;
+    return g;
+  }
+
   buildChests() {
     const wood = WorldScene.mat(0x8a5a2a), band = WorldScene.mat(0x3a3a3a), gold = WorldScene.mat(0xe0b030, { emissive: 0x302000 });
     this.chestMeshes = this.w.chests.map((c) => {
@@ -1560,6 +1623,7 @@ export class WorldScene {
       this.figures.delete(id);
     }
 
+    this.updateBoats(t);
     // Chests
     w.chests.forEach((c, i) => {
       const cm = this.chestMeshes[i];

@@ -22,6 +22,7 @@
 import { setupTraders } from './trade.js';
 import { Ranch } from './ranch.js';
 import { Mines } from './mine.js';
+import { Boats } from './boats.js';
 import { MOBS as DUNGEON_MOBS, MELEE as DUNGEON_MELEE, RANGED as DUNGEON_RANGED } from './dungeon.js';
 
 export const LAND_Y = 2;
@@ -122,8 +123,29 @@ const RIVER_DEF = [
   { id: 'silver', name: 'Silver River', w: 16, bridges: [0.2, 0.47, 0.8], pts: [[470, -170], [600, -140], [760, -120], [950, -160], [1150, -220], [1350, -200], [1600, -170]] },
   { id: 'reed', name: 'Reed River', w: 14, bridges: [0.2, 0.55, 0.85], pts: [[-260, 470], [-250, 640], [-215, 800], [-230, 960], [-195, 1150], [-170, 1350], [-160, 1600]] },
   { id: 'long', name: 'Long River', w: 18, bridges: [0.22, 0.6], pts: [[-960, 400], [-1020, 560], [-1060, 720], [-1010, 900], [-960, 1060], [-900, 1250]] },
+  // Streams and rivers all over the countryside (each runs out to the sea)
+  { id: 'willow', name: 'Willow River', w: 12, bridges: [0.07, 0.21, 0.36, 0.5, 0.64, 0.79, 0.93], pts: [[-708, 229], [-756, 274], [-807, 315], [-872, 325], [-936, 309], [-1000, 294], [-1062, 273], [-1127, 260], [-1191, 273], [-1256, 274], [-1320, 258], [-1384, 271], [-1449, 275], [-1513, 259]] },
+  { id: 'fox', name: 'Fox River', w: 12, bridges: [0.05, 0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85, 0.95], pts: [[-317, 117], [-374, 150], [-431, 183], [-486, 219], [-541, 255], [-600, 284], [-665, 295], [-730, 297], [-795, 294], [-857, 316], [-915, 347], [-966, 388], [-1025, 417], [-1090, 413], [-1156, 409], [-1221, 416], [-1287, 420], [-1351, 433], [-1417, 441], [-1480, 460]] },
+  { id: 'pebble', name: 'Pebble Brook', w: 10, bridges: [0.25, 0.75], pts: [[552, 977], [586, 1034], [630, 1082], [668, 1135], [704, 1191], [717, 1233]] },
+  { id: 'swan', name: 'Swan River', w: 12, bridges: [0.08, 0.25, 0.42, 0.58, 0.75, 0.92], pts: [[323, 693], [331, 758], [338, 823], [350, 888], [364, 952], [403, 1005], [442, 1058], [477, 1112], [495, 1176], [498, 1242], [512, 1306], [518, 1371], [521, 1393]] },
+  { id: 'east', name: 'East River', w: 12, bridges: [0.07, 0.21, 0.36, 0.5, 0.64, 0.79, 0.93], pts: [[468, -248], [533, -252], [598, -242], [663, -234], [729, -242], [793, -255], [857, -271], [918, -293], [971, -332], [1035, -346], [1100, -353], [1165, -363], [1229, -378], [1286, -411], [1336, -454]] },
+  { id: 'otter', name: 'Otter Creek', w: 12, bridges: [0.1, 0.3, 0.5, 0.7, 0.9], pts: [[-400, 633], [-401, 699], [-418, 762], [-443, 823], [-471, 882], [-500, 941], [-509, 1006], [-522, 1071], [-529, 1136], [-552, 1197], [-578, 1258], [-605, 1292]] },
+  { id: 'mill', name: 'Mill Stream', w: 10, bridges: [0.17, 0.5, 0.83], pts: [[615, 826], [670, 862], [727, 895], [777, 938], [820, 988], [841, 1050], [855, 1092]] },
+  { id: 'cold', name: 'Cold River', w: 10, bridges: [0.12, 0.38, 0.62, 0.88], pts: [[-942, 74], [-1003, 51], [-1067, 35], [-1130, 17], [-1194, 2], [-1252, -27], [-1309, -60], [-1350, -112], [-1384, -169], [-1417, -197]] },
+  { id: 'frog', name: 'Frog Creek', w: 10, bridges: [0.17, 0.5, 0.83], pts: [[-1058, 133], [-1120, 112], [-1180, 86], [-1240, 58], [-1300, 31], [-1363, 13], [-1427, 0], [-1449, -3]] },
+  { id: 'dragon', name: 'Dragon River', w: 12, bridges: [0.06, 0.19, 0.31, 0.44, 0.56, 0.69, 0.81, 0.94], pts: [[-321, -425], [-367, -472], [-428, -498], [-486, -528], [-544, -559], [-601, -593], [-658, -626], [-718, -653], [-765, -698], [-802, -753], [-842, -805], [-885, -855], [-925, -907], [-960, -963], [-993, -1020], [-1044, -1061], [-1079, -1088]] },
+  { id: 'honey', name: 'Honey River', w: 12, bridges: [0.1, 0.3, 0.5, 0.7, 0.9], pts: [[480, 546], [534, 584], [590, 619], [635, 666], [683, 711], [724, 762], [769, 810], [811, 861], [854, 910], [891, 965], [931, 1017], [964, 1046]] },
+  { id: 'minnow', name: 'Minnow Brook', w: 10, bridges: [0.12, 0.38, 0.62, 0.88], pts: [[167, 1071], [143, 1132], [142, 1197], [168, 1257], [185, 1321], [213, 1380], [253, 1432], [288, 1487]] },
+  { id: 'north', name: 'North River', w: 10, bridges: [0.17, 0.5, 0.83], pts: [[427, -1000], [452, -1061], [471, -1124], [490, -1187], [491, -1253], [495, -1319], [495, -1384], [497, -1406]] },
+  { id: 'sunset', name: 'Sunset River', w: 10, bridges: [0.12, 0.38, 0.62, 0.88], pts: [[-1039, 282], [-1089, 324], [-1149, 352], [-1214, 352], [-1280, 347], [-1344, 361], [-1409, 358], [-1475, 355], [-1519, 357]] },
+  { id: 'crow', name: 'Crow Creek', w: 12, bridges: [0.1, 0.3, 0.5, 0.7, 0.9], pts: [[-720, -520], [-781, -543], [-846, -557], [-911, -548], [-975, -539], [-1040, -552], [-1105, -561], [-1169, -578], [-1234, -585], [-1298, -597], [-1317, -607]] },
+  { id: 'little', name: 'Little River', w: 10, bridges: [0.12, 0.38, 0.62, 0.88], pts: [[223, 932], [233, 997], [245, 1062], [275, 1121], [304, 1180], [309, 1245], [312, 1310], [322, 1375], [341, 1438], [344, 1460]] },
 ];
 export const RIVERS = RIVER_DEF.map((rv, i) => {
+  // One that starts in a lake flows out from where it leaves the lake (not across it)
+  let from = 0;
+  rv.pts.forEach(([x, z], k) => { if (LAKES.some((l) => Math.hypot(x - l.x, z - l.z) < l.r - 15)) from = k; });
+  rv = { ...rv, pts: rv.pts.slice(from) };
   // Fill in points every ~15 m with a gentle wiggle, and stop at the coast
   const pts = [];
   let s = 0;
@@ -614,6 +636,7 @@ export class World {
     ];
     // Your land around your home: what you build and the animals you buy (game/ranch.js)
     this.ranch = new Ranch(this);
+    this.boats = new Boats(this);   // boats you bought (game/boats.js)
     // Mines: ore rocks to break (game/mine.js)
     this.mines = new Mines(this);
     // The war: which camps are free, the quests, and the people in the towns
@@ -926,6 +949,7 @@ export class World {
       if (hero.inBuilding && this.citizen) this.citizen.updateInterior(hero, s, dt);   // inside a city building (game/citizen.js)
       else if (hero.inRocket) this.updateRocketInterior(s, dt);
       else if (hero.inJet) this.flyJet(s, dt);
+      else if (hero.inBoat) this.boats.sail(hero, s, dt);
       else this.updateHero(s, dt);
       if (!hero.inJet && !hero.inRocket && this.jet.alive) this.parkedJet(dt);
       if (!this.jet.alive) {
@@ -1085,6 +1109,8 @@ export class World {
     }
     // Peacetime shop counters (game/citizen.js)
     if (this.citizen) this.citizen.use(h);
+    const boat = this.boats.useNear(h);
+    if (boat) h.use = boat;
     // The dungeon under each Red Army camp
     for (const id of CAMP_IDS) {
       const d = campDoor(id);
@@ -1099,6 +1125,7 @@ export class World {
       else if (h.use.kind === 'talk') this.talk(h.use.npc);
       else if (h.use.kind === 'rocketInterior') this.enterRocketInterior();
       else if (h.use.kind === 'jet') this.board();
+      else if (h.use.kind === 'boat') this.boats.board(h, h.use.boat);
       else if (h.use.kind === 'garage') this.swapCraft(gi);
       else this.emit('mission', { kind: h.use.landmark.kind, landmark: h.use.landmark });
     }
@@ -1120,7 +1147,8 @@ export class World {
 
   respawnHero() {
     const h = this.hero;
-    Object.assign(h, { tower: null, scope: null, placing: null, elev: 0, x: SPAWN.x + h.index * 2, z: SPAWN.z + h.index, alive: true, hp: h.maxHp, deadT: 0, safeT: 2, rollT: 0, inJet: false, inRocket: false });
+    if (h.inBoat) h.inBoat.rider = null;
+    Object.assign(h, { inBoat: null, tower: null, scope: null, placing: null, elev: 0, x: SPAWN.x + h.index * 2, z: SPAWN.z + h.index, alive: true, hp: h.maxHp, deadT: 0, safeT: 2, rollT: 0, inJet: false, inRocket: false });
     this.emit('respawn', { hero: h });
   }
 

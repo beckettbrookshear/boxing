@@ -5,6 +5,7 @@
 import { Menu, esc } from './ui.js';
 import { offers, trade, traderTitle, traderHello, isFriend } from './game/trade.js';
 import { BUILDS, BUILD_IDS, GOODS } from './game/ranch.js';
+import { BOATS } from './game/boats.js';
 import { GEAR, LANDMARKS, BADGES, ISLANDS, LAKES, RIVERS, WILDWOODS, MAZES, wildwoodEdge, TROPHY_KINDS, MELEE, RANGED, CAMP_IDS, WORLD_R, coastR, groundAt, insideHome } from './game/world.js';
 
 const CSS = `
@@ -330,6 +331,8 @@ export class WorldUI {
       c.fillStyle = '#fff'; c.font = '10px sans-serif'; c.fillText('⚔', X(zn.x), Z(zn.z) + 1);
       c.font = '18px sans-serif';
     }
+    // Your boats (game/boats.js)
+    if (w.boats) { c.font = '13px sans-serif'; for (const b of w.boats.list) if (!b.rider) c.fillText(BOATS[b.kind].icon, X(b.x), Z(b.z)); c.font = '18px sans-serif'; }
     for (const l of LANDMARKS) {
       if (w.trophies[l.kind]) { c.fillStyle = '#ffd23f'; c.beginPath(); c.arc(X(l.x), Z(l.z), 12, 0, 7); c.fill(); }
       c.fillText(l.icon, X(l.x), Z(l.z));
@@ -457,6 +460,7 @@ export class WorldUI {
       case 'roll': if (ok) sound.whoosh(); break;
       case 'build': ui.popup(`${e.def.icon} ${e.def.name.toUpperCase()}!`, side); if (ok) sound.tone({ freq: 300, endFreq: 520, dur: 0.12, gain: 0.1, type: 'triangle' }); break;
       case 'stored': if (w.heroes.some((h) => !h.inJet && w.ranch.inLand(h.x, h.z, -15))) ui.popup(`🏭 WAREHOUSE +${e.text}`, side); break;
+      case 'boatIn': ui.popup(`${e.def.icon} ${e.def.name.toUpperCase()}! STICK TO STEER · Y AT THE SHORE TO GET OUT`, side); break;
       case 'unbuild': ui.popup(`🧹 PICKED UP · +${e.gold} 🪙`, side); break;
       case 'mineHit': if (ok) sound.tone({ freq: e.broke ? 520 : 1250, endFreq: e.broke ? 180 : 900, dur: e.broke ? 0.2 : 0.06, gain: 0.09, type: e.broke ? 'square' : 'triangle' }); input.rumble(0.15, 0.3, 50, e.hero.slot); break;
       case 'mineEnter': ui.popup(`⛏️ ${e.mine.name.toUpperCase()} · HIT THE ORE ROCKS ${[...new Set([...e.mine.mine.ores, e.mine.mine.deep])].map((k) => GOODS[k].icon).join(' ')}`, side); break;
