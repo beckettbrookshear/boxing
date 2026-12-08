@@ -25,6 +25,8 @@ export class Menu {
       d.addEventListener('mouseenter', () => { this.index = i; this.refresh(); });
       d.addEventListener('click', () => { this.index = i; (it.action || it.right || (() => {}))(); this.render(); });
       this.el.appendChild(d);
+      // In a long scrolling list, keep the chosen item on screen
+      if (i === this.index && d.scrollIntoView) d.scrollIntoView({ block: 'nearest' });
     });
   }
 

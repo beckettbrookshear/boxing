@@ -13,6 +13,7 @@ import { CRAFTS } from '../game/air.js';
 import { WarZoneArt } from './warzones.js';
 import { CitizenArt } from './citizen.js';
 import { RanchArt } from './ranch.js';
+import { MineArt } from './mine.js';
 import { ISLANDS, LANDMARKS, TREES, HOUSES, WELLS, LAKES, RIVERS, WILDWOODS, MAZES, mazeAt,HOME, LAND_Y, CONTINENT_R, CAMP_DUNGEONS, campDoor, coastR, insideHome, forwardOf, groundAt } from '../game/world.js';
 import { LEVELS } from '../game/dungeon.js';
 import { Sky, Environment, PALETTE, waterNormalTexture, waterMaterial, treeGeometries, hillGeometry, smoothHumanoid, smoothEyes, firstPersonArms, GEAR as LOOK } from './cozy.js';
@@ -91,6 +92,7 @@ export class WorldScene {
     this.warArt = world.war ? new WarZoneArt(this) : null;
     this.citizenArt = world.citizen ? new CitizenArt(this) : null;   // peacetime (render/citizen.js)
     this.ranchArt = world.ranch && !world.demo ? new RanchArt(this) : null;   // your land (render/ranch.js)
+    this.mineArt = world.mines ? new MineArt(this) : null;   // the mines (render/mine.js)
     this.bombMeshes = new Map();
     this.bombGeo = new THREE.CapsuleGeometry(0.25, 0.8, 4, 8).rotateX(Math.PI / 2);
     this.bombMat = new THREE.MeshStandardMaterial({ color: 0x3a3a3a, roughness: 0.5, metalness: 0.4 });
@@ -251,7 +253,7 @@ export class WorldScene {
         s.add(ground);
       }
       for (const h of is.hills) {
-        const hill = new THREE.Mesh(hillGeometry(h.r, h.h, i + h.r), i % 2 ? rock : hillMat);
+        const hill = new THREE.Mesh(hillGeometry(h.r, h.h, i + h.r), i % 2 || is.mine ? rock : hillMat);
         hill.position.set(h.x, LAND_Y + h.h / 2, h.z);
         hill.castShadow = hill.receiveShadow = true;
         s.add(hill);
@@ -489,6 +491,7 @@ export class WorldScene {
       if (Math.hypot(x, z) > coastR(x, z) - 25 || g.kind !== 'land' || g.bridge || g.clearing || g.maze || mazeAt(x + 6, z) || mazeAt(x - 6, z) || mazeAt(x, z + 6) || mazeAt(x, z - 6)) return false;
       if (this.safeGreen(x, z) > 0.05) return false;
       if (runways.some((r) => Math.hypot(x - r.x, z - r.z) < r.len / 2 + 15)) return false;
+      if (ISLANDS.some((is) => is.mine && Math.hypot(x - is.x, z - is.z) < is.r)) return false;   // keep the quarries clear
       return !ISLANDS.some((is) => is.hills.some((h) => Math.hypot(x - h.x, z - h.z) < h.r + pad));
     };
     const spot = (pad) => { for (let k = 0; k < 40; k++) { const a = rnd() * 6.283, d = Math.sqrt(rnd()) * CONTINENT_R; const x = Math.cos(a) * d, z = Math.sin(a) * d; if (ok(x, z, pad)) return { x, z }; } return null; };
@@ -1592,6 +1595,7 @@ export class WorldScene {
     if (this.warArt) this.warArt.render(dt);
     if (this.citizenArt) this.citizenArt.render(dt);
     if (this.ranchArt) this.ranchArt.render(dt);
+    if (this.mineArt) this.mineArt.render(dt);
     this.drawBombs(dt);
 
     const gl = this.gl, H = window.innerHeight, split = this.views.length > 1;

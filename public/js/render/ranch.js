@@ -148,6 +148,103 @@ export class RanchArt {
         g.userData.legs = [];
         for (const x of [-0.25, 0.25]) for (const z of [-0.15, 0.15]) g.userData.legs.push(P('box', 0.12, 0.25, 0.12, 0xf4a8b0, x, 0.12, z));
         break;
+      // The warehouse: walls (matching game/ranch.js wallBoxes), a doorway in
+      // its front (+x), a pitched roof, shelves, and crates that fill up as
+      // your bag does (see render)
+      case 'warehouse': {
+        const W = 8, D = 6, H = 3.6, t = 0.3, door = 2.4, side = (D - door) / 2, plank = 0xb0703e, trim = 0x6a4428;
+        P('box', W, 0.06, D, 0x9a8a74, 0, 0.03, 0);                                   // concrete floor
+        P('box', t, H, D, plank, -W / 2 + t / 2, H / 2, 0);
+        for (const s of [-1, 1]) {
+          P('box', W, H, t, plank, 0, H / 2, s * (D / 2 - t / 2));
+          P('box', t, H, side, plank, W / 2 - t / 2, H / 2, s * (D / 2 - side / 2));
+        }
+        P('box', t, H - 2.6, door, plank, W / 2 - t / 2, 2.6 + (H - 2.6) / 2, 0);      // over the door
+        for (const s of [-1, 1]) P('box', t + 0.06, 2.6, 0.14, trim, W / 2 - t / 2, 1.3, s * door / 2);   // door frame
+        P('box', 0.06, 0.6, 1.8, 0x2f6ab0, W / 2 + 0.02, H + 0.2, 0);                // the sign
+        P('box', 0.04, 0.4, 1.4, 0xf4e8c8, W / 2 + 0.05, H + 0.2, 0);
+        // Roof: two slopes and gable ends
+        const rise = 1.4, slope = Math.hypot(D / 2 + 0.3, rise);
+        for (const s of [-1, 1]) {
+          const r = P('box', W + 0.5, 0.18, slope, 0x8a3a2a, 0, H + rise / 2, s * (D / 4 + 0.075));
+          r.rotation.x = s * Math.atan2(rise, D / 2 + 0.3);
+        }
+        const tri = new THREE.Shape([new THREE.Vector2(-D / 2, 0), new THREE.Vector2(D / 2, 0), new THREE.Vector2(0, rise)]);
+        const gableGeo = new THREE.ExtrudeGeometry(tri, { depth: t, bevelEnabled: false }).translate(0, 0, -t / 2).rotateY(Math.PI / 2);
+        for (const x of [-W / 2 + t / 2, W / 2 - t / 2]) {
+          const gable = new THREE.Mesh(gableGeo, this.mat(plank));
+          gable.position.set(x, H, 0);
+          gable.castShadow = gable.receiveShadow = true;
+          g.add(gable);
+        }
+        // Shelves on the back and side walls, and the crates on them
+        g.userData.crates = [];
+        const crateCols = [0xc89a5a, 0xb07a40, 0xd8aa6a];
+        const shelfAt = [];
+        for (let i = 0; i < 4; i++) shelfAt.push([-W / 2 + 0.75, -D / 2 + 0.9 + i * 1.4, 0]);
+        for (let i = 0; i < 4; i++) for (const s of [-1, 1]) shelfAt.push([-W / 2 + 2.2 + i * 1.3, s * (D / 2 - 0.65), 1]);
+        for (const [sx, sz, along] of shelfAt) {
+          for (const y of [0.05, 1.0, 1.95]) P('box', along ? 1.2 : 0.9, 0.06, along ? 0.9 : 1.2, trim, sx, y + 0.03, sz);
+          for (const dx of [-1, 1]) for (const dz of [-1, 1]) P('box', 0.06, 2.5, 0.06, trim, sx + dx * (along ? 0.57 : 0.42), 1.25, sz + dz * (along ? 0.42 : 0.57));
+          for (const y of [0.1, 1.05, 2.0]) {
+            const c = P('box', 0.6, 0.55, 0.6, crateCols[g.userData.crates.length % 3], sx, y + 0.28, sz);
+            c.rotation.y = (g.userData.crates.length * 0.7) % 0.4 - 0.2;
+            c.visible = false;
+            g.userData.crates.push(c);
+          }
+        }
+        break;
+      }
+      // Furniture (inside the house)
+      case 'sofa':
+        P('box', 2, 0.42, 0.85, 0x3a6ab0, 0, 0.3, 0.02);                             // seat
+        P('box', 2, 0.55, 0.22, 0x325c9a, 0, 0.72, -0.33);                           // back
+        for (const x of [-0.92, 0.92]) P('box', 0.18, 0.62, 0.85, 0x325c9a, x, 0.4, 0.02);   // arms
+        for (const x of [-0.5, 0.5]) P('box', 0.9, 0.14, 0.6, 0x4a7ac8, x, 0.57, 0.08);    // cushions
+        break;
+      case 'armchair':
+        P('box', 0.85, 0.42, 0.85, 0xc05a3a, 0, 0.3, 0);
+        P('box', 0.2, 0.6, 0.85, 0xa84a2e, -0.33, 0.75, 0);
+        for (const z of [-0.36, 0.36]) P('box', 0.85, 0.55, 0.14, 0xa84a2e, 0, 0.4, z);
+        P('box', 0.6, 0.12, 0.6, 0xd86a48, 0.05, 0.56, 0);
+        break;
+      case 'dtable':
+        P('box', 1.4, 0.08, 0.9, 0xb07a48, 0, 0.76, 0);
+        for (const x of [-0.6, 0.6]) for (const z of [-0.36, 0.36]) P('box', 0.08, 0.74, 0.08, 0x7a4e2a, x, 0.37, z);
+        P('cyl', 0.24, 0.02, 0.24, 0xffffff, -0.35, 0.81, 0); P('cyl', 0.24, 0.02, 0.24, 0xffffff, 0.35, 0.81, 0);   // plates
+        P('cyl', 0.12, 0.22, 0.12, 0xff6a6a, 0, 0.91, 0);                                                         // a vase
+        break;
+      case 'chair':
+        P('box', 0.5, 0.06, 0.5, 0xd8a060, 0, 0.46, 0);
+        for (const x of [-0.21, 0.21]) for (const z of [-0.21, 0.21]) P('box', 0.05, 0.45, 0.05, 0x9a6438, x, 0.22, z);
+        P('box', 0.05, 0.5, 0.5, 0xd8a060, -0.23, 0.74, 0);
+        break;
+      case 'shelf': {
+        const colors = [0xd04040, 0x3a8ad0, 0x40a050, 0xe0b030, 0x8a4ac0, 0xe07a30];
+        P('box', 1.4, 1.9, 0.08, 0x7a4e2a, 0, 0.95, -0.19);
+        for (const x of [-0.68, 0.68]) P('box', 0.06, 1.9, 0.45, 0x8a5a32, x, 0.95, 0);
+        for (const y of [0.05, 0.6, 1.15, 1.7]) P('box', 1.4, 0.05, 0.45, 0x8a5a32, 0, y, 0);
+        for (const y of [0.08, 0.63, 1.18]) for (let i = 0; i < 9; i++) P('box', 0.1, 0.3 + ((i * 7 + y * 10) % 3) * 0.06, 0.3, colors[(i + y * 10) % 6 | 0], -0.55 + i * 0.135, y + 0.2, 0.02);
+        break;
+      }
+      case 'tv':
+        P('box', 1.2, 0.45, 0.45, 0x5a3a24, 0, 0.23, 0);                               // stand
+        P('box', 1.1, 0.65, 0.06, 0x1a1a1e, 0, 0.85, -0.05);                           // screen
+        P('box', 1.0, 0.56, 0.02, 0x3a7ad8, 0, 0.85, -0.01, new THREE.MeshBasicMaterial({ color: 0x5a9ae8 }));   // the picture
+        break;
+      case 'lamp':
+        P('cyl', 0.34, 0.05, 0.34, 0x3a3a3a, 0, 0.03, 0);
+        P('cyl', 0.04, 1.45, 0.04, 0x3a3a3a, 0, 0.75, 0);
+        P('cone', 0.42, 0.34, 0.42, 0xffe8a0, 0, 1.55, 0, new THREE.MeshBasicMaterial({ color: 0xfff0b0 }));
+        break;
+      case 'plant':
+        P('cyl', 0.36, 0.36, 0.36, 0xc0603a, 0, 0.18, 0);
+        for (let i = 0; i < 5; i++) { const l = P('cone', 0.16, 0.6, 0.16, 0x3aa048, Math.cos(i * 1.26) * 0.1, 0.62, Math.sin(i * 1.26) * 0.1); l.rotation.set(Math.sin(i * 1.26) * 0.5, 0, -Math.cos(i * 1.26) * 0.5); }
+        break;
+      case 'rug2':
+        P('box', 2, 0.02, 1.4, 0x3a6ad0, 0, 0.011, 0);
+        P('box', 1.6, 0.022, 1.0, 0x7aa8f0, 0, 0.012, 0);
+        break;
       case 'remove':
         P('cyl', 1.4, 0.05, 1.4, 0xffffff, 0, 0.05, 0);
         break;
@@ -206,6 +303,12 @@ export class RanchArt {
       if (def.crop) {
         const k = th.stock ? 1 : Math.min(1, th.t / def.every);
         for (const p of m.group.userData.plants) { p.scale.setScalar(0.25 + 0.75 * k); p.children[0].material = this.mat(th.stock ? (th.type === 'wheat' ? 0xe8c050 : 0x5ac048) : 0x8ac050); if (th.type === 'wheat') p.children[1].material = p.children[0].material; else p.children[1].visible = !!th.stock; }
+      }
+      // The warehouse's crates: more of them the more you have stored
+      if (m.group.userData.crates) {
+        const total = Object.values(r.bag).reduce((a, n) => a + Math.max(0, n), 0);
+        const show = Math.min(m.group.userData.crates.length, Math.ceil(total / 3));
+        m.group.userData.crates.forEach((c, i) => { c.visible = i < show; });
       }
       // Something to collect: its icon bobs above it (the sprite turns with
       // the group, so it's placed in the group's own space)

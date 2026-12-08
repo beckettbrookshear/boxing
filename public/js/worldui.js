@@ -5,7 +5,7 @@
 import { Menu, esc } from './ui.js';
 import { offers, trade, traderTitle, traderHello, isFriend } from './game/trade.js';
 import { BUILDS, BUILD_IDS, GOODS } from './game/ranch.js';
-import { GEAR, LANDMARKS, BADGES, ISLANDS, LAKES, RIVERS, WILDWOODS, MAZES, wildwoodEdge, TROPHY_KINDS, MELEE, RANGED, CAMP_IDS, WORLD_R, coastR, groundAt } from './game/world.js';
+import { GEAR, LANDMARKS, BADGES, ISLANDS, LAKES, RIVERS, WILDWOODS, MAZES, wildwoodEdge, TROPHY_KINDS, MELEE, RANGED, CAMP_IDS, WORLD_R, coastR, groundAt, insideHome } from './game/world.js';
 
 const CSS = `
 #wd-hud .buildtip { position: absolute; left: 50%; bottom: 24%; transform: translateX(-50%); text-align: center; font-size: clamp(14px, 1.6vw, 24px);
@@ -310,6 +310,7 @@ export class WorldUI {
     c.font = '18px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
     for (const is of ISLANDS) {
       if (is.town) c.fillText('🏠', X(is.x), Z(is.z));
+      if (is.mine) c.fillText('⛏️', X(is.x), Z(is.z));
       if (is.camp) { c.fillStyle = w.liberated[is.id] ? '#3a6ae0' : '#d03020'; c.fillRect(X(is.x) - 2, Z(is.z) - 10, 3, 16); c.fillRect(X(is.x) + 1, Z(is.z) - 10, 9, 6); }
     }
     // Where your quests point
@@ -356,14 +357,17 @@ export class WorldUI {
   // The build menu (in the trade window): pick something, then place it on your land
   openBuild(hero) {
     this.trading = { build: true, hero };
-    this.tradeEl.querySelector('h2').textContent = '🔨 Build on your land';
     const w = this.world, r = w.ranch;
-    this.tradeEl.querySelector('.says').textContent = 'Build anything: a ranch, a farm, a blacksmith\'s... Sell what you make in town!';
+    // Inside your house: furniture. Outside: everything else.
+    const indoors = insideHome(hero.x, hero.z);
+    this.tradeEl.querySelector('h2').textContent = indoors ? '🛋️ Furnish your house' : '🔨 Build on your land';
+    this.tradeEl.querySelector('.says').textContent = indoors ? 'Make it yours! Furniture goes anywhere in the house (but keep a way to your bed).'
+      : 'Build anything: a ranch, a farm, a blacksmith\'s, a warehouse... Sell what you make in town! (Go inside your house to place furniture.)';
     this.tradeEl.querySelector('.purse').innerHTML = `🪙 <b>${w.gold}</b> gold${r.bagText() ? ` &nbsp; 🧺 ${r.bagText()}` : ''} &nbsp; 🏗️ ${r.things.length} built · 🐾 ${r.animals.length} animals`;
     const makes = (d) => (d.makes ? ` → ${GOODS[d.makes].icon}` : '');
     this.tradeMenu.items = [
-      ...BUILD_IDS.map((id) => {
-        const d = BUILDS[id], ok = d.tool || w.gold >= d.price;
+      ...BUILD_IDS.filter((id) => BUILDS[id].tool || !!BUILDS[id].indoor === indoors).map((id) => {
+        const d = BUILDS[id], ok = d.tool || w.gold >= d.price || r.hasBag(d);
         const needs = d.needs ? Object.entries(d.needs).map(([g, n]) => `${n > 1 ? n : ''}${GOODS[g].icon}`).join(' + ') + ' → ' : '';
         return {
           label: () => `<span class="row${ok ? '' : ' no'}"><span>${d.icon} ${esc(d.name)}${makes(d)}<small>${needs ? esc(needs) : ''}${esc(d.desc)}</small></span>${d.price ? `<span class="cost">${d.price} 🪙</span>` : ''}</span>`,
@@ -448,7 +452,10 @@ export class WorldUI {
       case 'kill': if (ok) sound.tone({ freq: 220, endFreq: 90, dur: 0.18, gain: 0.08, type: 'square' }); break;
       case 'roll': if (ok) sound.whoosh(); break;
       case 'build': ui.popup(`${e.def.icon} ${e.def.name.toUpperCase()}!`, side); if (ok) sound.tone({ freq: 300, endFreq: 520, dur: 0.12, gain: 0.1, type: 'triangle' }); break;
+      case 'stored': if (w.heroes.some((h) => !h.inJet && w.ranch.inLand(h.x, h.z, -15))) ui.popup(`🏭 WAREHOUSE +${e.text}`, side); break;
       case 'unbuild': ui.popup(`🧹 PICKED UP · +${e.gold} 🪙`, side); break;
+      case 'mineHit': if (ok) sound.tone({ freq: e.broke ? 520 : 1250, endFreq: e.broke ? 180 : 900, dur: e.broke ? 0.2 : 0.06, gain: 0.09, type: e.broke ? 'square' : 'triangle' }); input.rumble(0.15, 0.3, 50, e.hero.slot); break;
+      case 'mineEnter': ui.popup(`⛏️ ${e.mine.name.toUpperCase()} · HIT THE ORE ROCKS ${[...new Set([...e.mine.mine.ores, e.mine.mine.deep])].map((k) => GOODS[k].icon).join(' ')}`, side); break;
       case 'harvest': ui.popup(`+${e.n} ${e.good.icon} ${(e.n === 1 ? e.good.one : e.good.name).toUpperCase()}`, side); if (ok) sound.tone({ freq: 660, endFreq: 990, dur: 0.1, gain: 0.08 }); break;
       case 'nope': if (e.why === 'build') { ui.popup(e.text.toUpperCase(), side, 'counter'); break; }
         ui.popup(e.why === 'bow' ? 'NO BOW YET: FIND A CHEST!' : e.why === 'bombs' ? 'NO BOMBS: LAND TO RELOAD' : 'NO ARROWS!', side, 'counter'); break;

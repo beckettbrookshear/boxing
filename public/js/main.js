@@ -594,6 +594,17 @@ const LOCAL_DEV = (() => {
     || /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h);
 })();
 
+// Only the computer the game runs on (not the Xbox or anything else on the
+// home network): opened at localhost / 127.x, or as a file.
+const THIS_COMPUTER = (() => {
+  const h = location.hostname;
+  return location.protocol === 'file:' || h === '' || h === 'localhost' || h === '::1' || h === '[::1]' || /^127\./.test(h);
+})();
+// Test mode: infinite everything in Mega Mix, for trying things out. A setting
+// you can only see (and that only works) on this computer. Test games are
+// never saved, so your real adventure stays as it was.
+const testMode = () => THIS_COMPUTER && !!settings.testMode;
+
 // Skip the Mega Mix war: free every Red Army camp at once, which wins the war
 // and starts peacetime (game/citizen.js).
 function devSkipWar() {
@@ -623,6 +634,7 @@ function startWorld(opts = {}) {
   if (opts.save) restore(world, opts.save);
   else if (worldSave && !opts.skipWar) writeSave(SAVE_SLOT + '-backup', worldSave);
   world.noSave = !!opts.skipWar;   // a dev shortcut game never replaces your real save
+  if (testMode()) { world.testMode = true; world.noSave = true; world.topUp(); }
   app.saveT = 2;
   world.on((e, w) => {
     if (SAVE_SOON.has(e.type)) app.saveT = Math.min(app.saveT, 1);
@@ -635,7 +647,8 @@ function startWorld(opts = {}) {
   worldUI.start(world, app.wscene);
   if (opts.skipWar) devSkipWar();
   goto('world');
-  if (opts.save) ui.flash('🌍 WELCOME BACK', describe(opts.save), 2600, 'fight');
+  if (world.testMode) ui.flash('🧪 TEST MODE', 'Infinite everything · this game won\'t be saved', 2600, 'fight');
+  else if (opts.save) ui.flash('🌍 WELCOME BACK', describe(opts.save), 2600, 'fight');
   else ui.flash('🌍 MEGA MIX', 'Win the 4 trophies: 🥊 ✈️ ⚔️ 🎯', 2600, 'fight');
 }
 
@@ -733,6 +746,11 @@ const MENUS = {
       worldCraftItem(() => (settings.worldPlayers === 2 ? 'P1 Vehicle' : 'Vehicle'), 'worldCraft'),
       { show: () => settings.worldPlayers === 2, ...worldCraftItem(() => 'P2 Vehicle', 'worldCraft2') },
       { label: 'Starting weapon: 🎯 Sniper Rifle ∞' },
+      // Only on this computer (see THIS_COMPUTER)
+      { show: () => THIS_COMPUTER, label: () => `🧪 Test Mode: ${settings.testMode ? '<b>ON</b> <small>(infinite gold, ammo, health, bombs · not saved)</small>' : 'Off <small>(only on this computer)</small>'}`,
+        action: () => { settings.testMode = !settings.testMode; saveSettings(); syncTitleItems(); },
+        left: () => { settings.testMode = !settings.testMode; saveSettings(); syncTitleItems(); },
+        right: () => { settings.testMode = !settings.testMode; saveSettings(); syncTitleItems(); } },
       backItem,
     ],
   },

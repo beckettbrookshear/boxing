@@ -74,6 +74,26 @@ if (q.get('fp')) world.hero.cameraMode = 'first';
 if (q.get('peace')) world.winWar();
 // ?trade=1: open the trade window with the nearest townsperson (after ?npc=)
 if (q.get('gold')) world.gold = +q.get('gold');
+// ?test=1: test mode (infinite everything) · ?selftest=1: run the build / collect / sell loop and log it
+if (q.get('test')) { world.testMode = true; }
+if (q.get('selftest')) setTimeout(() => {
+  const r = world.ranch, h = world.hero, log = (m) => console.log('SELFTEST ' + m);
+  world.gold = 500; h.x = -12; h.z = 26; h.face = Math.PI; h.pitch = 0;
+  r.startPlacing(h, 'chicken'); log('chicken fits=' + h.placing.ok + ' why=' + h.placing.why + ' at ' + h.placing.x + ',' + h.placing.z);
+  r.place(h); log('animals=' + r.animals.length + ' gold=' + world.gold);
+  h.face = Math.PI / 2; r.startPlacing(h, 'fence'); log('fence rot=' + h.placing.rot + ' ok=' + h.placing.ok + ' why=' + h.placing.why); r.place(h);
+  log('things=' + r.things.length + ' solids blocked=' + world.blocked(h.placing.x, h.placing.z, 0.1) + ' gold=' + world.gold);
+  r.stopPlacing(h);
+  for (let i = 0; i < 40 * 60; i++) r.update(1 / 60);
+  const a = r.animals[0]; log('chicken stock=' + a.stock);
+  h.x = a.x + 0.5; h.z = a.z; r.update(0.016); log('bag=' + JSON.stringify(r.bag));
+  const n = world.npcs.find((x) => x.trade && !x.giver);
+  wui.openTrade(n, h); go('worldTrade');
+  const i = wui.tradeMenu.items.findIndex((it) => it.label().includes('Egg'));
+  log('sell row ' + i + ' ' + (i >= 0 ? wui.tradeMenu.items[i].label().replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ') : ''));
+  const g0 = world.gold; if (i >= 0) wui.tradeMenu.items[i].action(); log('gold ' + g0 + ' -> ' + world.gold + ' bag=' + JSON.stringify(r.bag));
+  world.testMode = true; world.update(0.016); log('test mode gold=' + world.gold + ' arrows=' + h.arrows);
+}, 600);
 // ?ranch=1: a sample place on your land (a pen with animals, fields, a forge and an oven), things ready to collect
 if (q.get('ranch')) {
   const r = world.ranch, X = -20, Z = 24;
@@ -83,6 +103,15 @@ if (q.get('ranch')) {
   r.build('wheat', X + 2, Z + 1, 0, 0, { stock: 3 }); r.build('carrots', X + 5.5, Z + 1, 0, 0, { t: 30 });
   r.build('forge', X + 3, Z + 6, 0, 0, { stock: 2 }); r.build('oven', X + 7, Z + 6); r.build('loom', X - 0.5, Z + 9, 1);
   r.bag = { egg: 4, milk: 2, tools: 3 };
+}
+// ?furnish=1: a warehouse beside the house (full of crates) and furniture in the house
+if (q.get('furnish')) {
+  const r = world.ranch, X = -20, Z = 12;
+  r.build('warehouse', X + 13, Z + 15, 1);
+  r.bag = { ...r.bag, egg: 20, wheat: 25, milk: 12, wool: 9 };
+  r.build('rug2', X + 1.5, Z + 0.6); r.build('sofa', X + 1.5, Z + 2.3, 2); r.build('tv', X + 1.5, Z - 1.3, 0);
+  r.build('armchair', X + 3.6, Z + 1.2, 2); r.build('shelf', X - 1.6, Z - 3.0, 0); r.build('lamp', X - 2.4, Z + 2.9);
+  r.build('plant', X + 4, Z + 3); r.build('dtable', X + 3.2, Z - 0.6, 0); r.build('chair', X + 2.2, Z - 0.6);
 }
 // ?place=TYPE: start placing that (the see-through preview) · ?buildmenu=1: open the build menu
 if (q.get('place')) setTimeout(() => world.ranch.startPlacing(world.hero, q.get('place')), 300);

@@ -21,6 +21,7 @@
 
 import { setupTraders } from './trade.js';
 import { Ranch } from './ranch.js';
+import { Mines } from './mine.js';
 import { MOBS as DUNGEON_MOBS, MELEE as DUNGEON_MELEE, RANGED as DUNGEON_RANGED } from './dungeon.js';
 
 export const LAND_Y = 2;
@@ -63,6 +64,15 @@ export const ISLANDS = [
   area('oakvale', 'Oakvale', 520, 160, 46, { town: true }),
   area('seaside', 'Lakeside', -560, -460, 46, { town: true }),
   area('highfield', 'Highfield', 300, -760, 48, { town: true, hills: [[30, -32, 9, 12]] }),
+  // Mines (game/mine.js): a rocky mountain with a tunnel into it, and a
+  // quarry in front full of ore rocks. The farther from home, the better the
+  // ore; `deep` is what's in the tunnel.
+  ...[
+    ['pebblepit', 'Pebble Pit Mine', 160, 160, ['coal', 'coal', 'iron'], 'iron'],
+    ['ironstone', 'Ironstone Mine', -440, 100, ['iron', 'iron', 'coal', 'coal', 'gold'], 'gold'],
+    ['goldrush', 'Goldrush Mine', 500, 740, ['gold', 'iron', 'iron', 'coal'], 'gem'],
+    ['crystal', 'Crystal Caves', 840, -860, ['gem', 'gold', 'gold', 'iron'], 'gem'],
+  ].map(([id, name, x, z, ores, deep]) => area(id, name, x, z, 40, { mine: { ores, deep }, hills: [[0, -24, 14, 20]] })),
   // The Red Army's camps: one behind the front line of every war zone
   // (game/warzones.js ZONES_DEF: same ids and spots). Go down into each camp's
   // dungeon and bring out what it guards; free them all to win the war.
@@ -513,6 +523,7 @@ export const TREES = (() => {
       const d = Math.hypot(x - is.x, z - is.z);
       if (is.runway && onRunway(is.runway, x, z, 10)) return false;
       if ((is.town || is.camp) && d < is.r * 0.85) return false;
+      if (is.mine && d < is.r) return false;
       if (is.hills.some((h) => Math.hypot(h.x - x, h.z - z) < h.r + 1)) return false;
     }
     if (LANDMARKS.some((l) => Math.hypot(l.x - x, l.z - z) < l.solid + 8)) return false;
@@ -603,6 +614,8 @@ export class World {
     ];
     // Your land around your home: what you build and the animals you buy (game/ranch.js)
     this.ranch = new Ranch(this);
+    // Mines: ore rocks to break (game/mine.js)
+    this.mines = new Mines(this);
     // The war: which camps are free, the quests, and the people in the towns
     this.liberated = {};
     this.quests = QUESTS.map((q) => ({ ...q, status: 'available' }));
@@ -904,6 +917,7 @@ export class World {
     if (dt <= 0) return;
     dt = Math.min(dt, 0.05);
     this.time += dt;
+    if (this.testMode) this.topUp();
     // Each player in turn, with this.hero / this.jet pointing at theirs
     this.heroes.forEach((hero, i) => {
       this.hero = hero;
@@ -936,6 +950,7 @@ export class World {
     this.updateMissiles(dt);
     if (this.war) this.war.update(dt);
     this.ranch.update(dt);
+    this.mines.update(dt);
   }
 
   // First person: the right stick, arrow keys or mouse turn you and tilt your
@@ -957,6 +972,24 @@ export class World {
     const m = Math.hypot(x, z);
     if (m > 1) { x /= m; z /= m; }
     return { x, z };
+  }
+
+  // Test mode (main.js, only on the computer the game runs on): never run out
+  // of anything. Gold, arrows and ammo, health, bombs and missiles, boost,
+  // and the jet's armor are all kept full.
+  topUp() {
+    this.gold = Math.max(this.gold, 99999);
+    for (const h of this.heroes) {
+      h.arrows = Math.max(h.arrows, 999);
+      if (h.alive) { h.hp = h.maxHp; h.safeT = Math.max(h.safeT, 0.2); }   // nothing can hurt you
+    }
+    for (const j of this.jets) {
+      if (!j || !j.alive) continue;
+      j.bombs = Math.max(j.bombs ?? 0, 8);
+      j.missileCD = Math.min(j.missileCD, 0.3);
+      j.boost = 1;
+      j.hp = 100;
+    }
   }
 
   controls(h) {
@@ -1125,6 +1158,7 @@ export class World {
       this.hurtMob(m, dmg, h, w.push * (big ? 1.5 : 1));
       hit++;
     }
+    hit += this.mines.swing(h, w.reach, big, h.fistMode ? 'fists' : h.melee);   // ore rocks (game/mine.js)
     this.emit('swing', { hero: h, weapon: h.fistMode ? 'fists' : h.melee, big, hit });
   }
 
