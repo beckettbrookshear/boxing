@@ -310,7 +310,11 @@ export class WorldUI {
     c.font = '18px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
     for (const is of ISLANDS) {
       if (is.town) c.fillText('🏠', X(is.x), Z(is.z));
-      if (is.mine) c.fillText('⛏️', X(is.x), Z(is.z));
+      if (is.mine) {   // a little grey mountain with a gold dot of ore
+        const mx = X(is.x), mz = Z(is.z);
+        c.fillStyle = '#8a857e'; c.beginPath(); c.moveTo(mx - 8, mz + 6); c.lineTo(mx, mz - 7); c.lineTo(mx + 8, mz + 6); c.fill();
+        c.fillStyle = '#ffcc22'; c.beginPath(); c.arc(mx, mz + 2, 2, 0, 7); c.fill();
+      }
       if (is.camp) { c.fillStyle = w.liberated[is.id] ? '#3a6ae0' : '#d03020'; c.fillRect(X(is.x) - 2, Z(is.z) - 10, 3, 16); c.fillRect(X(is.x) + 1, Z(is.z) - 10, 9, 6); }
     }
     // Where your quests point
