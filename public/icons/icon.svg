@@ -1,16 +1,41 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <polygon points="32,5 57,18.5 32,32 7,18.5" fill="#78c8ff"/>
-  <polygon points="7,18.5 32,32 32,59 7,45.5" fill="#2f7de0"/>
-  <polygon points="32,32 57,18.5 57,45.5 32,59" fill="#1a4fa8"/>
-  <g stroke="#0c285c" stroke-width="1.6" stroke-linecap="round">
-  <line x1="32" y1="5" x2="57" y2="18.5"/>
-  <line x1="57" y1="18.5" x2="57" y2="45.5"/>
-  <line x1="57" y1="45.5" x2="32" y2="59"/>
-  <line x1="32" y1="59" x2="7" y2="45.5"/>
-  <line x1="7" y1="45.5" x2="7" y2="18.5"/>
-  <line x1="7" y1="18.5" x2="32" y2="5"/>
-  <line x1="7" y1="18.5" x2="32" y2="32"/>
-  <line x1="57" y1="18.5" x2="32" y2="32"/>
-  <line x1="32" y1="32" x2="32" y2="59"/>
+  <defs>
+    <linearGradient id="hue" x1="0" x2="1">
+      <stop offset="0.05" stop-color="#46d7ff"/><stop offset="0.35" stop-color="#3c5af0"/>
+      <stop offset="0.6" stop-color="#823ce6"/><stop offset="0.95" stop-color="#e13cc8"/>
+    </linearGradient>
+    <radialGradient id="core" cx="32.0" cy="26.24" r="16" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff6e1"/><stop offset="0.25" stop-color="#ffd2f0" stop-opacity="0.7"/><stop offset="1" stop-color="#ffd2f0" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="gas" x="-10%" y="-10%" width="120%" height="120%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.07" numOctaves="5" seed="7"/>
+      <feColorMatrix type="matrix" values="0 0 0 0 0.06  0 0 0 0 0.02  0 0 0 0 0.2  -3 0 0 0 1.75"/>
+      <feComposite in2="SourceGraphic" operator="in"/>
+    </filter>
+    <filter id="wisp" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.05 0.1" numOctaves="4" seed="3"/>
+      <feColorMatrix type="matrix" values="0 0 0 0 1  0 0 0 0 0.75  0 0 0 0 0.95  3.5 0 0 0 -1.6"/>
+    </filter>
+    <filter id="soft"><feGaussianBlur stdDeviation="2.2"/></filter>
+    <filter id="glow" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="0.8"/></filter>
+    <mask id="ctl"><rect x="7.68" y="13.76" width="48.64" height="19.84" rx="8.32" fill="#fff"/><line x1="19.84" y1="26.24" x2="12.16" y2="45.44" stroke="#fff" stroke-width="16.00" stroke-linecap="round"/><line x1="44.16" y1="26.24" x2="51.84" y2="45.44" stroke="#fff" stroke-width="16.00" stroke-linecap="round"/></mask>
+  </defs>
+  <g filter="url(#soft)" opacity="0.6"><g fill="#9659ff"><rect x="7.68" y="13.76" width="48.64" height="19.84" rx="8.32" fill="#9659ff"/><line x1="19.84" y1="26.24" x2="12.16" y2="45.44" stroke="#9659ff" stroke-width="16.00" stroke-linecap="round"/><line x1="44.16" y1="26.24" x2="51.84" y2="45.44" stroke="#9659ff" stroke-width="16.00" stroke-linecap="round"/></g></g>
+  <g mask="url(#ctl)">
+    <rect width="64" height="64" fill="url(#hue)"/>
+    <rect width="64" height="64" fill="#000" filter="url(#gas)"/>
+    <rect width="64" height="64" fill="#ff8ccf" opacity="0.35" filter="url(#wisp)"/>
+    <rect width="64" height="64" fill="url(#core)"/>
+    <circle cx="47.13" cy="43.31" r="0.66" fill="#eef"/><circle cx="12.73" cy="41.59" r="0.54" fill="#eef"/><circle cx="14.11" cy="37.71" r="0.63" fill="#eef"/><circle cx="46.70" cy="34.32" r="0.69" fill="#eef"/><circle cx="53.08" cy="39.59" r="0.65" fill="#eef"/><circle cx="17.79" cy="40.68" r="0.48" fill="#eef"/><circle cx="10.95" cy="46.66" r="0.41" fill="#eef"/><circle cx="40.96" cy="35.64" r="0.59" fill="#eef"/><circle cx="53.94" cy="49.66" r="0.43" fill="#eef"/><circle cx="20.14" cy="41.95" r="0.49" fill="#eef"/><circle cx="16.95" cy="15.78" r="0.55" fill="#eef"/><circle cx="16.82" cy="37.41" r="0.66" fill="#eef"/><circle cx="43.63" cy="34.37" r="0.44" fill="#eef"/><circle cx="27.82" cy="29.04" r="0.68" fill="#eef"/><circle cx="19.10" cy="40.89" r="0.56" fill="#eef"/><circle cx="9.78" cy="48.80" r="0.54" fill="#eef"/><circle cx="49.83" cy="33.94" r="0.35" fill="#eef"/><circle cx="53.23" cy="19.68" r="0.37" fill="#eef"/><circle cx="21.64" cy="37.65" r="0.43" fill="#eef"/><circle cx="36.55" cy="30.25" r="0.62" fill="#eef"/><circle cx="27.11" cy="29.89" r="0.61" fill="#eef"/><circle cx="28.71" cy="27.00" r="0.45" fill="#eef"/><circle cx="29.12" cy="27.07" r="0.69" fill="#eef"/><circle cx="37.39" cy="32.18" r="0.65" fill="#eef"/><circle cx="13.07" cy="45.84" r="0.43" fill="#eef"/><circle cx="13.64" cy="16.97" r="0.68" fill="#eef"/><circle cx="53.36" cy="45.03" r="0.56" fill="#eef"/><circle cx="19.16" cy="42.46" r="0.68" fill="#eef"/><circle cx="17.43" cy="38.71" r="0.60" fill="#eef"/><circle cx="13.03" cy="40.59" r="0.44" fill="#eef"/><circle cx="27.11" cy="17.71" r="0.35" fill="#eef"/><circle cx="49.35" cy="40.78" r="0.44" fill="#eef"/><circle cx="47.44" cy="35.31" r="0.50" fill="#eef"/><circle cx="13.44" cy="15.97" r="0.39" fill="#eef"/><circle cx="51.89" cy="17.08" r="0.63" fill="#eef"/><circle cx="52.26" cy="29.46" r="0.46" fill="#eef"/><circle cx="41.05" cy="25.58" r="0.69" fill="#eef"/><circle cx="20.08" cy="38.80" r="0.53" fill="#eef"/><circle cx="16.30" cy="45.36" r="0.35" fill="#eef"/><circle cx="46.04" cy="47.48" r="0.58" fill="#eef"/>
   </g>
+  <g fill="#78e6ff" filter="url(#glow)">
+    <rect x="12.64" y="21.84" width="8" height="2.4" rx="1"/>
+    <rect x="15.44" y="19.04" width="2.4" height="8" rx="1"/>
+  </g>
+  <g fill="#e6fbff">
+    <rect x="13.24" y="22.54" width="6.8" height="1" rx="0.5"/>
+    <rect x="16.14" y="19.64" width="1" height="6.8" rx="0.5"/>
+  </g>
+  <circle cx="47.36" cy="19.33" r="1.9" fill="#ffd650" filter="url(#glow)"/><circle cx="47.36" cy="19.33" r="0.9" fill="#fff"/><circle cx="51.07" cy="23.04" r="1.9" fill="#ff5a6e" filter="url(#glow)"/><circle cx="51.07" cy="23.04" r="0.9" fill="#fff"/><circle cx="47.36" cy="26.75" r="1.9" fill="#5aff8c" filter="url(#glow)"/><circle cx="47.36" cy="26.75" r="0.9" fill="#fff"/><circle cx="43.65" cy="23.04" r="1.9" fill="#5aaaff" filter="url(#glow)"/><circle cx="43.65" cy="23.04" r="0.9" fill="#fff"/>
+  <circle cx="32.0" cy="26.24" r="1.3" fill="#fff"/>
 </svg>

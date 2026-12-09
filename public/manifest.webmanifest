@@ -1,6 +1,6 @@
 {
-  "name": "Block Universe",
-  "short_name": "Universe",
+  "name": "Game Galaxy",
+  "short_name": "Galaxy",
   "description": "Two arcade games in one, boxing and airplane dogfights, built for Xbox controllers.",
   "id": "./",
   "start_url": "./",

@@ -8,7 +8,7 @@
       "isBackground": true,
       "problemMatcher": {
         "pattern": { "regexp": "^__never__$" },
-        "background": { "activesBegin": true, "beginsPattern": "^Block Universe", "endsPattern": "Press Ctrl\\+C" }
+        "background": { "activesBegin": true, "beginsPattern": "^Game Galaxy", "endsPattern": "Press Ctrl\\+C" }
       },
       "presentation": { "reveal": "always", "panel": "dedicated" }
     }

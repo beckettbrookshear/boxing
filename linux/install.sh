@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install Block Universe as a Linux app for you (no sudo needed): it shows up
+# Install Game Galaxy as a Linux app for you (no sudo needed): it shows up
 # in your app menu with its icon, and runs in its own window (see play.py).
 #
 #   linux/install.sh           copy the game into ~/.local/share/block-brawlers
@@ -24,11 +24,11 @@ if [[ "${1:-}" == "--remove" ]]; then
   rm -rf "$APP_DIR"
   rm -f "$BIN" "$DESKTOP" "$ICONS/192x192/apps/block-brawlers.png" "$ICONS/512x512/apps/block-brawlers.png" "$ICONS/scalable/apps/block-brawlers.svg"
   refresh
-  echo "Block Universe removed. (Your saved fighters and settings are kept in ~/.local/share/block-brawl-boxing.)"
+  echo "Game Galaxy removed. (Your saved fighters and settings are kept in ~/.local/share/block-brawl-boxing.)"
   exit 0
 fi
 
-command -v python3 >/dev/null || { echo "Block Universe needs Python 3. Install it first (sudo apt install python3)." >&2; exit 1; }
+command -v python3 >/dev/null || { echo "Game Galaxy needs Python 3. Install it first (sudo apt install python3)." >&2; exit 1; }
 
 if [[ "${1:-}" == "--link" ]]; then
   GAME="$SRC"
@@ -54,6 +54,6 @@ cp "$SRC/public/icons/icon.svg" "$ICONS/scalable/apps/block-brawlers.svg"
 sed "s|^Exec=.*|Exec=$BIN|" "$SRC/linux/block-brawlers.desktop" > "$DESKTOP"
 refresh
 
-echo "Block Universe is installed. Find it in your app menu, or run: block-brawlers"
+echo "Game Galaxy is installed. Find it in your app menu, or run: block-brawlers"
 [[ "${1:-}" == "--link" ]] && echo "(Linked to $SRC: it always runs the latest code in that folder.)"
 exit 0

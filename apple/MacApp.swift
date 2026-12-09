@@ -43,7 +43,7 @@ private struct MacRootView: View {
                 VStack(spacing: 14) {
                     Image(systemName: "gamecontroller.fill")
                         .font(.system(size: 34))
-                    Text(server.message ?? "Starting Block Universe…")
+                    Text(server.message ?? "Starting Game Galaxy…")
                         .font(.title3)
                     if server.message != nil {
                         Text("Install Python 3, then reopen the app. Quit any other server using port 8080.")

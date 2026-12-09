@@ -149,7 +149,7 @@ export class SmoothRenderer extends BlockyRenderer {
       g.fillStyle = grd; g.fillRect(0, 0, w, h);
       g.fillStyle = '#ffd23f'; g.fillRect(0, 0, w, 6);
       g.font = 'italic 900 54px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-      g.fillStyle = '#ffffff'; g.fillText('BLOCK UNIVERSE  ★  FIGHT NIGHT', w / 2, h / 2 + 4);
+      g.fillStyle = '#ffffff'; g.fillText('GAME GALAXY  ★  FIGHT NIGHT', w / 2, h / 2 + 4);
     });
   }
 

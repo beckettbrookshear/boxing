@@ -1,4 +1,4 @@
-# Block Universe
+# Game Galaxy
 
 Three 3D arcade games in one, built to be played with an **Xbox controller**:
 
@@ -43,7 +43,7 @@ to use the controller. A USB cable is the easiest way to connect it on Linux.
 
 ### As a Linux app
 
-Block Universe installs as a normal app: it shows up in your app menu with its icon and opens in
+Game Galaxy installs as a normal app: it shows up in your app menu with its icon and opens in
 its own window (no tabs or address bar). It needs Python 3 and Chrome, Chromium, Edge or Brave
 (Firefox works too, as a normal tab).
 
