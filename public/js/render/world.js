@@ -16,6 +16,7 @@ import { RanchArt } from './ranch.js';
 import { MineArt } from './mine.js';
 import { loadPeople, peopleReady, realFigure, poseReal } from './people.js';
 import { Grass, groundDetailTexture } from './grass.js';
+import { Scenery } from './scenery.js';
 import { ISLANDS, LANDMARKS, TREES, HOUSES, WELLS, LAKES, RIVERS, WILDWOODS, MAZES, mazeAt,HOME, LAND_Y, CONTINENT_R, CAMP_DUNGEONS, campDoor, coastR, insideHome, forwardOf, groundAt } from '../game/world.js';
 import { LEVELS } from '../game/dungeon.js';
 import { Sky, Environment, PALETTE, waterNormalTexture, waterMaterial, treeGeometries, hillGeometry, smoothHumanoid, smoothEyes, firstPersonArms, GEAR as LOOK } from './cozy.js';
@@ -76,6 +77,7 @@ export class WorldScene {
     this.buildWasteland();
     this.grass = world.demo ? null : new Grass(this);   // 3D grass blades around each player (render/grass.js)
     this.setPeace(!!world.warWon);
+    this.scenery = new Scenery(this);   // flowers, rocks, bushes, reeds, foam, birds, butterflies, fireflies (render/scenery.js)
     this.buildHome();
     this.buildLandmarks();
     this.buildTowns();
@@ -1721,6 +1723,7 @@ export class WorldScene {
     const gl = this.gl, H = window.innerHeight, split = this.views.length > 1;
     if (split) gl.setScissorTest(true);
     if (this.grass) this.grass.update(dt);
+    this.scenery.update(dt, this.views[0].camera.position);
     for (const view of this.views) {
       this.updateCamera(view, dt);
       if (this.grass) this.grass.setCenter(view.camera.position);
