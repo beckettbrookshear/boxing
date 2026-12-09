@@ -83,7 +83,7 @@ export class Grass {
     }
     for (const h of HOUSES) rect(h.x, h.z, h.w + 1.2, h.d + 1.2, h.yaw);
     for (const w of WELLS) circle(w.x, w.z, 2);
-    rect(HOME.x, HOME.z, HOME.w + 1, HOME.d + 1);
+    rect(HOME.x, HOME.z, HOME.w + 4, HOME.d + 4);   // a texel is ~1.6 m: room so none pokes through the floor by the walls
     if (ws.w.garage) circle(ws.w.garage.x, ws.w.garage.z, 3.5);
     const tex = new THREE.CanvasTexture(big);
     tex.colorSpace = THREE.SRGBColorSpace;
