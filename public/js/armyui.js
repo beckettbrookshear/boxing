@@ -2,7 +2,7 @@
 // players: each half of the screen) the crosshair and scope, health, gun and
 // ammo, hit markers and damage numbers; shared across the top, both bases'
 // health and the wave. Also banners and sounds for its events, mouse aiming
-// (click the game to lock the mouse), and its pause and results screens.
+// (double-click the game to lock the mouse), and its pause and results screens.
 // Builds its own elements and styles, like dungeonui.js.
 import { Menu, esc } from './ui.js';
 import { GUNS, GUN_IDS } from './game/army.js';
@@ -10,8 +10,8 @@ import { GUNS, GUN_IDS } from './game/army.js';
 // What each control scheme's keys do (see game/army.js).
 const HELP = {
   pad: '🎮 Left stick walk · right stick aim · LT scope · RT / A shoot · X reload · LB / RB switch gun',
-  full: '⌨ WASD walk · mouse / arrows aim · right-click / Space scope · click / J shoot · R reload · Q / E switch gun',
-  left: '⌨ WASD walk · mouse aim · right-click / Space scope · click / F shoot · R reload · Q / E switch gun',
+  full: '⌨ WASD walk · double-click, then mouse / arrows aim · right-click / Space scope · click / J shoot · R reload · Q / E switch gun',
+  left: '⌨ WASD walk · double-click, then mouse aim · right-click / Space scope · click / F shoot · R reload · Q / E switch gun',
   right: '⌨ Arrows walk · I J K L aim · U scope · O / Enter shoot · H reload · , / . switch gun',
 };
 
@@ -124,7 +124,8 @@ export class ArmyUI {
   }
 
   // ---------------------------------------------------------------- mouse
-  // Clicking the game locks the mouse to it, so moving the mouse aims.
+  // Double-clicking the game locks the mouse to it, so moving the mouse aims;
+  // double-clicking again frees it.
   // Escape (or anything that unlocks it) pauses.
   setupMouse() {
     const m = this.mouse = { dx: 0, dy: 0, left: false, right: false, pressed: false, wheel: 0 };
@@ -135,14 +136,23 @@ export class ArmyUI {
       m.dy += e.movementY || 0;
     });
     window.addEventListener('mousedown', (e) => {
-      if (!this.active) return;
-      if (!locked()) {
-        const c = document.getElementById('game');
-        try { const p = c && c.requestPointerLock && c.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch { /* not allowed here */ }
-        return;
-      }
+      if (!this.active || !locked()) return;
       if (e.button === 0) { m.left = true; m.pressed = true; }
       if (e.button === 2) m.right = true;
+    });
+    // Double-click to aim with the mouse; double-click again to get the
+    // pointer back without pausing. (Escape still pauses.)
+    this.freeing = false;
+    window.addEventListener('dblclick', () => {
+      if (!this.active) return;
+      if (locked()) {
+        this.freeing = true;
+        m.left = m.right = m.pressed = false;
+        document.exitPointerLock();
+        return;
+      }
+      const c = document.getElementById('game');
+      try { const p = c && c.requestPointerLock && c.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch { /* not allowed here */ }
     });
     window.addEventListener('mouseup', (e) => {
       if (e.button === 0) m.left = false;
@@ -151,7 +161,8 @@ export class ArmyUI {
     window.addEventListener('contextmenu', (e) => { if (this.active) e.preventDefault(); });
     window.addEventListener('wheel', (e) => { if (this.active && locked()) m.wheel += Math.sign(e.deltaY); }, { passive: true });
     document.addEventListener('pointerlockchange', () => {
-      if (!locked() && this.active) this.actions.pause();
+      if (!locked() && this.active && !this.freeing) this.actions.pause();
+      if (!locked()) this.freeing = false;
     });
   }
 
@@ -201,7 +212,7 @@ export class ArmyUI {
         </div>
         <div class="score"></div>
       </div>
-      <div class="mousehint hidden">🖱 Click to aim with the mouse</div>`;
+      <div class="mousehint hidden">🖱 Double-click to aim with the mouse</div>`;
     this.q = (sel) => this.hud.querySelector(sel);
     // Each sniper's panel: its elements, and its marker / shout timers.
     this.pvs = [...this.hud.querySelectorAll('.pv')].map((el) => {

@@ -253,7 +253,7 @@ export class WorldUI {
       : h.tower ? '🎯 Sniper tower: stick aim · A shoot · Y / B climb down · ⌨ WASD · J · I'
       : h.inJet
         ? `🎮 Stick steer (up = climb) · A guns · X bomb · B scope${w.jets[0].craft === 'car' ? '' : ' · RS missile'} · LB/RB stop & hover · LT/RT boost · Y engines (landed: get out) · ⌨ WASD · J · L · K${w.jets[0].craft === 'car' ? '' : ' · U'} · Q/E · Space · I`
-        : `🎮 Left stick walk · right stick look · A punch / swing · X ${h.ranged === 'rifle' ? 'rifle' : h.ranged === 'sniper' ? 'sniper' : h.ranged === 'pistol' ? 'pistol' : 'bow'} · B roll · Y use · ⌨ WASD · mouse / arrows look · click · right-click · K · I`);
+        : `🎮 Left stick walk · right stick look · A punch / swing · X ${h.ranged === 'rifle' ? 'rifle' : h.ranged === 'sniper' ? 'sniper' : h.ranged === 'pistol' ? 'pistol' : 'bow'} · B roll · Y use · ⌨ WASD · double-click for mouse look · arrows look · click · right-click · K · I`);
 
     this.drawMap();
 

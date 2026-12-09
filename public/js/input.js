@@ -79,7 +79,7 @@ export class Input {
       this.keys.add(e.code);
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
-    // First person: with the mouse captured (click the game), moving it looks
+    // First person: with the mouse captured (double-click the game), moving it looks
     // around, left click attacks and right click shoots.
     this.fpLook = false;
     this.mouseDX = 0; this.mouseDY = 0;
@@ -88,13 +88,17 @@ export class Input {
       this.mouseDX += e.movementX || 0; this.mouseDY += e.movementY || 0;
     });
     window.addEventListener('mousedown', (e) => {
-      if (!document.pointerLockElement) {
-        if (this.fpLook && e.target && e.target.tagName === 'CANVAS' && e.target.requestPointerLock) {
-          try { const p = e.target.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch { /* ignore */ }
-        }
-        return;
-      }
+      if (!document.pointerLockElement) return;
       this.keysDown.add('Mouse' + e.button); this.keys.add('Mouse' + e.button);
+    });
+    // Double-click the game to aim with the mouse; double-click again to get
+    // the pointer back (Escape works too).
+    window.addEventListener('dblclick', (e) => {
+      if (!this.fpLook) return;
+      if (document.pointerLockElement) { document.exitPointerLock(); this.keys.clear(); return; }
+      if (e.target && e.target.tagName === 'CANVAS' && e.target.requestPointerLock) {
+        try { const p = e.target.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch { /* ignore */ }
+      }
     });
     window.addEventListener('mouseup', (e) => this.keys.delete('Mouse' + e.button));
     window.addEventListener('contextmenu', (e) => { if (document.pointerLockElement) e.preventDefault(); });
