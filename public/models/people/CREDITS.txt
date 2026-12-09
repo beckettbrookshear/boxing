@@ -1,0 +1,16 @@
+Realistic people for Mega Mix (render/people.js)
+
+soldier.glb   "Vanguard" by T. Choonyung, from Adobe Mixamo (mixamo.com).
+              Idle, Walk and Run animations (also used for michelle.glb).
+michelle.glb  "Michelle" from Adobe Mixamo (mixamo.com).
+man.glb       A Ready Player Me avatar (readyplayer.me), as published in the
+              three.js examples (examples/models/gltf/readyplayer.me.glb).
+              Its clothes are separate parts, recolored per person.
+
+The Mixamo files as published in the three.js examples (github.com/mrdoob/three.js,
+examples/models/gltf). Mixamo characters and animations are royalty free for
+use in games and other projects (see Adobe's Mixamo FAQ).
+
+To add more people: download a character from mixamo.com (FBX for Unity,
+with skin), convert it to .glb (tools/fbx2glb.py), put it in this folder,
+and add it to PEOPLE in render/people.js.

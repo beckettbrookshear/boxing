@@ -9,6 +9,7 @@
 import * as THREE from '../../vendor/three.module.js';
 import { ZONE_R } from '../game/warzones.js';
 import { LAND_Y } from '../game/world.js';
+import { peopleReady, realFigure, poseReal } from './people.js';
 
 const v = (x, y, z) => new THREE.Vector3(x, y, z);
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -154,7 +155,10 @@ export class WarZoneArt {
 
   // Blue soldiers: the red soldier model in blue, with a green helmet
   buildAlly(a) {
+    // Realistic people (render/people.js) once loaded, in blue
+    if (peopleReady('soldier', a.id)) return this.ws.finishReal(realFigure('soldier', a, { tint: 0x2a5ad8, tintAmount: 0.65, weapon: this.ws.rifleMesh() }), a);
     const fig = this.ws.soldierFigure({ skin: [0xe0ac69, 0xc68642, 0xffdbac, 0x8d5524][a.id % 4], shirt: 0x2a5ab0, pants: 0x2a3a5a, helmet: 0x3a5a3a });
+    fig.placeholder = true;
     return this.ws.finishFigure(fig, a);
   }
 
@@ -185,7 +189,14 @@ export class WarZoneArt {
     for (const a of war.allies) {
       seen.add(a.id);
       let fig = this.figures.get(a.id);
+      if (fig && fig.placeholder && peopleReady('soldier', a.id)) { this.ws.constructor.dropFigure(this.scene, fig); fig = null; }
       if (!fig) { fig = this.buildAlly(a); this.figures.set(a.id, fig); }
+      if (fig.real) {
+        poseReal(fig, a, dt, this.ws.w.heroes, a.alive && a.state === 'chase' ? 'aim' : null);
+        fig.root.position.y += LAND_Y;
+        fig.shadow.position.y = LAND_Y + 0.02;
+        continue;
+      }
       this.ws.dg.pose(fig, a, dt);
       fig.root.position.y += LAND_Y;
       fig.shadow.position.y = LAND_Y + 0.02;

@@ -14,6 +14,8 @@ import { WarZoneArt } from './warzones.js';
 import { CitizenArt } from './citizen.js';
 import { RanchArt } from './ranch.js';
 import { MineArt } from './mine.js';
+import { loadPeople, peopleReady, realFigure, poseReal } from './people.js';
+import { Grass, groundDetailTexture } from './grass.js';
 import { ISLANDS, LANDMARKS, TREES, HOUSES, WELLS, LAKES, RIVERS, WILDWOODS, MAZES, mazeAt,HOME, LAND_Y, CONTINENT_R, CAMP_DUNGEONS, campDoor, coastR, insideHome, forwardOf, groundAt } from '../game/world.js';
 import { LEVELS } from '../game/dungeon.js';
 import { Sky, Environment, PALETTE, waterNormalTexture, waterMaterial, treeGeometries, hillGeometry, smoothHumanoid, smoothEyes, firstPersonArms, GEAR as LOOK } from './cozy.js';
@@ -72,6 +74,7 @@ export class WorldScene {
     this.buildWildwoods();
     this.buildTrees();
     this.buildWasteland();
+    this.grass = world.demo ? null : new Grass(this);   // 3D grass blades around each player (render/grass.js)
     this.setPeace(!!world.warWon);
     this.buildHome();
     this.buildLandmarks();
@@ -93,6 +96,7 @@ export class WorldScene {
     this.citizenArt = world.citizen ? new CitizenArt(this) : null;   // peacetime (render/citizen.js)
     this.ranchArt = world.ranch && !world.demo ? new RanchArt(this) : null;   // your land (render/ranch.js)
     this.mineArt = world.mines ? new MineArt(this) : null;   // the mines (render/mine.js)
+    loadPeople();   // realistic 3D people (render/people.js), swapped in once they've loaded
     this.bombMeshes = new Map();
     this.bombGeo = new THREE.CapsuleGeometry(0.25, 0.8, 4, 8).rotateX(Math.PI / 2);
     this.bombMat = new THREE.MeshStandardMaterial({ color: 0x3a3a3a, roughness: 0.5, metalness: 0.4 });
@@ -211,9 +215,11 @@ export class WorldScene {
     gg.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     this.groundColors = { peace: colors.slice(), war: warColors };
     this.groundGeo = gg;
-    gg.deleteAttribute('uv');
+    // UVs in meters (every 4 m), for the fine grassy texture (render/grass.js)
+    const uv = gg.attributes.uv;
+    for (let k = 0; k < gp.count; k++) uv.setXY(k, gp.getX(k) / 4, gp.getZ(k) / 4);
     gg.computeVertexNormals();
-    const groundMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
+    const groundMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, map: groundDetailTexture(this.aniso) });
     const ground = new THREE.Mesh(gg, groundMat);
     ground.receiveShadow = true;
     s.add(ground);
@@ -600,6 +606,7 @@ export class WorldScene {
   // War or peace: the land's colors, the trees, the wreckage and the haze.
   setPeace(peace) {
     this.peace = peace;
+    if (this.grass) this.grass.setPeace(peace);
     const ca = this.groundGeo.attributes.color;
     ca.array.set(peace ? this.groundColors.peace : this.groundColors.war);
     ca.needsUpdate = true;
@@ -1319,6 +1326,7 @@ export class WorldScene {
   static dropFigure(scene, fig) {
     scene.remove(fig.root, fig.shadow);
     fig.root.traverse((o) => { if (o.geometry && !o.geometry.userData.keep) o.geometry.dispose(); });
+    if (fig.mixer) { fig.mixer.stopAllAction(); fig.mixer.uncacheRoot(fig.model); }
     if (fig.smooth) for (const m of fig.mats) m.dispose();
     if (fig.shadow) { fig.shadow.geometry.dispose(); fig.shadow.material.dispose(); }
   }
@@ -1335,9 +1343,45 @@ export class WorldScene {
     return fig;
   }
 
-  // People are round cartoon folks (render/cozy.js); night monsters keep
-  // the Dungeon's spooky block look.
+  // Which realistic person (render/people.js) an entity is drawn as, or
+  // null for the ones that keep their own look (you, monsters, the boxing
+  // champions and the Bone Knight)
+  static roleOf(e) {
+    if (e.kind === 'villager' || e.kind === 'soldier') return e.kind;
+    if (e.kind === 'duelist' && !e.boxer && !e.bone) return 'duelist';
+    return null;
+  }
+
+  // A realistic person: their contact shadow, and into the scene
+  finishReal(fig, e) {
+    const sh = new THREE.Mesh(new THREE.CircleGeometry(e.r * 1.2, 16).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.3, depthWrite: false }));
+    fig.shadow = sh;
+    this.scene.add(sh, fig.root);
+    fig.kind = e.kind;
+    return fig;
+  }
+
+  // Townspeople, soldiers and swordsmen are realistic people (render/people.js)
+  // once those have loaded; until then (and for everyone else) round cartoon
+  // folks (render/cozy.js). Night monsters keep the Dungeon's spooky block look.
   buildFigure(e) {
+    const M = WorldScene.mat;
+    const role = WorldScene.roleOf(e);
+    if (role && peopleReady(role, e.id)) {
+      if (role === 'soldier') return this.finishReal(realFigure(role, e, { tint: 0xd03028, tintAmount: 0.6, weapon: this.rifleMesh() }), e);
+      if (role === 'duelist') {
+        const boss = e.boss || e.challenger;
+        return this.finishReal(realFigure(role, e, { tint: boss ? 0x7a3ac8 : 0x9a2a2a, tintAmount: 0.5, weapon: this.dg.weaponMesh('sword') }), e);
+      }
+      return this.finishReal(realFigure(role, e), e);
+    }
+    const fig = this.cartoonFigure(e);
+    if (role) fig.placeholder = true;   // swapped for a realistic one once it's loaded
+    return fig;
+  }
+
+  cartoonFigure(e) {
     const M = WorldScene.mat;
     if (e.kind === 'villager') {
       const fig = smoothHumanoid({ ...e.look });
@@ -1416,6 +1460,16 @@ export class WorldScene {
   }
 
   poseFigure(fig, e, dt) {
+    if (fig.real) {
+      // Soldiers aim while they fight; swordsmen raise, swing and guard
+      let pose = null;
+      if (e.kind === 'soldier' && (e.state === 'windup' || e.state === 'chase')) pose = 'aim';
+      if (e.kind === 'duelist') pose = e.state === 'windup' ? 'windup' : e.state === 'recover' && e.stateT < 0.25 ? 'strike' : e.state === 'guard' ? 'guard' : 'ready';
+      poseReal(fig, e, dt, this.w.heroes, pose);
+      fig.root.position.y += LAND_Y + (e.elev || 0);
+      fig.shadow.position.y = LAND_Y + (e.elev || 0) + 0.02;
+      return;
+    }
     this.dg.pose(fig, e, dt);
     // Walkers stand on the flat ground (or up a sniper tower)
     fig.root.position.y += LAND_Y + (e.elev || 0);
@@ -1614,6 +1668,8 @@ export class WorldScene {
     for (const e of [...w.heroes, ...w.mobs, ...w.npcs]) {
       seen.add(e.id);
       let fig = this.figures.get(e.id);
+      // A cartoon stand-in whose realistic person has now loaded: swap it
+      if (fig && fig.placeholder && peopleReady(WorldScene.roleOf(e), e.id)) { WorldScene.dropFigure(this.scene, fig); fig = null; }
       if (!fig) { fig = this.buildFigure(e); this.figures.set(e.id, fig); }
       this.poseFigure(fig, e, dt);
     }
@@ -1664,8 +1720,10 @@ export class WorldScene {
 
     const gl = this.gl, H = window.innerHeight, split = this.views.length > 1;
     if (split) gl.setScissorTest(true);
+    if (this.grass) this.grass.update(dt);
     for (const view of this.views) {
       this.updateCamera(view, dt);
+      if (this.grass) this.grass.setCenter(view.camera.position);
       // Only this player's own arms show in this view
       for (const other of this.views) if (other.fp) other.fp.root.visible = false;
       this.updateFirstPersonArms(view, dt);
