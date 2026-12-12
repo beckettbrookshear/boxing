@@ -20,8 +20,9 @@
 //            Y / I engines off / on; once landed and stopped, Y / I gets out
 
 import { setupTraders } from './trade.js';
-import { Ranch } from './ranch.js';
+import { Ranch, BUILDS as RANCH_BUILDS, deepOre, GOODS as RANCH_GOODS } from './ranch.js';
 import { Mines } from './mine.js';
+import { Tunnels, UNDER, SCOOP_T } from './tunnels.js';
 import { Boats } from './boats.js';
 import { MOBS as DUNGEON_MOBS, MELEE as DUNGEON_MELEE, RANGED as DUNGEON_RANGED } from './dungeon.js';
 
@@ -459,16 +460,27 @@ const USE_R = 3.2;                          // how close to a door or the jet to
 //         straight up and down, and it lands straight down on any flat ground.
 //   heli: a Helicopter: flies like the quadcopter (hover), but faster.
 //   car: drives on land only: stick up to go, down to brake / reverse.
-export const CRAFT_IDS = ['jet', 'quad', 'rocket', 'heli', 'car'];
+//   digger: an Excavator: drives like a slow car on tracks; A swings its arm
+//           and scoops a hole down into your tunnels (game/tunnels.js scoop).
+//   mech: a Battle Mech: a giant robot you ride in. It walks on two legs
+//         (turns on the spot, climbs hills and walks through forests), fires
+//         cannons from both arms (A), heavy weapons (X), and RS / U fires its
+//         jump jets: it leaps up and slams down, flattening anything near
+//         where it lands (mechWalk).
+export const CRAFT_IDS = ['jet', 'quad', 'rocket', 'heli', 'car', 'digger', 'mech'];
 export const CRAFT = {
   jet: { label: 'Fighter Jet', cruise: 38, boost: 62, turn: 1.3, pitch: 1.1, bank: 0.85, gear: 1.0 },
   quad: { label: 'Quadcopter', cruise: 24, boost: 40, turn: 2.6, pitch: 2.2, bank: 0.35, gear: 0.75, hover: true, climb: 18 },
   rocket: { label: 'Rocket', cruise: 56, boost: 90, turn: 0.85, pitch: 0.8, bank: 0.5, gear: 1.0 },
   heli: { label: 'Helicopter', cruise: 34, boost: 52, turn: 2.0, pitch: 1.8, bank: 0.45, gear: 1.15, hover: true, climb: 16 },
   car: { label: 'Car', cruise: 18, boost: 30, turn: 2.2, gear: 0.55, ground: true },
+  digger: { label: 'Excavator', cruise: 7, boost: 11, turn: 1.3, gear: 0.5, ground: true, digger: true },
+  mech: { label: 'Battle Mech', cruise: 8, boost: 14, turn: 1.7, gear: 2.7, ground: true, mech: true },
 };
+// The mech's jump jets: how hard it leaps, the slam where it lands, and the wait between jumps
+const MECH_JUMP = 15, MECH_SLAM_R = 8, MECH_SLAM_DMG = 75, MECH_JUMP_CD = 2.5;
 // What "get in" says for each kind
-const BOARD_VERB = { jet: 'Fly the jet', quad: 'Fly the quadcopter', rocket: 'Fly the rocket', heli: 'Fly the helicopter', car: 'Drive the car' };
+const BOARD_VERB = { jet: 'Fly the jet', quad: 'Fly the quadcopter', rocket: 'Fly the rocket', heli: 'Fly the helicopter', car: 'Drive the car', digger: 'Drive the excavator', mech: 'Climb into the mech' };
 const ROCKET_DECK_HEIGHT = 2.2, ROCKET_ROOM_X = 1.75, ROCKET_ROOM_Z = 2.35;
 const FLOOR = 8, CEILING = 160;
 const SPOOL_UP = 0.6, SPOOL_DOWN = 1.6, GRAVITY = 9.8, LAND_MAX_SINK = 11;
@@ -478,6 +490,24 @@ const BULLET_SPEED = 160, GUN_CD = 0.09;
 const BOMBS = 8, BOMB_CD = 0.6, BOMB_G = 22, BOMB_R = 7, BOMB_DMG = 90;
 const MISSILE_SPEED = 78, MISSILE_TURN = 1.9, MISSILE_LIFE = 6, MISSILE_CD = 5, MISSILE_DMG = 34;
 const SNIPE_CD = 0.9, SNIPE_DMG = 90, SNIPE_RANGE = 420;
+// Heavy weapons (artillery): View / C picks one, X fires it. ammo: how many
+// it carries (reloads on the ground, every `reload` s); cd: time between
+// shots; air: only from the air (dropped); r / dmg: the blast.
+//   bomb:    the plain bomb, dropped straight down
+//   rockets: a pod of unguided rockets, a salvo of 4 straight ahead
+//   cannon:  an artillery shell on a long arc: huge blast, far away
+//   cluster: a bomb that bursts open and rains bomblets over a wide area
+//   mortar:  fires 3 shells high up that come down around where you aim
+export const ARTY = {
+  bomb:    { name: 'Bombs', icon: '💣', ammo: BOMBS, cd: BOMB_CD, reload: 1.2, air: true, r: BOMB_R, dmg: BOMB_DMG },
+  rockets: { name: 'Rocket Pods', icon: '🎆', ammo: 24, cd: 0.7, reload: 0.4, r: 4.5, dmg: 55, salvo: 4, speed: 95 },
+  cannon:  { name: 'Artillery Cannon', icon: '💥', ammo: 6, cd: 1.6, reload: 2, r: 10, dmg: 160, speed: 85, lift: 0.22 },
+  cluster: { name: 'Cluster Bombs', icon: '☄️', ammo: 3, cd: 1.5, reload: 3, air: true, r: 4, dmg: 60, bits: 12 },
+  mortar:  { name: 'Mortar', icon: '🎯', ammo: 9, cd: 2.2, reload: 1.5, r: 6, dmg: 90, salvo: 3, range: 70 },
+};
+export const ARTY_IDS = Object.keys(ARTY);
+// What a vehicle can fire: ground vehicles can't drop bombs
+export const artyFor = (craft) => ARTY_IDS.filter((k) => !(ARTY[k].air && CRAFT[craft] && CRAFT[craft].ground));
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -491,7 +521,7 @@ function seeded(seed) {
   return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 
-function onRunway(rw, x, z, pad = 0) {
+export function onRunway(rw, x, z, pad = 0) {
   const dx = x - rw.x, dz = z - rw.z;
   const along = dx * Math.sin(rw.yaw) + dz * Math.cos(rw.yaw), across = dx * Math.cos(rw.yaw) - dz * Math.sin(rw.yaw);
   return Math.abs(along) < rw.len / 2 + pad && Math.abs(across) < rw.w / 2 + pad;
@@ -508,9 +538,12 @@ const areaAt = (x, z) => ISLANDS.find((is) => Math.abs(x - is.x) < is.r && Math.
 // Rooftops you can land on (city buildings in peacetime, game/citizen.js sets
 // `at`). Returns { h, kind: 'roof', island, tower } over a building, or null.
 export const ROOFS = { at: null };
+// Open pits the excavator dug (game/tunnels.js): the ground is lower there
+export const PITS = { at: null };
 
 export function groundAt(x, z) {
   if (ROOFS.at) { const r = ROOFS.at(x, z); if (r) return r; }
+  if (PITS.at) { const p = PITS.at(x, z); if (p) return p; }
   const is = areaAt(x, z);
   if (is) {
     for (const h of is.hills) {
@@ -639,6 +672,8 @@ export class World {
     this.boats = new Boats(this);   // boats you bought (game/boats.js)
     // Mines: ore rocks to break (game/mine.js)
     this.mines = new Mines(this);
+    // Tunnels you dig with the shovel (game/tunnels.js)
+    this.tunnels = new Tunnels(this);
     // The war: which camps are free, the quests, and the people in the towns
     this.liberated = {};
     this.quests = QUESTS.map((q) => ({ ...q, status: 'available' }));
@@ -701,7 +736,7 @@ export class World {
   nearestHero(x, z) {
     let best = this.heroes[0], bd = Infinity;
     for (const h of this.heroes) {
-      if (!h.alive || h.inJet) continue;
+      if (!h.alive || h.inJet || h.under) continue;
       const d = Math.hypot(h.x - x, h.z - z);
       if (d < bd) { bd = d; best = h; }
     }
@@ -724,7 +759,7 @@ export class World {
 
   // Red Army planes shoot at vehicles: enough hits and you go down.
   damageJet(j, dmg, hero) {
-    if (!j.alive || j.landed) return;
+    if (!j.alive || j.landed || (hero && hero.god)) return;
     j.hp -= dmg;
     this.emit('jetHit', { hero, dmg });
     if (j.hp <= 0) { const keep = [this.hero, this.jet]; this.hero = hero; this.jet = j; this.crashJet('shot'); [this.hero, this.jet] = keep; }
@@ -947,6 +982,7 @@ export class World {
       this.jet = this.jets[i];
       const s = this.demo ? {} : this.controls(hero);
       if (hero.inBuilding && this.citizen) this.citizen.updateInterior(hero, s, dt);   // inside a city building (game/citizen.js)
+      else if (hero.under) this.tunnels.updateUnder(hero, s, dt);   // in your tunnels (game/tunnels.js)
       else if (hero.inRocket) this.updateRocketInterior(s, dt);
       else if (hero.inJet) this.flyJet(s, dt);
       else if (hero.inBoat) this.boats.sail(hero, s, dt);
@@ -1010,6 +1046,7 @@ export class World {
     for (const j of this.jets) {
       if (!j || !j.alive) continue;
       j.bombs = Math.max(j.bombs ?? 0, 8);
+      if (j.ammo) for (const k of ARTY_IDS) j.ammo[k] = Math.max(j.ammo[k] ?? 0, ARTY[k].ammo);
       j.missileCD = Math.min(j.missileCD, 0.3);
       j.boost = 1;
       j.hp = 100;
@@ -1047,6 +1084,10 @@ export class World {
       if (s.upper || s.cross) this.climbDown(h);
       return;
     }
+    // Riding the deep drill's lift (game/ranch.js bigdrill)
+    if (h.lift) { this.updateLift(h, s, dt); return; }
+    // Down into (and back up out of) a pit the excavator dug
+    if (!h.under && !h.inRocket && !h.inBoat) { const e = h.elev || 0; h.elev = e + (-this.tunnels.pitDepthAt(h.x, h.z) - e) * Math.min(1, 10 * dt); }
     h.attackCD -= dt; h.shootCD -= dt; h.rollCD -= dt;
     h.swingT = Math.max(0, h.swingT - dt);
     h.shootT = Math.max(0, h.shootT - dt);
@@ -1063,7 +1104,7 @@ export class World {
       h.rollDir = mag > 0.15 ? Math.atan2(mz, mx) : h.face;
       this.emit('roll', { hero: h });
     }
-    let speed = HERO_SPEED;
+    let speed = HERO_SPEED * (h.speedMul || 1);   // /speed (worldcmd.js)
     if (h.swingT > 0) speed *= 0.5;
     if (h.rollT > 0) { h.rollT -= dt; mx = Math.cos(h.rollDir); mz = Math.sin(h.rollDir); speed = ROLL_SPEED; } else if (mag > 1) { mx /= mag; mz /= mag; }
     const ox = h.x, oz = h.z;
@@ -1074,14 +1115,17 @@ export class World {
 
     if (h.rollT <= 0 && !building) {
       if ((s.fireHeld || s.jab) && h.attackCD <= 0) this.swing(h);
-      if (s.hook && h.shootCD <= 0) this.shoot(h);
+      // X by a tunnel hole warps (game/tunnels.js) instead of shooting
+      if (s.hook && h.use && h.use.warp) this.tunnels.chooseWarp(h, h.use.warp.from);   // pick where to (worldui.js openWarp)
+      else if (s.hook && h.shootCD <= 0) this.shoot(h);
     }
 
     // What Y would do here: get in the jet, or enter a landmark
-    h.use = null;
+    // Lowest priority: the shovel by your door, and digging down (game/tunnels.js)
+    h.use = this.tunnels.surfaceUse(h);
     const j = this.jet;
     const verb = BOARD_VERB[j.craft] || 'Fly the jet';
-    if (j.alive && j.landed && Math.abs(j.speed) < 3 && Math.hypot(j.x - h.x, j.z - h.z) < USE_R + 1.5) {
+    if (j.alive && j.landed && !j.under && Math.abs(j.speed) < 3 && Math.hypot(j.x - h.x, j.z - h.z) < USE_R + 1.5) {
       const parkedRocket = j.craft === 'rocket' && Math.abs(j.speed) < 0.75;
       h.use = { kind: parkedRocket ? 'rocketInterior' : 'jet', x: j.x, z: j.z,
         label: parkedRocket ? 'Explore the two-deck rocket' : this.heroes.length > 1 ? `${verb} (${h.name})` : verb };
@@ -1104,13 +1148,19 @@ export class World {
       if (t) h.use = { kind: 'tower', tower: t, x: t.x, z: t.z, label: '🎯 Climb the sniper tower' };
     }
     // Your bed at home
-    if (Math.hypot(HOME_BED.x - h.x, HOME_BED.z - h.z) < 1.7) {
-      h.use = { kind: 'sleep', x: HOME_BED.x, z: HOME_BED.z, label: this.isNight || this.sunHeight < 0.12 ? '🛏️ Sleep until morning' : '🛏️ Rest in bed' };
+    // (or one you built: game/ranch.js)
+    const builtBed = this.ranch.things.find((t) => !t.under && t.type === 'bed' && Math.max(0, Math.abs(h.x - t.x) - t.w / 2) + Math.max(0, Math.abs(h.z - t.z) - t.d / 2) < 1.1);
+    if (Math.hypot(HOME_BED.x - h.x, HOME_BED.z - h.z) < 1.7 || builtBed) {
+      const b = builtBed || HOME_BED;
+      h.use = { kind: 'sleep', x: b.x, z: b.z, label: this.isNight || this.sunHeight < 0.12 ? '🛏️ Sleep until morning' : '🛏️ Rest in bed' };
     }
     // Peacetime shop counters (game/citizen.js)
     if (this.citizen) this.citizen.use(h);
     const boat = this.boats.useNear(h);
     if (boat) h.use = boat;
+    // The deep drill's lift: down the shaft it bored
+    const rig = this.ranch.things.find((t) => RANCH_BUILDS[t.type].deep && !t.under && (t.depth || 0) > 4 && Math.max(Math.abs(h.x - t.x), Math.abs(h.z - t.z)) < t.w / 2 + 1.4);
+    if (rig) h.use = { kind: 'lift', rig, x: rig.x, z: rig.z, label: `🛗 Ride the lift down the shaft (${Math.round(rig.depth)} m deep)` };
     // The dungeon under each Red Army camp
     for (const id of CAMP_IDS) {
       const d = campDoor(id);
@@ -1122,11 +1172,13 @@ export class World {
       else if (h.use.kind === 'citizen') this.citizen.act(h, h.use);
       else if (h.use.kind === 'campDungeon') this.emit('mission', { kind: 'dungeon', level: h.use.level, camp: h.use.camp });
       else if (h.use.kind === 'tower') this.climbUp(h, h.use.tower);
+      else if (h.use.kind === 'lift') this.rideLift(h, h.use.rig);
       else if (h.use.kind === 'talk') this.talk(h.use.npc);
       else if (h.use.kind === 'rocketInterior') this.enterRocketInterior();
       else if (h.use.kind === 'jet') this.board();
       else if (h.use.kind === 'boat') this.boats.board(h, h.use.boat);
       else if (h.use.kind === 'garage') this.swapCraft(gi);
+      else if (h.use.kind === 'digDown' || h.use.kind === 'tunnelDown') this.tunnels.act(h, h.use);
       else this.emit('mission', { kind: h.use.landmark.kind, landmark: h.use.landmark });
     }
 
@@ -1148,7 +1200,7 @@ export class World {
   respawnHero() {
     const h = this.hero;
     if (h.inBoat) h.inBoat.rider = null;
-    Object.assign(h, { inBoat: null, tower: null, scope: null, placing: null, elev: 0, x: SPAWN.x + h.index * 2, z: SPAWN.z + h.index, alive: true, hp: h.maxHp, deadT: 0, safeT: 2, rollT: 0, inJet: false, inRocket: false });
+    Object.assign(h, { under: false, inBoat: null, tower: null, lift: null, scope: null, placing: null, elev: 0, x: SPAWN.x + h.index * 2, z: SPAWN.z + h.index, alive: true, hp: h.maxHp, deadT: 0, safeT: 2, rollT: 0, inJet: false, inRocket: false });
     this.emit('respawn', { hero: h });
   }
 
@@ -1243,7 +1295,7 @@ export class World {
   }
 
   hurtHero(dmg, from, h = this.hero) {
-    if (!h.alive || h.inJet || h.rollT > 0 || h.safeT > 0) return false;
+    if (!h.alive || h.inJet || h.rollT > 0 || h.safeT > 0 || h.god) return false;   // h.god: /god (worldcmd.js)
     h.hp -= dmg; h.hurtT = 0.3; h.safeT = 0.45; h.calmT = 0;
     if (from) { const a = Math.atan2(h.z - from.z, h.x - from.x); this.walkTo(h, h.x + Math.cos(a) * 0.35, h.z + Math.sin(a) * 0.35); }
     this.emit('heroHit', { hero: h, dmg, at: { x: h.x, z: h.z } });
@@ -1412,7 +1464,7 @@ export class World {
   // everyone wakes up healed and the night monsters have wandered off. By day
   // you just rest a little. Not while monsters are after you.
   sleep(h) {
-    const danger = this.mobs.some((m) => m.alive && m.state !== 'idle' && Math.hypot(m.x - h.x, m.z - h.z) < 14);
+    const danger = !h.under && this.mobs.some((m) => m.alive && m.state !== 'idle' && Math.hypot(m.x - h.x, m.z - h.z) < 14);
     if (danger) { this.emit('nope', { why: 'sleepDanger', hero: h }); return; }
     if (this.isNight || this.sunHeight < 0.12) {
       if (this.clock > WAKE_CLOCK) this.dayCount = (this.dayCount || 0) + 1;   // slept past midnight
@@ -1573,6 +1625,7 @@ export class World {
   getOut() {
     const h = this.hero, j = this.jet;
     if (j.roof && this.citizen && this.citizen.roofLanding(h, j)) return;   // parked on a rooftop
+    if (j.under) { this.tunnels.exitExcavator(h, j); return; }              // the excavator, down in the tunnels
     // Step out beside the left wing (or wherever there's ground)
     const side = j.yaw + Math.PI / 2;
     const spots = [[Math.sin(side) * 3.5, Math.cos(side) * 3.5], [-Math.sin(side) * 3.5, -Math.cos(side) * 3.5], [-Math.sin(j.yaw) * 5, -Math.cos(j.yaw) * 5], [0, 0]];
@@ -1622,9 +1675,30 @@ export class World {
     j.bombCD = (j.bombCD || 0) - dt;
     j.missileCD = Math.max(0, j.missileCD - dt);
     j.snipeCD = (j.snipeCD || 0) - dt;
+    // The excavator's arm: the bucket bites into the ground partway through a scoop
+    if (j.scoopT > 0) {
+      j.scoopT = Math.max(0, j.scoopT - dt);
+      if (j.scoopDue && j.scoopT <= SCOOP_T / 2) { j.scoopDue = false; this.tunnels.scoopHit(h, j); }
+    }
     if (j.bombs == null) j.bombs = BOMBS;
     // Bombs reload while you're on the ground
     if (j.landed && j.bombs < BOMBS) { j.reloadT = (j.reloadT || 0) + dt; if (j.reloadT > 1.2) { j.reloadT = 0; j.bombs++; } }
+    // Artillery: the rest reload on the ground too
+    if (!j.ammo) j.ammo = Object.fromEntries(ARTY_IDS.map((k) => [k, ARTY[k].ammo]));
+    j.ammo.bomb = j.bombs;
+    if (j.landed) for (const k of ARTY_IDS) {
+      if (k === 'bomb' || j.ammo[k] >= ARTY[k].ammo) continue;
+      j.artyT = j.artyT || {};
+      j.artyT[k] = (j.artyT[k] || 0) + dt;
+      if (j.artyT[k] > ARTY[k].reload) { j.artyT[k] = 0; j.ammo[k]++; }
+    }
+    const kit = artyFor(j.craft);
+    if (!kit.includes(j.arty)) j.arty = kit.includes('bomb') ? 'bomb' : kit[0];
+    // View / C: the next heavy weapon
+    if (s.camToggle && !C.digger) {
+      j.arty = kit[(kit.indexOf(j.arty) + 1) % kit.length];
+      this.emit('artyPick', { hero: h, arty: j.arty });
+    }
     // Sniper scope: B opens and closes it. While it's open the vehicle holds
     // steady (hovering ones stop, jets fly level), the stick aims, A shoots.
     if (s.cross) {
@@ -1640,9 +1714,15 @@ export class World {
       if (j.landed) this.jetGround(steady, dt); else this.jetAir(steady, dt, true);
       return;
     }
-    if (s.hook && !j.landed && !C.ground && j.bombCD <= 0) this.dropBomb();
+    if (s.hook && !C.digger && j.bombCD <= 0 && (!j.landed || !ARTY[j.arty].air)) this.fireArty();
     if (s.power && !j.landed && !C.ground && j.missileCD <= 0) this.fireMissile();
-    if (s.fireHeld && j.gunCD <= 0 && (!j.landed || C.ground)) this.fireGun();
+    if (s.power && C.mech && !(j.jumpY > 0) && !(j.jumpCD > 0)) this.mechJump(j);
+    if (C.digger) {
+      if (s.fireHeld || s.jab) this.tunnels.scoop(h, j);
+      if (s.hook && Math.abs(j.speed) < 3 && !(j.scoopT > 0)) this.tunnels.excavatorDownUp(h, j);   // X / L: down into the tunnels, or back up
+      if (s.power && Math.abs(j.speed) < 3 && !(j.scoopT > 0)) this.tunnels.chooseWarp(h, this.tunnels.excavatorSpot(j));   // RS / U: warp to a tunnel exit
+    }
+    else if (s.fireHeld && j.gunCD <= 0 && (!j.landed || C.ground)) this.fireGun();
     if (j.landed) this.jetGround(s, dt); else this.jetAir(s, dt);
   }
 
@@ -1719,6 +1799,65 @@ export class World {
     this.emit('bombDrop', { hero: this.hero });
   }
 
+  // Fire the heavy weapon you picked (View / C)
+  fireArty() {
+    const j = this.jet, k = j.arty, A = ARTY[k];
+    if (k === 'bomb') { this.dropBomb(); return; }
+    if ((j.ammo[k] || 0) <= 0) { j.bombCD = 0.4; this.emit('nope', { why: 'arty', arty: k, hero: this.hero }); return; }
+    const shots = Math.min(A.salvo || 1, k === 'rockets' ? j.ammo[k] : A.salvo || 1);   // rockets count one by one
+    j.ammo[k] -= k === 'rockets' ? shots : 1;
+    j.bombCD = A.cd;
+    const f = forwardOf(j.yaw, j.landed ? 0 : j.pitch), base = { owner: this.hero, t: 0, kind: k, r: A.r, dmg: A.dmg };
+    const add = (o) => this.bombs.push({ id: this.nextId++, ...base, ...o });
+    const top = j.y + (j.landed ? 1.6 : -0.6);
+    if (k === 'rockets') {
+      // A salvo, one after another from the left and right pods
+      for (let i = 0; i < shots; i++) {
+        const side = (i % 2 ? 1 : -1) * 1.3, sp = A.speed + Math.max(0, j.speed);
+        const dy = j.landed ? 0.04 : f.y;
+        const ox = f.x * 2 + Math.cos(j.yaw) * side, oz = f.z * 2 - Math.sin(j.yaw) * side;
+        add({ x: j.x + ox, y: top, z: j.z + oz, from: j, ox, oy: top - j.y, oz,
+          vx: f.x * sp + rand(-1.5, 1.5), vy: dy * sp + rand(-1, 1), vz: f.z * sp + rand(-1.5, 1.5), g: 3, wait: i * 0.1, life: 5, fast: true });
+      }
+    } else if (k === 'cannon') {
+      // Up on an arc: falls a long way ahead
+      const up = (j.landed ? A.lift : Math.max(-0.6, j.pitch + A.lift * 0.5)), c = Math.cos(up);
+      add({ x: j.x + f.x * 3.5, y: top + 0.4, z: j.z + f.z * 3.5,
+        vx: Math.sin(j.yaw) * c * A.speed + j.vel.x * 0.5, vy: Math.sin(up) * A.speed, vz: Math.cos(j.yaw) * c * A.speed + j.vel.z * 0.5, g: BOMB_G, life: 20 });
+    } else if (k === 'cluster') {
+      add({ x: j.x, y: j.y - 1.2, z: j.z, vx: j.vel.x, vy: Math.min(0, j.vel.y), vz: j.vel.z, g: BOMB_G, split: 0.9, life: 20 });
+    } else if (k === 'mortar') {
+      // Lobbed high, landing round a spot ahead of you
+      const to = this.mortarSpot(j);
+      for (let i = 0; i < A.salvo; i++) {
+        const tx = to.x + rand(-5, 5), tz = to.z + rand(-5, 5), T = 3.2;
+        add({ x: j.x, y: top + 0.5, z: j.z, from: j, ox: 0, oy: top + 0.5 - j.y, oz: 0, vx: (tx - j.x) / T, vy: (groundAt(tx, tz).h - top - 0.5 + 0.5 * BOMB_G * T * T) / T, vz: (tz - j.z) / T, g: BOMB_G, wait: i * 0.25, life: 20 });
+      }
+    }
+    this.emit('artyFire', { hero: this.hero, arty: k, at: { x: j.x, y: top, z: j.z } });
+  }
+  // Where the mortar aims: straight ahead, a bit farther the faster you go
+  mortarSpot(j) {
+    const d = ARTY.mortar.range + Math.max(0, j.speed) * 1.5;
+    return { x: j.x + Math.sin(j.yaw) * d, z: j.z + Math.cos(j.yaw) * d };
+  }
+  // Where the artillery you've picked would land (for the aiming marker)
+  artyLanding(j) {
+    const k = j.arty || 'bomb';
+    if (k === 'mortar') return this.mortarSpot(j);
+    if (k === 'bomb' || k === 'cluster') return this.bombLanding(j);
+    const A = ARTY[k], f = forwardOf(j.yaw, j.landed ? 0 : j.pitch), top = j.y + (j.landed ? 1.6 : -0.6);
+    let x = j.x, y = top, z = j.z, vx, vy, vz, g;
+    if (k === 'cannon') { const up = j.landed ? A.lift : Math.max(-0.6, j.pitch + A.lift * 0.5); vx = Math.sin(j.yaw) * Math.cos(up) * A.speed + j.vel.x * 0.5; vy = Math.sin(up) * A.speed; vz = Math.cos(j.yaw) * Math.cos(up) * A.speed + j.vel.z * 0.5; g = BOMB_G; }
+    else { const sp = A.speed + Math.max(0, j.speed); vx = f.x * sp; vy = (j.landed ? 0.04 : f.y) * sp; vz = f.z * sp; g = 3; }
+    for (let i = 0; i < 400; i++) {
+      const dt = 0.05;
+      vy -= g * dt; x += vx * dt; y += vy * dt; z += vz * dt;
+      if (y <= groundAt(x, z).h) return { x, z };
+    }
+    return null;
+  }
+
   // Where a bomb dropped right now would land (for the aiming marker)
   bombLanding(j) {
     let x = j.x, y = j.y - 1.2, z = j.z, vx = j.vel.x, vy = Math.min(0, j.vel.y), vz = j.vel.z;
@@ -1731,22 +1870,46 @@ export class World {
   }
 
   updateBombs(dt) {
+    const born = [];
     for (const b of this.bombs) {
+      if (b.wait > 0) {   // still waiting its turn in a salvo: rides along with the vehicle
+        b.wait -= dt;
+        if (b.from) { b.x = b.from.x + b.ox; b.y = b.from.y + b.oy; b.z = b.from.z + b.oz; }
+        if (b.wait <= 0) this.emit('artyFire', { hero: b.owner, arty: b.kind, at: { x: b.x, y: b.y, z: b.z }, more: true });
+        continue;
+      }
       b.t += dt;
-      b.vy -= BOMB_G * dt;
+      b.vy -= (b.g ?? BOMB_G) * dt;
       b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
+      // A cluster bomb bursts open into bomblets
+      if (b.split && b.t >= b.split) {
+        b.done = true;
+        const n = ARTY.cluster.bits;
+        for (let i = 0; i < n; i++) {
+          const a = i / n * Math.PI * 2 + rand(-0.2, 0.2), sp = rand(6, 13);
+          born.push({ id: this.nextId++, kind: 'bomblet', owner: b.owner, t: 0, x: b.x, y: b.y, z: b.z, vx: b.vx * 0.6 + Math.cos(a) * sp, vy: b.vy * 0.5 + rand(-2, 3), vz: b.vz * 0.6 + Math.sin(a) * sp, r: b.r, dmg: b.dmg });
+        }
+        this.emit('clusterOpen', { at: { x: b.x, y: b.y, z: b.z } });
+        continue;
+      }
+      // Fast rockets (and shells) can hit planes in the air on the way
+      let plane = null;
+      if (b.kind && this.war) for (const p of this.war.planes || []) if (p.alive && Math.hypot(p.x - b.x, p.y - b.y, p.z - b.z) < 4.5) { plane = p; break; }
+      if (plane) { this.war.hurtPlane(plane, b.dmg * 0.6, b.owner); this.emit('missileBoom', { at: { x: b.x, y: b.y, z: b.z }, hero: b.owner, hit: true }); b.done = true; continue; }
+      if (b.life != null && b.t > b.life) { b.done = true; continue; }
       const g = groundAt(b.x, b.z);
       if (b.y > g.h) continue;
       b.done = true;
       if (g.kind === 'sea') { this.emit('bombSplash', { at: { x: b.x, y: g.h, z: b.z } }); continue; }
-      const at = { x: b.x, z: b.z };
-      if (this.war) this.war.explode(at, BOMB_R, BOMB_DMG, false, b.owner);
+      const at = { x: b.x, z: b.z }, R = b.r ?? BOMB_R, D = b.dmg ?? BOMB_DMG;
+      if (this.war) this.war.explode(at, R, D, false, b.owner);
       else {
-        this.emit('warBoom', { at: { x: at.x, y: LAND_Y, z: at.z }, radius: BOMB_R, bomb: true });
-        for (const m of this.mobs) { const d = Math.hypot(m.x - at.x, m.z - at.z); if (m.alive && d < BOMB_R) this.hurtMob(m, BOMB_DMG * (1 - d / BOMB_R * 0.5), b.owner, 6); }
+        this.emit('warBoom', { at: { x: at.x, y: LAND_Y, z: at.z }, radius: R, bomb: true });
+        for (const m of this.mobs) { const d = Math.hypot(m.x - at.x, m.z - at.z); if (m.alive && d < R) this.hurtMob(m, D * (1 - d / R * 0.5), b.owner, 6); }
       }
+      if (b.kind === 'cannon') this.emit('bigBoom', { at: { x: at.x, y: g.h, z: at.z }, r: R });
     }
-    this.bombs = this.bombs.filter((b) => !b.done);
+    this.bombs = this.bombs.filter((b) => !b.done).concat(born);
   }
 
   // One sniper shot along the scope: the first enemy close to the line of fire
@@ -1763,6 +1926,69 @@ export class World {
     h.x = t.x; h.z = t.z; h.elev = t.h;
     h.scope = { yaw: Math.atan2(t.look.x, t.look.z), pitch: -0.18 };
     this.emit('towerClimb', { hero: h });
+  }
+
+  // ---------------------------------------------------------------- the deep drill's lift
+  // A cage on a cable down the middle of the derrick (render/ranch.js): stick
+  // up / down to ride it (hold block to go fast), A picks ore out of the
+  // shaft wall, Y at the top gets out (anywhere else, Y sends it back up).
+  rideLift(h, rig) {
+    if (h.placing) this.ranch.stopPlacing(h);
+    h.lift = { rig: rig.id, d: 0, auto: false, mark: 0, mineCD: 0 };
+    h.liftFrom = { x: h.x, z: h.z };
+    h.x = rig.x; h.z = rig.z; h.moving = false;
+    this.emit('liftIn', { hero: h, depth: rig.depth });
+  }
+
+  updateLift(h, s, dt) {
+    const L = h.lift, rig = this.ranch.things.find((t) => t.id === L.rig);
+    h.safeT = Math.max(h.safeT, 0.2);            // nothing reaches you down the shaft
+    h.calmT += dt;
+    if (h.hp < h.maxHp) h.hp = Math.min(h.maxHp, h.hp + 5 * dt);
+    if (!rig) { this.leaveLift(h, null); return; }
+    this.lookAround(h, s, dt);
+    h.x = rig.x; h.z = rig.z; h.moving = false;
+    h.swingT = Math.max(0, h.swingT - dt);
+    const top = -this.tunnels.pitDepthAt(rig.x, rig.z), bottom = Math.max(0, (rig.depth || 0) - 2);
+    const go = clamp(s.moveY || 0, -1, 1);
+    if (Math.abs(go) > 0.2) L.auto = false;
+    const speed = L.auto ? 220 : go * (s.block ? 160 : 30);      // m/s, up is +
+    L.d = clamp(L.d - speed * dt, 0, bottom);
+    if (L.auto && L.d <= 0) L.auto = false;
+    h.elev = top - L.d;
+    // Every 100 m passed on the way down: how deep you are
+    const mark = Math.floor(L.d / 100) * 100;
+    if (mark !== L.mark) { if (mark > L.mark) this.emit('liftDepth', { hero: h, depth: mark }); L.mark = mark; }
+    // A: chip ore out of the shaft wall (what you find depends on the depth)
+    L.mineCD -= dt;
+    if ((s.jab || s.fireHeld) && L.mineCD <= 0) {
+      L.mineCD = 0.6;
+      h.swingT = 0.25;
+      if (L.d > 6 && Math.random() < 0.8) {
+        const kind = deepOre(L.d), bag = this.ranch.bag;
+        bag[kind] = (bag[kind] || 0) + 1;
+        this.emit('harvest', { hero: h, n: 1, good: RANCH_GOODS[kind], kind, mined: true });
+      }
+      this.emit('mineHit', { hero: h, broke: false });
+    }
+    // Y: out at the top, or back up the shaft from anywhere below
+    if (s.upper) {
+      if (L.d < 0.5) this.leaveLift(h, rig);
+      else { L.auto = true; this.emit('liftUp', { hero: h }); }
+    }
+  }
+
+  leaveLift(h, rig) {
+    h.lift = null;
+    // Step off beside the derrick, the side you came from
+    const from = h.liftFrom || { x: h.x + 3, z: h.z };
+    if (rig) {
+      const a = Math.atan2(from.z - rig.z, from.x - rig.x), r = rig.w / 2 + 0.9;
+      h.x = rig.x + Math.cos(a) * r; h.z = rig.z + Math.sin(a) * r;
+      if (this.blocked(h.x, h.z, 0.4)) { h.x = from.x; h.z = from.z; }
+    } else { h.x = from.x; h.z = from.z; }
+    h.elev = -this.tunnels.pitDepthAt(h.x, h.z);
+    this.emit('liftOut', { hero: h });
   }
 
   climbDown(h) {
@@ -1868,6 +2094,7 @@ export class World {
 
   jetGround(s, dt) {
     const j = this.jet, C = CRAFT[j.craft];
+    if (C.mech) { this.mechWalk(s, dt, C); return; }
     if (C.ground) { this.drive(s, dt, C); return; }
     j.warn = null;
     j.boosting = false;
@@ -1923,25 +2150,108 @@ export class World {
     const grip = clamp(Math.abs(j.speed) / 5, 0, 1) * Math.sign(j.speed || 1);
     j.yaw = wrap(j.yaw - steer * C.turn * grip * dt);
     const nx = j.x + Math.sin(j.yaw) * j.speed * dt, nz = j.z + Math.cos(j.yaw) * j.speed * dt;
-    const g = groundAt(nx, nz);
-    if (g.kind !== 'land' || this.blocked(nx, nz, 1.1)) {
-      if (Math.abs(j.speed) > 10) this.emit('bump', { hero: this.hero });
-      j.speed *= -0.25;                       // bump off and stop
-    } else { j.x = nx; j.z = nz; }
-    j.y = groundAt(j.x, j.z).h + C.gear;
+    if (j.under) {
+      // The excavator down in the tunnels: only where it's been dug out
+      if (this.tunnels.roomFor(nx, nz)) { j.x = nx; j.z = nz; } else j.speed = 0;
+      const gy = LAND_Y + UNDER - this.tunnels.lowAt(j.x, j.z) + C.gear;   // down the steps into deeper rooms
+      j.y = Math.abs(gy - j.y) > 8 ? gy : j.y + (gy - j.y) * Math.min(1, 7 * dt);
+    } else {
+      const g = groundAt(nx, nz);
+      if (g.kind !== 'land' || this.blocked(nx, nz, 1.1)) {
+        if (Math.abs(j.speed) > 10) this.emit('bump', { hero: this.hero });
+        j.speed *= -0.25;                       // bump off and stop
+      } else { j.x = nx; j.z = nz; }
+      // Rolls down into pits (and climbs out) rather than jumping
+      const gy = groundAt(j.x, j.z).h + C.gear;
+      j.y = Math.abs(gy - j.y) > 6 ? gy : j.y + (gy - j.y) * Math.min(1, 7 * dt);
+    }
     j.pitch = 0;
     j.roll += (steer * grip * 0.08 - j.roll) * Math.min(1, 6 * dt);   // leans a little in turns
     j.vel = { x: Math.sin(j.yaw) * j.speed, y: 0, z: Math.cos(j.yaw) * j.speed };
     j.agl = 0;
     j.landed = true;
-    j.status = j.hold ? 'STOPPED · LB / RB (Q / E) to drive on · Y / I to get out' : !running ? 'CAR · stick up to start and drive · Y / I to get out'
-      : Math.abs(j.speed) < 1 ? 'CAR · stick up to drive, down to reverse · Y / I to get out' : null;
+    const name = C.label.toUpperCase(), scoop = !C.digger ? '' : (j.under ? ' · A / J dig ahead (again to dig deeper) · X / L drive up out' : ' · A / J dig your mine · X / L drive down into a tunnel') + ' · RS / U warp';
+    j.status = j.hold ? `STOPPED · LB / RB (Q / E) to drive on${scoop} · Y / I to get out` : !running ? `${name} · stick up to start and drive${scoop} · Y / I to get out`
+      : Math.abs(j.speed) < 1 ? `${name} · stick up to drive, down to reverse${scoop} · Y / I to get out` : null;
+  }
+
+  // The Battle Mech: stick up / down walks forward / back, left / right turns
+  // on the spot (it has legs: no need to be moving to turn). Boost runs. It
+  // walks over land, hills and forests (not into the sea, walls or trees),
+  // up and down with the ground. Its jump (mechJump) arcs it through the air.
+  mechWalk(s, dt, C) {
+    const j = this.jet;
+    j.warn = null;
+    const go = clamp(s.moveY || 0, -1, 1), steer = clamp(s.moveX || 0, -1, 1);
+    const running = j.spool > 0.3;
+    j.boosting = !!s.block && j.boost > 0.02 && go > 0.1 && running;
+    j.boost = clamp(j.boost + (j.boosting ? -0.3 : 0.2) * dt, 0, 1);
+    const want = j.hold || !running ? 0 : go > 0.1 ? (j.boosting ? C.boost : C.cruise) * go : go < -0.1 ? -C.cruise * 0.5 * -go : 0;
+    j.speed += (want - j.speed) * Math.min(1, 3 * dt);
+    j.jumpCD = Math.max(0, (j.jumpCD || 0) - dt);
+    if (running) j.yaw = wrap(j.yaw - steer * C.turn * dt);
+    const nx = j.x + Math.sin(j.yaw) * j.speed * dt, nz = j.z + Math.cos(j.yaw) * j.speed * dt;
+    const g = groundAt(nx, nz), airborne = j.jumpY > 0;
+    if (g.kind === 'sea' || g.kind === 'roof' || (!airborne && this.blocked(nx, nz, 1.3))) {
+      if (Math.abs(j.speed) > 6) this.emit('bump', { hero: this.hero });
+      j.speed *= -0.2;
+    } else { j.x = nx; j.z = nz; }
+    // Each step it takes (for the legs, render/world.js, and the stomps you hear)
+    const before = j.stride || 0;
+    j.stride = before + Math.abs(j.speed) * dt * 0.55;
+    if (!airborne && Math.floor(j.stride / Math.PI) !== Math.floor(before / Math.PI)) this.emit('mechStep', { hero: this.hero, at: { x: j.x, y: groundAt(j.x, j.z).h, z: j.z } });
+    // Up in a jump: rise and fall; landing slams the ground
+    if (airborne || j.jumpV) {
+      j.jumpV -= GRAVITY * 2 * dt;
+      j.jumpY = Math.max(0, (j.jumpY || 0) + j.jumpV * dt);
+      if (j.jumpY <= 0 && j.jumpV < 0) { j.jumpV = 0; this.mechSlam(j); }
+    }
+    const gy = groundAt(j.x, j.z).h + C.gear;
+    j.groundY = Math.abs(gy - (j.groundY ?? gy)) > 6 ? gy : (j.groundY ?? gy) + (gy - (j.groundY ?? gy)) * Math.min(1, 6 * dt);
+    j.y = j.groundY + (j.jumpY || 0);
+    j.pitch = 0;
+    j.roll += (steer * 0.05 - j.roll) * Math.min(1, 4 * dt);
+    j.vel = { x: Math.sin(j.yaw) * j.speed, y: j.jumpV || 0, z: Math.cos(j.yaw) * j.speed };
+    j.agl = j.jumpY || 0;
+    j.landed = true;
+    const help = 'A / J cannons · X / L heavy weapon · RS / U jump & stomp';
+    j.status = j.hold ? `STOPPED · LB / RB (Q / E) to walk on · ${help} · Y / I to get out` : !running ? 'BATTLE MECH · stick up to power up and walk · Y / I to get out'
+      : Math.abs(j.speed) < 1 && !airborne ? `BATTLE MECH · stick walks and turns · ${help} · Y / I to get out` : null;
+  }
+
+  // RS / U in the mech: fire the jump jets
+  mechJump(j) {
+    if (j.spool < 0.3) return;
+    j.jumpV = MECH_JUMP;
+    j.jumpY = 0.01;
+    j.jumpCD = MECH_JUMP_CD;
+    this.emit('mechJump', { hero: this.hero, at: { x: j.x, y: j.y - 2.5, z: j.z } });
+  }
+
+  // Coming down from a jump: everything near where it lands gets flattened
+  mechSlam(j) {
+    const at = { x: j.x, y: groundAt(j.x, j.z).h, z: j.z };
+    let hit = 0;
+    for (const m of this.mobs) {
+      const d = Math.hypot(m.x - at.x, m.z - at.z);
+      if (m.alive && d < MECH_SLAM_R) { this.hurtMob(m, MECH_SLAM_DMG * (1 - d / MECH_SLAM_R * 0.5), this.hero, 8); hit++; }
+    }
+    this.emit('mechSlam', { hero: this.hero, at, r: MECH_SLAM_R, hit });
   }
 
   fireGun() {
     const j = this.jet;
     j.gunCD = GUN_CD;
     const f = forwardOf(j.yaw, j.pitch);
+    if (CRAFT[j.craft].mech) {
+      // The mech's arm cannons, left and right in turn
+      j.gunSide = -(j.gunSide || 1);
+      const sx = Math.cos(j.yaw) * 1.55 * j.gunSide, sz = -Math.sin(j.yaw) * 1.55 * j.gunSide;
+      this.bullets.push({ id: this.nextId++, x: j.x + f.x * 2.6 + sx, y: j.y - 0.1, z: j.z + f.z * 2.6 + sz,   // (from the arm cannons, angled down a little to hit people)
+        vx: f.x * BULLET_SPEED + j.vel.x * 0.5, vy: -3, vz: f.z * BULLET_SPEED + j.vel.z * 0.5, life: 1.2 });
+      this.emit('gun', { mech: true });
+      return;
+    }
     this.bullets.push({ id: this.nextId++, x: j.x + f.x * 3, y: j.y + f.y * 3 - 0.3, z: j.z + f.z * 3,
       vx: f.x * BULLET_SPEED + j.vel.x * 0.5, vy: f.y * BULLET_SPEED + j.vel.y * 0.5, vz: f.z * BULLET_SPEED + j.vel.z * 0.5, life: 1.2 });
     this.emit('gun');

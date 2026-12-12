@@ -22,6 +22,7 @@
 // (Airplanes). Doing each once earns its badge (world.award).
 
 import { groundAt, ISLANDS, LAKES, LAND_Y } from './world.js';
+import { botsNear, hurtBot } from './warbots.js';
 
 export const ZONES_DEF = [
   { id: 'windmill', name: 'Windmill Ridge', x: 250, z: -350, red: 12, feature: 'tower' },
@@ -289,6 +290,7 @@ export class WarZones {
   updateSkirmish(skirmish, dt) {
     const reds = this.reds(skirmish).filter((soldier) => soldier.alive);
     const blues = this.blues(skirmish).filter((soldier) => soldier.alive);
+    const blueSide = [...blues, ...botsNear(this.w, skirmish.x, skirmish.z, 70)];
     skirmish.redT += dt;
     skirmish.blueT += dt;
     if (skirmish.redT > RED_EVERY * 2 && reds.length < (skirmish.red || SKIRMISH_RED)) {
@@ -300,7 +302,7 @@ export class WarZones {
       skirmish.blueT = 0;
       this.spawnBlue(skirmish);
     }
-    for (const soldier of this.reds(skirmish)) this.updateSoldier(soldier, skirmish, dt, blues, true);
+    for (const soldier of this.reds(skirmish)) this.updateSoldier(soldier, skirmish, dt, blueSide, true);
     for (const soldier of this.blues(skirmish)) this.updateSoldier(soldier, skirmish, dt, reds, false);
     this.allies = this.allies.filter((ally) => ally.alive || ally.deadT < 1.5);
   }
@@ -374,7 +376,8 @@ export class WarZones {
     if (zn.ring) this.updateRing(zn);
     if (zn.air) this.updateAir(zn, dt);
     // Soldiers fight
-    for (const m of this.reds(zn)) this.updateSoldier(m, zn, dt, blues, true);
+    const blueSide = [...blues, ...botsNear(w, zn.x, zn.z, ZONE_R + 40)];
+    for (const m of this.reds(zn)) this.updateSoldier(m, zn, dt, blueSide, true);
     for (const a of this.blues(zn)) this.updateSoldier(a, zn, dt, reds, false);
     // Clean up the fallen
     this.allies = this.allies.filter((a) => a.alive || a.deadT < 1.5);
@@ -465,6 +468,7 @@ export class WarZones {
   }
 
   hurtAlly(a, dmg) {
+    if (a.warbot || a.type === 'warbot') { hurtBot(this.w, a, dmg); return; }
     a.hp -= dmg;
     a.hurtT = 0.18;
     if (a.hp <= 0 && a.alive) { a.alive = false; a.deadT = 0; this.w.emit('allyDown', { ally: a }); }

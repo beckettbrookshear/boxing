@@ -11,7 +11,7 @@
 // land is a battlefield (it grows back everywhere in peacetime).
 import * as THREE from '../../vendor/three.module.js';
 import { ISLANDS, HOUSES, WELLS, HOME, LAND_Y, CONTINENT_R, coastR, groundAt } from '../game/world.js';
-import { PALETTE } from './cozy.js';
+import { cellCenter } from '../game/tunnels.js';
 
 const BLADES = 200000;
 const TILE = 96;            // the blades' square (m), repeated around the camera
@@ -47,7 +47,8 @@ export class Grass {
     c.width = c.height = MAP;
     const x2 = c.getContext('2d');
     const img = x2.createImageData(MAP, MAP), d = img.data;
-    const grassC = new THREE.Color(PALETTE.grass), lightC = new THREE.Color(PALETTE.grassLight), darkC = new THREE.Color(PALETTE.grassDark), tmp = new THREE.Color();
+    // Natural greens (to match the photo ground, render/real.js): drier and yellower in some patches, deep green in others
+    const grassC = new THREE.Color(0x5e9436), lightC = new THREE.Color(0x8aa440), darkC = new THREE.Color(0x3f7a2a), tmp = new THREE.Color();
     const step = EXTENT / MAP;
     for (let j = 0; j < MAP; j++) {
       for (let i = 0; i < MAP; i++) {
@@ -85,7 +86,10 @@ export class Grass {
     for (const w of WELLS) circle(w.x, w.z, 2);
     rect(HOME.x, HOME.z, HOME.w + 4, HOME.d + 4);   // a texel is ~1.6 m: room so none pokes through the floor by the walls
     if (ws.w.garage) circle(ws.w.garage.x, ws.w.garage.z, 3.5);
+    // Tunnel holes you dug (game/tunnels.js); new ones are cleared with clearAt
+    for (const h of ws.w.tunnels ? ws.w.tunnels.holes : []) circle(cellCenter(h.i), cellCenter(h.j), 2.6);
     const tex = new THREE.CanvasTexture(big);
+    this.clearAt = (x, z, r) => { circle(x, z, r); tex.needsUpdate = true; };
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.flipY = false;   // canvas row 0 is the map's north edge (z = -EXTENT/2), same as uv.y = 0
     tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;

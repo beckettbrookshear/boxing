@@ -19,6 +19,7 @@ import { World, CRAFT_IDS as WORLD_CRAFTS, CAMP_IDS, MELEE as WORLD_MELEE, RANGE
 import { WorldScene } from './render/world.js';
 import { WorldUI } from './worldui.js';
 import { WarZones } from './game/warzones.js';
+import { Commands } from './worldcmd.js';
 import { Citizen } from './game/citizen.js';
 import { snapshot, restore, describe } from './game/save.js';
 import { loadSave, writeSave } from './savestore.js';
@@ -547,9 +548,17 @@ function armyDemo() {
 // ================================================================== MEGA MIX
 // One big world of islands. Its four landmarks start the real games above as
 // missions; when a mission ends you're back in the world (with a trophy if you won).
+// Cheat commands in Mega Mix (worldcmd.js): / or Enter opens the box
+const commands = new Commands({ getWorld: () => app.world });
+window.addEventListener('keydown', (e) => {
+  if (app.screen !== 'world' || !app.world || app.world.demo || commands.isOpen || e.repeat) return;
+  if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+  const cmdCtrl = e.metaKey && e.ctrlKey;   // Command + Control (Mac), pressed together in either order
+  if (cmdCtrl || e.key === '/' || (e.key === 'Enter' && settings.worldPlayers !== 2)) { e.preventDefault(); commands.open('/'); }
+});
 const worldUI = new WorldUI({
   ui, sound, input,
-  actions: { resume: () => goto('world'), closeTrade: () => { if (app.screen === 'worldTrade') goto('world'); }, quit: () => { setWorld(null); toMenu('world'); } },
+  actions: { resume: () => goto('world'), commands: () => { goto('world'); commands.open(); }, closeTrade: () => { if (app.screen === 'worldTrade') goto('world'); }, quit: () => { setWorld(null); toMenu('world'); } },
 });
 
 // A mission from a 2-player Mega Mix starts that game with both players on
@@ -631,7 +640,14 @@ function startWorld(opts = {}) {
   world.war = new WarZones(world);   // the battles all over the countryside
   world.citizen = new Citizen(world);   // peacetime once the war is won: businesses and jobs
   // Continue a saved game, or start over (the old save is kept as a backup)
-  if (opts.save) restore(world, opts.save);
+  if (opts.save) {
+    restore(world, opts.save);
+    // The vehicle picked on the menu wins over the one in the save
+    [settings.worldCraft, settings.worldCraft2].forEach((c, i) => {
+      if (world.jets[i] && world.crafts[i] !== c) { world.crafts[i] = c; world.jets[i] = world.newJet(i); }
+    });
+    world.jet = world.jets[0];
+  }
   else if (worldSave && !opts.skipWar) writeSave(SAVE_SLOT + '-backup', worldSave);
   world.noSave = !!opts.skipWar;   // a dev shortcut game never replaces your real save
   if (testMode()) { world.testMode = true; world.noSave = true; world.topUp(); }
@@ -642,6 +658,7 @@ function startWorld(opts = {}) {
     if (e.type === 'mission') startMission(e.kind, e);
     if (e.type === 'tradeOpen' && app.screen === 'world') { worldUI.openTrade(e.npc, e.hero); goto('worldTrade'); }
     if (e.type === 'buildOpen' && app.screen === 'world') { worldUI.openBuild(e.hero); goto('worldTrade'); }
+    if (e.type === 'warpOpen' && app.screen === 'world') { worldUI.openWarp(e.hero, e.from); goto('worldTrade'); }
   });
   setWorld(world);
   worldUI.start(world, app.wscene);
@@ -725,6 +742,8 @@ const WORLD_CRAFT_LABELS = {
   rocket: '🚀 Rocket <small>Very fast, turns wide; needs a long landing</small>',
   heli: '🚁 Helicopter <small>Hovers and lands straight down like the quadcopter, but faster</small>',
   car: '🚗 Car <small>Drives on land only: stick up to go, down to brake / reverse</small>',
+  digger: '🚜 Excavator <small>Slow, on tracks: A scoops a hole down into a tunnel</small>',
+  mech: '🤖 Battle Mech <small>A giant robot you ride: arm cannons, jump jets and a huge stomp</small>',
 };
 const worldCraftItem = (label, key) => ({
   label: () => `${label()}: ${WORLD_CRAFT_LABELS[settings[key]]}`,

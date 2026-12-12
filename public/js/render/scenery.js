@@ -19,6 +19,7 @@ import * as THREE from '../../vendor/three.module.js';
 import { mergeGeometries } from '../../vendor/addons/utils/BufferGeometryUtils.js';
 import { ISLANDS, HOUSES, WELLS, LAKES, RIVERS, HOME, LAND_Y, CONTINENT_R, TREES, coastR, groundAt, riverAt } from '../game/world.js';
 import { landArea } from '../game/ranch.js';
+import { surface, barkMaterial, foliageTexture, leafMaterial, crownGeometry } from './real.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const v3 = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -144,16 +145,10 @@ export class Scenery {
         list.push({ x, z, s: big, sink: big * 0.3, yaw: r() * 6.3, tilt: (r() - 0.5) * 0.4, shade: 0.82 + r() * 0.3, moss: r() });
       }
     }
-    const geo = faceted(mergeGeometries([lumpy(1, 1, rng(3), 0.62, 0.3)]));
-    // A little moss on top: greener the higher up the face
-    const p = geo.attributes.position, col = new Float32Array(p.count * 3), stone = new THREE.Color(0xa9a7a0), moss = new THREE.Color(0x7c9a52), tmp = new THREE.Color();
-    for (let i = 0; i < p.count; i += 3) {
-      const y = (p.getY(i) + p.getY(i + 1) + p.getY(i + 2)) / 3, k = 0.88 + ((i * 7919) % 97) / 97 * 0.18;
-      tmp.copy(stone).lerp(moss, clamp((y - 0.25) * 2.2, 0, 0.75)).multiplyScalar(k);
-      for (let j = 0; j < 3; j++) col.set([tmp.r, tmp.g, tmp.b], (i + j) * 3);
-    }
-    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, flatShading: true });
+    // A scanned mossy rock photo wrapped all round (render/real.js)
+    const geo = lumpy(1, 2, rng(3), 0.62, 0.26);
+    geo.computeVertexNormals();
+    const mat = surface('mossy_rock', { mode: 'tri', scale: 2.2, bump: 1.3 });
     const mesh = this.instanced(geo, mat, list.length);
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), c = new THREE.Color();
     list.forEach((k, i) => {
@@ -183,19 +178,9 @@ export class Scenery {
       const n = 1 + Math.floor(r() * 3);
       for (let j = 0; j < n; j++) add(p.x + (r() - 0.5) * 4, p.z + (r() - 0.5) * 4, 0.5 + r() * 0.7);
     }
-    const rr = rng(11);
-    const geo = faceted(mergeGeometries([
-      lumpy(0.75, 1, rr, 0.8).translate(0, 0.55, 0), lumpy(0.55, 1, rr, 0.8).translate(0.55, 0.4, 0.15),
-      lumpy(0.5, 1, rr, 0.8).translate(-0.5, 0.38, -0.2), lumpy(0.45, 1, rr, 0.8).translate(0.1, 0.35, 0.55),
-    ].map(flat)));
-    // Shaded darker at the bottom, each face a little different
-    const p = geo.attributes.position, col = new Float32Array(p.count * 3);
-    for (let i = 0; i < p.count; i += 3) {
-      const y = (p.getY(i) + p.getY(i + 1) + p.getY(i + 2)) / 3, k = clamp(0.62 + y * 0.42 + (rr() - 0.5) * 0.1, 0, 1.2);
-      for (let j = 0; j < 3; j++) col.set([k, k, k], (i + j) * 3);
-    }
-    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    const mat = this.swaying(new THREE.MeshStandardMaterial({ color: 0x4fae3e, vertexColors: true, roughness: 1, flatShading: true }), 0.05);
+    // Leaf cards cut from leaf photos (render/real.js), a low wide crown
+    const geo = crownGeometry(26, 11).scale(1.9, 1.3, 1.9).translate(0, 0.62, 0);
+    const mat = this.swaying(leafMaterial(foliageTexture(), 0xc8e8b0), 0.05);
     const mesh = this.instanced(geo, mat, list.length);
     // Berries on some of them: little red dots
     const berryGeo = mergeGeometries(Array.from({ length: 9 }, (_, i) => {
@@ -225,9 +210,9 @@ export class Scenery {
       const a = r() * 6.3, d = 3 + r() * 3, x = t.x + Math.cos(a) * d, z = t.z + Math.sin(a) * d;
       if (this.open(x, z, 2.2) && !this.treeNear(x, z, 2.2)) list.push({ x, z, yaw: r() * 6.3, len: 2.2 + r() * 2, rad: 0.18 + r() * 0.12 });
     }
-    const bark = faceted(new THREE.CylinderGeometry(1, 1, 1, 7, 1, true).rotateZ(Math.PI / 2));
+    const bark = new THREE.CylinderGeometry(1, 1, 1, 9, 1, true).rotateZ(Math.PI / 2);
     const ends = faceted(mergeGeometries([-0.5, 0.5].map((x) => flat(new THREE.CircleGeometry(1, 7).rotateY(x < 0 ? -Math.PI / 2 : Math.PI / 2).translate(x, 0, 0)))));
-    const barkMesh = this.instanced(bark, new THREE.MeshStandardMaterial({ color: 0x7a5232, roughness: 1, flatShading: true }), list.length);
+    const barkMesh = this.instanced(bark, barkMaterial(1, 1.5, 0xd8c8b8), list.length);
     const endMesh = this.instanced(ends, new THREE.MeshStandardMaterial({ color: 0xd8b07a, roughness: 1 }), list.length, false);
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion();
     list.forEach((l, i) => {
@@ -432,8 +417,8 @@ export class Scenery {
     const G = this.ws.grass.uniforms, TILE = 72, COUNT = 16000;
     const stem = paint(flat(new THREE.CylinderGeometry(0.008, 0.012, 0.5, 3, 1, true).translate(0, 0.25, 0)), 0x4f8f2e, { petal: 0 });
     const leaf = paint(flat(new THREE.PlaneGeometry(0.05, 0.13).rotateZ(0.6).translate(0.04, 0.16, 0)), 0x5a9a34, { petal: 0 });
-    const cup = paint(flat(new THREE.ConeGeometry(0.1, 0.05, 6, 1, true).rotateX(Math.PI).translate(0, 0.525, 0)), 0xffffff, { petal: 1 });
-    const middle = paint(flat(new THREE.OctahedronGeometry(0.028, 0).translate(0, 0.55, 0)), 0xffd23a, { petal: 0 });
+    const cup = paint(flat(new THREE.ConeGeometry(0.065, 0.04, 6, 1, true).rotateX(Math.PI).translate(0, 0.525, 0)), 0xffffff, { petal: 1 });
+    const middle = paint(flat(new THREE.OctahedronGeometry(0.02, 0).translate(0, 0.55, 0)), 0xffd23a, { petal: 0 });
     const flower = mergeGeometries([stem, leaf, cup, middle]);
     const geo = new THREE.InstancedBufferGeometry();
     for (const k of ['position', 'uv', 'color', 'petal']) geo.setAttribute(k, flower.attributes[k]);

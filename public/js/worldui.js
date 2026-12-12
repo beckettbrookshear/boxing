@@ -4,9 +4,10 @@
 // floating damage numbers, banners and sounds, and the pause menu.
 import { Menu, esc } from './ui.js';
 import { offers, trade, traderTitle, traderHello, isFriend } from './game/trade.js';
-import { BUILDS, BUILD_IDS, GOODS } from './game/ranch.js';
+import { cityPlanFrom, foundCity, cityDone, rentOf, CITY_PRICE } from './game/workers.js';
+import { BUILDS, BUILD_IDS, GOODS, underOk, landArea, growPrice, plotPrice, GROW_R, GROW_MAX, PLOT_MAX, PLOT_R, BARTER_BONUS, HAGGLE_MIN } from './game/ranch.js';
 import { BOATS } from './game/boats.js';
-import { GEAR, LANDMARKS, BADGES, ISLANDS, LAKES, RIVERS, WILDWOODS, MAZES, wildwoodEdge, TROPHY_KINDS, MELEE, RANGED, CAMP_IDS, WORLD_R, coastR, groundAt, insideHome } from './game/world.js';
+import { GEAR, LANDMARKS, BADGES, ISLANDS, LAKES, RIVERS, WILDWOODS, MAZES, wildwoodEdge, TROPHY_KINDS, MELEE, RANGED, CAMP_IDS, WORLD_R, coastR, groundAt, insideHome, CRAFT, ARTY } from './game/world.js';
 
 const CSS = `
 #wd-hud .buildtip { position: absolute; left: 50%; bottom: 24%; transform: translateX(-50%); text-align: center; font-size: clamp(14px, 1.6vw, 24px);
@@ -109,6 +110,7 @@ export class WorldUI {
     for (const el of [this.hud, this.pauseEl, this.tradeEl]) document.body.insertBefore(el, before);
     this.pauseMenu = new Menu(this.pauseEl.querySelector('.menu'), [
       { label: 'Resume', action: actions.resume },
+      ...(actions.commands ? [{ label: '⌨️ Commands <small>(or press ⌘ Command + Control, or /, in the game)</small>', action: actions.commands }] : []),
       { label: 'Quit to Menu', action: actions.quit },
     ], { onBack: actions.resume });
     this.nums = [];
@@ -209,12 +211,16 @@ export class WorldUI {
       fill.style.width = pct + '%';
       fill.classList.toggle('low', pct < 30);
       const m = MELEE[h.melee], r = h.ranged ? RANGED[h.ranged] : null;
-      this.set($('.melee'), k + 'm', `${m.icon} ${m.name}`);
+      const T = w.tunnels, both = T && T.hasJack && T.hasShovel;
+      const digLabel = h.digTool === 'jackhammer' ? `⚒️ Jackhammer · hold A drills${both ? ' · B: 🪏' : ''}` : `🪏 Shovel · A digs${both ? ' · B: ⚒️' : ''}`;
+      this.set($('.melee'), k + 'm', h.under ? digLabel : `${m.icon} ${m.name}${T && T.hasShovel ? ' · 🪏' : ''}${T && T.hasJack ? ' · ⚒️' : ''}`);
       this.set($('.ranged'), k + 'r', r ? `${r.icon} ${r.name} ${r.infinite ? '∞' : '×' + h.arrows}` : '🏹 No bow yet');
       const fly = $('.fly'), st = $('.state');
       fly.classList.toggle('hidden', !h.inJet);
-      const bombs = j.craft === 'car' ? '' : ` · 💣 ${j.bombs ?? 8}`;
-      const missile = j.craft === 'car' ? '' : j.missileCD > 0 ? ` · 🚀 ${j.missileCD.toFixed(1)}s` : ` · 🚀 ${!j.landed && !j.scope && w.missileTarget(j) ? 'LOCK' : 'READY'}`;
+      const onWheels = CRAFT[j.craft] && CRAFT[j.craft].ground;
+      const A = ARTY[j.arty || (onWheels ? 'rockets' : 'bomb')], ammo = !j.arty || j.arty === 'bomb' ? (j.bombs ?? 8) : j.ammo ? j.ammo[j.arty] : A.ammo;
+      const bombs = j.craft === 'digger' ? '' : ` · <b>${A.icon} ${A.name} ${ammo}/${A.ammo}</b> <small>(X fire · View/C switch)</small>`;
+      const missile = onWheels ? '' : j.missileCD > 0 ? ` · 🚀 ${j.missileCD.toFixed(1)}s` : ` · 🚀 ${!j.landed && !j.scope && w.missileTarget(j) ? 'LOCK' : 'READY'}`;
       if (h.inJet) this.set(fly, k + 'fly', `✈️ Height ${Math.max(0, Math.round(j.agl))} m · Speed ${Math.round(j.speed * 3.6)} km/h · ${j.spool > 0.05 ? '🔥' : '💤'} Engines: Y${bombs}${missile}`);
       $('.scope').classList.toggle('hidden', !((h.inJet && j.alive && j.scope) || (!h.inJet && h.scope)));
       st.classList.toggle('hidden', !h.inJet || !j.status);
@@ -223,36 +229,42 @@ export class WorldUI {
       down.classList.toggle('hidden', h.alive);
       if (!h.alive) this.set(down, k + 'down', `Knocked out · back home in ${Math.max(0, 3 - h.deadT).toFixed(1)}s`);
       // Building on your land (game/ranch.js): what you're placing, and the hint
-      const bt = $('.buildtip'), pl = h.placing, onLand = !h.inJet && !h.inBuilding && h.alive && w.ranch.inLand(h.x, h.z, -2);
+      const bt = $('.buildtip'), pl = h.placing, onLand = !h.inJet && !h.inBuilding && h.alive && !h.under && w.ranch.inLand(h.x, h.z, -2);
       bt.classList.toggle('hidden', !pl);
       if (pl) {
         const d = BUILDS[pl.type];
-        this.set(bt, k + 'bt', `${d.icon} <b>${esc(d.name)}</b>${d.price ? ` · ${d.price} 🪙` : ''} ${pl.ok ? '✅' : `<span class="bad">✖ ${esc(pl.why)}</span>`}<br><small>🎮 A ${d.tool ? 'pick up' : 'place'} · LB/RB turn · B stop · View menu &nbsp; ⌨ click / J · Q/E · K · C</small>`);
+        this.set(bt, k + 'bt', `${d.icon} <b>${esc(d.name)}</b>${d.price ? ` · ${d.price} 🪙` : ''} ${pl.ok ? '✅' : `<span class="bad">✖ ${esc(pl.why)}</span>`}${pl.type === 'tube' ? `<br>${pl.laying ? '🟢 <b>Laying tubes</b>: walk and they go down · A stop' : 'A: start laying tubes as you walk'}` : ''}<br><small>🎮 A ${d.tool ? 'pick up' : pl.type === 'tube' ? 'lay on/off' : 'place'} · LB/RB turn · B stop · View menu &nbsp; ⌨ click / J · Q/E · K · C</small>`);
       }
-      const lt = $('.landtip');
-      lt.classList.toggle('hidden', !onLand || !!pl);
-      if (onLand && !pl) this.set(lt, k + 'lt', '🏡 Your land · 🔨 View button / C: build');
+      const lt = $('.landtip'), deep = !!h.under && h.alive;
+      const wild = !onLand && !deep && !pl && !h.inBuilding && w.ranch.barterSpot(h);
+      lt.classList.toggle('hidden', !(onLand || deep || wild) || !!pl);
+      if ((onLand || deep || wild) && !pl) this.set(lt, k + 'lt', deep ? '⛏️ Your tunnels · 🔨 View button / C: build' : onLand ? '🏡 Your land · 🔨 View button / C: build' : '🤝 Like this spot? View button / C: barter for the land');
       const warn = $('.warn');
       warn.classList.toggle('hidden', !h.inJet || !j.warn);
       if (h.inJet && j.warn) this.set(warn, k + 'warn', j.warn);
       // "Press Y" prompt
       const pr = $('.prompt');
       const use = h.alive && !h.inJet ? h.use : null;
-      const p = use && sc.project({ x: use.x, y: 4.5, z: use.z }, view);
+      const p = use && sc.project({ x: use.x, y: use.y ?? 4.5, z: use.z }, view);
       pr.classList.toggle('hidden', !use || p.behind);
       if (use && !p.behind) {
         pr.style.left = p.x - view.rect.x + 'px';
         pr.style.top = p.y + 'px';
         const won = use.kind === 'mission' && w.trophies[use.landmark.kind] ? ' <small>(🏆 won, play again?)</small>' : use.kind === 'talk' && use.npc.mark ? ` ${use.npc.mark === '!' ? '❗' : '❓'}` : '';
-        this.set(pr, k + 'pr', `<b>${this.useKey(h)}</b>: ${esc(use.label)}${won}`);
+        const warp = use.warp ? `<br><b>${this.warpKey(h)}</b>: ${esc(use.warp.label)}` : '';   // tunnel ladders (game/tunnels.js)
+        this.set(pr, k + 'pr', `<b>${this.useKey(h)}</b>: ${esc(use.label)}${won}${warp}`);
       }
     });
     const h = h0;
     this.set(this.q('.help'), 'help', w.heroes.length > 1
-      ? '🎮 On foot: left stick walk · right stick look · A attack · X shoot · B roll · Y use · Aircraft: A guns · X bomb · B scope · RS missile · ⌨ Missile U, or V / Enter on split keyboard'
+      ? '🎮 On foot: left stick walk · right stick look · A attack · X shoot · B roll · Y use · Aircraft: A guns · X artillery (View: switch) · B scope · RS missile · ⌨ Missile U, or V / Enter on split keyboard'
       : h.tower ? '🎯 Sniper tower: stick aim · A shoot · Y / B climb down · ⌨ WASD · J · I'
+      : h.inJet && CRAFT[w.jets[0].craft].digger
+        ? `🎮 Excavator: stick drive · A ${w.jets[0].under ? 'dig' : 'dig your mine'} · X ${w.jets[0].under ? 'drive up out of the tunnels' : 'drive down into a tunnel'} · RS warp · LB/RB stop · Y get out · ⌨ WASD · J · L · U warp · Q/E · I`
+      : h.inJet && CRAFT[w.jets[0].craft].mech
+        ? '🎮 Battle Mech: stick walk & turn · A arm cannons · X heavy weapon (View: switch) · RS jump & stomp · B scope · LT/RT run · LB/RB stop · Y get out · ⌨ WASD · J · L · U jump · Space run · I'
       : h.inJet
-        ? `🎮 Stick steer (up = climb) · A guns · X bomb · B scope${w.jets[0].craft === 'car' ? '' : ' · RS missile'} · LB/RB stop & hover · LT/RT boost · Y engines (landed: get out) · ⌨ WASD · J · L · K${w.jets[0].craft === 'car' ? '' : ' · U'} · Q/E · Space · I`
+        ? `🎮 Stick steer (up = climb) · A guns · X artillery · View switch · B scope${CRAFT[w.jets[0].craft].ground ? '' : ' · RS missile'} · LB/RB stop & hover · LT/RT boost · Y engines (landed: get out) · ⌨ WASD · J · L · K${CRAFT[w.jets[0].craft].ground ? '' : ' · U'} · Q/E · Space · I`
         : `🎮 Left stick walk · right stick look · A punch / swing · X ${h.ranged === 'rifle' ? 'rifle' : h.ranged === 'sniper' ? 'sniper' : h.ranged === 'pistol' ? 'pistol' : 'bow'} · B roll · Y use · ⌨ WASD · double-click for mouse look · arrows look · click · right-click · K · I`);
 
     this.drawMap();
@@ -353,6 +365,13 @@ export class WorldUI {
   }
 
   // The "use" button for a player: Y on a controller, or their keyboard key
+  // The X button (shoot) for the same player
+  warpKey(h) {
+    const slot = h.slot == null ? null : this.input.slots[h.slot];
+    if (!slot) return 'X / L';
+    return slot.pad ? 'X' : slot.label.includes('left') ? 'R' : 'L';
+  }
+
   useKey(h) {
     const slot = h.slot == null ? null : this.input.slots[h.slot];
     if (!slot) return 'Y / I';
@@ -362,18 +381,29 @@ export class WorldUI {
   // Show what someone said in the talk box for a few seconds
   // ---------------------------------------------------------------- building
   // The build menu (in the trade window): pick something, then place it on your land
-  openBuild(hero) {
+  openBuild(hero, page = null) {
     this.trading = { build: true, hero };
     const w = this.world, r = w.ranch;
+    if (page === 'land') { this.openLand(hero); return; }
+    if (page === 'barter' || (!hero.under && !r.inLand(hero.x, hero.z, -6) && !r.atMine(hero.x, hero.z))) { this.openBarter(hero); return; }
+    // Out at your open-pit mine (off your land): only what goes in a mine
+    const atMine = !hero.under && !r.inLand(hero.x, hero.z, -6);
+    if (atMine) page = 'industrial';
     // Inside your house: furniture. Outside: everything else.
-    const indoors = insideHome(hero.x, hero.z);
-    this.tradeEl.querySelector('h2').textContent = indoors ? '🛋️ Furnish your house' : '🔨 Build on your land';
-    this.tradeEl.querySelector('.says').textContent = indoors ? 'Make it yours! Furniture goes anywhere in the house (but keep a way to your bed).'
+    // Down in your tunnels: like your house, plus workshops and machines
+    const under = !!hero.under, indoors = !under && insideHome(hero.x, hero.z);
+    const ind = page === 'industrial';
+    this.tradeEl.querySelector('h2').textContent = ind ? (atMine ? '⛏️ Your mine' : '🏭 Industrial') : under ? '⛏️ Build in your tunnels' : indoors ? '🛋️ Furnish your house' : '🔨 Build on your land';
+    this.tradeEl.querySelector('.says').textContent = ind ? (atMine ? 'Blasting charges blow your mine wider and deeper, and throw up ore. Stand well back!'
+      : 'Heavy industry: blast out a mine, milk and harvest by machine, smelt and refine what you dig up, and ship it all off by freight truck.') : under ? 'Your tunnels are your underground home! Beds, furniture, workshops and machines all go down here (animals and fields need the sun).'
+      : indoors ? 'Make it yours! Furniture goes anywhere in the house (but keep a way to your bed).'
       : 'Build anything: a ranch, a farm, a blacksmith\'s, a warehouse... Sell what you make in town! (Go inside your house to place furniture.)';
     this.tradeEl.querySelector('.purse').innerHTML = `🪙 <b>${w.gold}</b> gold${r.bagText() ? ` &nbsp; 🧺 ${r.bagText()}` : ''} &nbsp; 🏗️ ${r.things.length} built · 🐾 ${r.animals.length} animals`;
-    const makes = (d) => (d.makes ? ` → ${GOODS[d.makes].icon}` : '');
+    const makes = (d) => (d.ores ? ` → ${Object.keys(d.ores).map((k) => GOODS[k].icon).join('')}` : d.makes ? ` → ${GOODS[d.makes].icon}` : '');
     this.tradeMenu.items = [
-      ...BUILD_IDS.filter((id) => BUILDS[id].tool || !!BUILDS[id].indoor === indoors).map((id) => {
+      // The industrial page: back to the rest, first
+      ...(ind && !atMine ? [{ label: '‹ Back to everything else', action: () => { this.tradeMenu.index = 0; this.openBuild(hero); } }] : []),
+      ...BUILD_IDS.filter((id) => (atMine ? BUILDS[id].mine : (BUILDS[id].both || !!BUILDS[id].industrial === ind || (under && BUILDS[id].tunnel)) && (under ? underOk(BUILDS[id]) : BUILDS[id].tool || !!BUILDS[id].indoor === indoors))).map((id) => {
         const d = BUILDS[id], ok = d.tool || w.gold >= d.price || r.hasBag(d);
         const needs = d.needs ? Object.entries(d.needs).map(([g, n]) => `${n > 1 ? n : ''}${GOODS[g].icon}`).join(' + ') + ' → ' : '';
         return {
@@ -381,9 +411,143 @@ export class WorldUI {
           action: () => { r.startPlacing(hero, id); this.closeTrade(true); },
         };
       }),
+      // ...and from everything else, a way into it (not inside your house)
+      ...(!ind && !indoors && !under ? [{ label: `<span class="row"><span>🗺️ Land &amp; farmland ›<small>Build a city, turn this whole plot into farmland, grow your home land, or buy the plot next door (${r.plots.length} of ${PLOT_MAX} bought)</small></span></span>`, action: () => { this.tradeMenu.index = 0; this.openBuild(hero, 'land'); } }] : []),
+      ...(!ind && !indoors ? [{ label: `<span class="row"><span>🏭 Industrial ›<small>${BUILD_IDS.filter((id) => BUILDS[id].industrial && (!under || underOk(BUILDS[id]))).map((id) => BUILDS[id].icon).join(' ')}</small></span></span>`, action: () => { this.tradeMenu.index = 0; this.openBuild(hero, 'industrial'); } }] : []),
       { label: '👋 Done', action: () => this.closeTrade(true) },
     ];
     this.tradeMenu.index = Math.min(this.tradeMenu.index, this.tradeMenu.items.length - 1);
+    this.tradeMenu.render();
+  }
+
+  // Buying land: grow the circle round your house, or buy a plot next to the
+  // land you're standing on (game/ranch.js grow, buyPlot)
+  openLand(hero) {
+    const w = this.world, r = w.ranch;
+    this.tradeEl.querySelector('h2').textContent = '🗺️ Your land';
+    this.tradeEl.querySelector('.says').textContent = 'Farm the land you\'re standing on in one go, or get more of it: new plots join on next to the land you\'re on. Or go anywhere out in the world and press View / C to barter for the land there!';
+    this.tradeEl.querySelector('.purse').innerHTML = `🪙 <b>${w.gold}</b> gold &nbsp; 🏡 home land ${Math.round(landArea().r * 2)} m across · 🗺️ ${r.plots.length} of ${PLOT_MAX} plots`;
+    const row = (icon, name, desc, price, why, action) => ({
+      label: () => `<span class="row${why ? ' no' : ''}"><span>${icon} ${esc(name)}<small>${esc(why || desc)}</small></span>${price ? `<span class="cost">${price} 🪙</span>` : ''}</span>`,
+      action: () => {
+        if (why) { if (this.sound.ok) this.sound.tone({ freq: 220, endFreq: 160, dur: 0.12, gain: 0.06 }); return; }
+        action();
+        this.openLand(hero);
+      },
+    });
+    const dirs = ['east ➡️', 'south ⬇️', 'west ⬅️', 'north ⬆️'];
+    const gw = r.growWhy(), here = r.landAt(hero.x, hero.z, -6), which = here && here !== landArea() ? 'this plot' : 'your home land';
+    // Farmland: fill the land you're on with fields
+    const farm = [['wheat', '🌾', 'wheat fields'], ['carrots', '🥕', 'carrot patches'], ['mixed', '🌾🥕', 'rows of wheat and carrots']].map(([crop, icon, what]) => {
+      const spots = r.farmSpots(hero.x, hero.z, crop), cost = spots.reduce((a, f) => a + BUILDS[f.type].price, 0);
+      const why = !here ? 'Stand on your land' : !spots.length ? 'No room left for fields here' : w.gold < BUILDS[spots[0].type].price ? `Need ${BUILDS[spots[0].type].price - w.gold} more 🪙` : '';
+      return row(icon, `Farm all of ${which}: ${what}`, `${spots.length} fields in every free spot${w.gold < cost ? ` (you can pay for some of them now)` : ''}`, cost, why, () => r.farmAll(hero.x, hero.z, crop));
+    });
+    const fields = r.fieldsHere(hero.x, hero.z).length;
+    // A city, built by your Work Robots, on a plot you bought
+    const city = here && here.city ? here.city : null;
+    const cityRow = city
+      ? { label: () => `<span class="row"><span>🏙️ ${esc(city.name)}<small>${cityDone(city)} of ${city.bldgs.length} buildings up · ${city.people ? city.people.length : 0} people · all your cities pay ${rentOf(r)} 🪙 rent a minute</small></span></span>`, action: () => {} }
+      : (() => {
+        const c = cityPlanFrom(r, hero.x, hero.z);
+        return row('🏙️', c.buy ? 'Build a city next to your land' : 'Build a city on this plot', `${c.buy ? 'Buys the plot next door for it. ' : ''}Your Work Robots build it, building by building (each paid for as it starts), and the buildings pay rent every minute`, c.cost || CITY_PRICE, c.why, () => foundCity(r, hero.x, hero.z));
+      })();
+    this.tradeMenu.items = [
+      { label: '‹ Back to building', action: () => { this.tradeMenu.index = 0; this.openBuild(hero); } },
+      cityRow,
+      ...farm,
+      ...(fields ? [row('🧹', `Dig up all ${fields} fields on ${which}`, 'Half their gold back', 0, '', () => r.clearFields(hero.x, hero.z))] : []),
+      row('🏡', 'Grow your home land', `${GROW_R * 2} m wider all round your house`, r.grown < GROW_MAX ? growPrice(r.grown) : 0, gw, () => r.grow()),
+      ...dirs.map((d, k) => {
+        const p = r.plotSpot(hero.x, hero.z, k), why = r.plotWhy(p.x, p.z);
+        return row('🚩', `Buy the plot to the ${d}`, `A new field 32 m across, joined on to the ${d.split(' ')[0]} of this land`, r.plots.length < PLOT_MAX ? plotPrice(r.plots.length) : 0, why, () => r.buyPlot(p.x, p.z));
+      }),
+      { label: '👋 Done', action: () => this.closeTrade(true) },
+    ];
+    this.tradeMenu.index = Math.min(this.tradeMenu.index, this.tradeMenu.items.length - 1);
+    this.tradeMenu.render();
+  }
+
+  // Bartering for land anywhere out in the world (game/ranch.js barterPlot):
+  // the landowner asks a price, you haggle, then pay in gold, goods or both
+  openBarter(hero) {
+    const w = this.world, r = w.ranch, base = plotPrice(r.plots.length);
+    let b = this.barter;
+    if (!b || Math.hypot(b.x - hero.x, b.z - hero.z) > 6 || b.base !== base) {
+      const names = ['Farmer Hollis', 'Old Mags', 'Squire Pell', 'Widow Tansy', 'Big Rufus', 'Granny Oak', 'Ned the Herder', 'Lady Brisk'];
+      b = this.barter = { x: hero.x, z: hero.z, base, ask: base, tries: 3, owner: names[Math.floor(Math.random() * names.length)], said: '' };
+      b.said = `"This bit of land? It's yours for ${b.ask} 🪙... or the same worth in goods. I do love a good trade."`;
+    }
+    this.trading = { build: true, hero };
+    this.tradeEl.querySelector('h2').textContent = `🤝 Barter for land · ${b.owner}`;
+    this.tradeEl.querySelector('.says').textContent = b.said;
+    const worth = r.barterWorth();
+    this.tradeEl.querySelector('.purse').innerHTML = `🪙 <b>${w.gold}</b> gold${r.bagText() ? ` &nbsp; 🧺 ${r.bagText()}` : ''} &nbsp; 🤝 spare goods worth <b>${worth}</b> 🪙 to them (${Math.round((BARTER_BONUS - 1) * 100)}% over the shop price) · 🗺️ ${r.plots.length} of ${PLOT_MAX} plots`;
+    const bad = () => { if (this.sound.ok) this.sound.tone({ freq: 220, endFreq: 160, dur: 0.12, gain: 0.06 }); };
+    const list = (goods) => Object.entries(goods).map(([k, n]) => `${n} ${GOODS[k].icon}`).join(' ') || 'nothing';
+    const pay = (icon, name, desc, mode) => {
+      const why = r.barterWhy(b.x, b.z, b.ask, mode);
+      return {
+        label: () => `<span class="row${why ? ' no' : ''}"><span>${icon} ${esc(name)}<small>${esc(why || desc)}</small></span><span class="cost">${b.ask} 🪙</span></span>`,
+        action: () => {
+          if (why) { bad(); return; }
+          r.barterPlot(b.x, b.z, b.ask, mode);
+          this.barter = null;
+          this.tradeMenu.index = 0;
+          this.openLand(hero);
+          this.tradeEl.querySelector('.says').textContent = `${b.owner}: "A fair trade! Mind you look after it." The land is yours: build on it, farm it, or put a city on it.`;
+        },
+      };
+    };
+    const g = r.barterGoods(b.ask), mix = r.barterGoods(b.ask);
+    const mixGold = Math.max(0, b.ask - mix.worth);
+    this.tradeMenu.items = [
+      {
+        label: () => `<span class="row${b.tries ? '' : ' no'}"><span>💬 Haggle<small>${b.tries ? `Try to talk the price down (${b.tries} ${b.tries === 1 ? 'go' : 'goes'} left), but push too hard and it goes up` : `${b.owner} won't haggle any more`}</small></span></span>`,
+        action: () => {
+          if (!b.tries) { bad(); return; }
+          b.tries--;
+          const floor = Math.round(b.base * HAGGLE_MIN);
+          if (b.ask > floor && Math.random() < 0.6) {
+            b.ask = Math.max(floor, Math.round(b.ask * (0.85 + Math.random() * 0.07) / 5) * 5);
+            b.said = [`"Hmm... alright, ${b.ask} 🪙. But not a coin less!"`, `"You drive a hard bargain. ${b.ask} 🪙, then."`, `"Fine, fine. ${b.ask} 🪙 and you've robbed me."`][Math.floor(Math.random() * 3)];
+            if (this.sound.ok) this.sound.tone({ freq: 500, endFreq: 800, dur: 0.15, gain: 0.07 });
+          } else {
+            b.ask = Math.round(b.ask * 1.06 / 5) * 5;
+            b.tries = 0;
+            b.said = `"Now you're insulting me! It's ${b.ask} 🪙 now, take it or leave it."`;
+            bad();
+          }
+          this.openBarter(hero);
+        },
+      },
+      pay('🪙', 'Pay in gold', `A plot ${PLOT_R * 2} m across, right where you're standing`, 'gold'),
+      pay('🧺', 'Barter goods', `Hand over ${list(g.goods)} (worth ${g.worth} 🪙 to them). Your workshops keep what they need`, 'goods'),
+      pay('🤝', 'Goods and gold', `${list(mix.goods)}${mixGold ? ` + ${mixGold} 🪙` : ''}`, 'mix'),
+      { label: '👋 No deal', action: () => this.closeTrade(true) },
+    ];
+    this.tradeMenu.index = Math.min(this.tradeMenu.index, this.tradeMenu.items.length - 1);
+    this.tradeMenu.render();
+  }
+
+  // ---------------------------------------------------------------- tunnel warps
+  // The list of your tunnel exits (in the trade window): pick where to come out
+  openWarp(hero, from) {
+    const T = this.world.tunnels, list = T.warpChoices(from);
+    this.trading = { warp: true, hero };
+    this.tradeEl.querySelector('h2').textContent = '🌀 Warp through your tunnels';
+    this.tradeEl.querySelector('.says').textContent = 'Which tunnel exit do you want to come out at?';
+    this.tradeEl.querySelector('.tip').innerHTML = '🎮 A go · B stay &nbsp; ⌨ ↑↓ choose · Enter go · Esc stay · or click';
+    this.tradeEl.querySelector('.purse').innerHTML = from.here ? `🚜 Your excavator is ${esc(T.placeName(from))} · ${list.length} tunnel exits to warp to`
+      : `🪜 You're at the tunnel ${esc(T.placeName(from))} · ${list.length + 1} exits in all`;
+    this.tradeMenu.items = [
+      ...list.map((c) => ({
+        label: () => `<span class="row"><span>🕳️ ${c.n}. Tunnel ${esc(c.name)}<small>${c.dist} m from here</small></span><span class="cost">🌀 Go</span></span>`,
+        action: () => { this.closeTrade(); T.warp(hero, c.cell); },
+      })),
+      { label: '👋 Stay here', action: () => this.closeTrade() },
+    ];
+    this.tradeMenu.index = 0;
     this.tradeMenu.render();
   }
 
@@ -419,6 +583,7 @@ export class WorldUI {
 
   closeTrade() {
     if (!this.trading) return;
+    this.tradeEl.querySelector('.tip').innerHTML = '🎮 A trade · B done &nbsp; ⌨ ↑↓ choose · Enter trade · Esc done · or click';   // (the tunnel list changes it)
     const { npc } = this.trading;
     this.trading = null;
     if (npc) this.say(npc.name, 'Come back any time!');
@@ -458,15 +623,76 @@ export class WorldUI {
       case 'heroHit': this.number(e.at, '-' + e.dmg, 'hurt', 3.8, e.hero.index); if (ok) sound.punch(0.7); input.rumble(0.6, 0.6, 140, e.hero.slot); break;
       case 'kill': if (ok) sound.tone({ freq: 220, endFreq: 90, dur: 0.18, gain: 0.08, type: 'square' }); break;
       case 'roll': if (ok) sound.whoosh(); break;
-      case 'build': ui.popup(`${e.def.icon} ${e.def.name.toUpperCase()}!`, side); if (ok) sound.tone({ freq: 300, endFreq: 520, dur: 0.12, gain: 0.1, type: 'triangle' }); break;
+      case 'build': if (e.what === 'nuke') { ui.popup('☢️ NUKE ARMED! 10 SECONDS: RUN!', side, 'counter'); if (ok) sound.tone({ freq: 880, endFreq: 440, dur: 0.6, gain: 0.12, type: 'square' }); break; }
+        ui.popup(e.what === 'blast' ? '💣 CHARGE SET! STAND BACK: 5 SECONDS' : `${e.def.icon} ${e.def.name.toUpperCase()}!`, side, e.what === 'blast' ? 'counter' : undefined); if (ok) sound.tone({ freq: 300, endFreq: 520, dur: 0.12, gain: 0.1, type: 'triangle' }); break;
       case 'stored': if (w.heroes.some((h) => !h.inJet && w.ranch.inLand(h.x, h.z, -15))) ui.popup(`🏭 WAREHOUSE +${e.text}`, side); break;
+      case 'liftIn': ui.popup(`🛗 THE SHAFT IS ${Math.round(e.depth)} M DEEP · STICK DOWN / UP TO RIDE (HOLD BLOCK: FAST) · A DIGS ORE · Y BACK UP`, side); break;
+      case 'liftDepth': ui.popup(`⬇️ ${e.depth} M DOWN${e.depth >= 900 ? ' · IT\'S GETTING HOT!' : e.depth >= 300 ? ' · OIL DOWN HERE' : ''}`, side); if (ok) sound.tone({ freq: 500 - Math.min(400, e.depth / 3), dur: 0.12, gain: 0.06, type: 'triangle' }); break;
+      case 'liftUp': ui.popup('🛗 GOING BACK UP!', side); break;
+      case 'liftOut': ui.popup('☀️ BACK UP TOP', side); break;
+      case 'nukeCount': ui.popup(`☢️ ${e.left}`, side, 'counter'); if (ok) sound.tone({ freq: 990, endFreq: 660, dur: 0.35, gain: 0.12, type: 'square' }); break;
+      case 'nuke': ui.popup(`☢️ KABOOOM!${e.dug ? '' : ' (NOTHING LEFT TO BLAST HERE)'}`, side, 'counter');
+        if (ok) { sound.noiseBurst({ freq: 40, q: 0.2, dur: 4, gain: 0.8, type: 'lowpass' }); sound.noiseBurst({ freq: 120, q: 0.3, dur: 2.5, gain: 0.5, type: 'lowpass' }); sound.noiseBurst({ freq: 600, q: 0.5, dur: 0.8, gain: 0.3, type: 'lowpass' }); }
+        input.rumble(1, 1, 2000); break;
+      case 'blast': ui.popup(`💥 BOOM!${e.dug ? '' : ' (NOTHING TO BLAST HERE)'}`, side, 'counter'); if (ok) { sound.noiseBurst({ freq: 70, q: 0.3, dur: 1.2, gain: 0.5, type: 'lowpass' }); sound.noiseBurst({ freq: 400, q: 0.5, dur: 0.4, gain: 0.25, type: 'lowpass' }); } input.rumble(1, 1, 450); break;
+      case 'freightOut': ui.popup(`🚛 FREIGHT TRUCK LEAVING WITH ${e.text}`, side); break;
+      case 'freightBack': ui.popup(`🚛 FREIGHT TRUCK BACK · +${e.gold} 🪙`, side); if (ok) sound.tone({ freq: 900, endFreq: 1500, dur: 0.18, gain: 0.08 }); break;
+      case 'industry': if (w.heroes.some((h) => !h.inJet && w.ranch.inLand(h.x, h.z, -15))) ui.popup(`🏭 MACHINES +${e.text}`, side); break;
+      case 'farmed': ui.popup(`🚜 PLANTED ${e.n} FIELDS!`, side); if (ok) sound.tone({ freq: 400, endFreq: 800, dur: 0.25, gain: 0.09 }); break;
+      case 'worn': ui.popup(`🔧 YOUR ${e.def.name.toUpperCase()} IS WORN OUT · walk up to fix it`, side, 'counter'); break;
+      case 'botFixed': ui.popup(`🔧 ${e.def.name.toUpperCase()} FIXED`, side); break;
+      case 'botTrip': ui.popup(`🦾 OFF TO ${e.town.toUpperCase()} WITH ${e.text}`, side); break;
+      case 'botSold': ui.popup(`🦾 SOLD IN ${e.town.toUpperCase()} · +${e.gold} 🪙`, side); if (ok) sound.tone({ freq: 1000, endFreq: 1700, dur: 0.16, gain: 0.08 }); break;
+      case 'cityFounded': ui.popup(`🏙️ ${e.name.toUpperCase()} FOUNDED! ${e.n} BUILDINGS PLANNED`, side); if (ok) sound.tone({ freq: 500, endFreq: 1300, dur: 0.35, gain: 0.1 }); break;
+      case 'cityStart': ui.popup(`🏗️ BUILDING A ${e.kind === 'tower' ? 'TOWER' : 'SHOP'} IN ${e.name.toUpperCase()} · -${e.price} 🪙`, side); break;
+      case 'cityBuilt': ui.popup(`🏙️ ${e.name.toUpperCase()}: ${e.kind === 'tower' ? 'TOWER' : 'SHOP'} DONE (${e.done} of ${e.n})`, side); if (ok) sound.tone({ freq: 700, endFreq: 1400, dur: 0.22, gain: 0.09 }); break;
+      case 'rent': ui.popup(`🏙️ RENT · +${e.gold} 🪙`, side); break;
+      case 'landBought': ui.popup(e.grow ? `🗺️ YOUR HOME LAND GREW · ${Math.round(e.r * 2)} m across` : e.barter ? `🤝 LAND BARTERED · plot ${e.n} of ${PLOT_MAX}` : `🗺️ NEW LAND BOUGHT · plot ${e.n} of ${PLOT_MAX}`, side); if (ok) sound.tone({ freq: 600, endFreq: 1200, dur: 0.25, gain: 0.09 }); break;
+      case 'autoSold': ui.popup(`${e.tubes ? '🧪 TUBES' : '🏪'} SOLD ${e.text} · +${e.gold} 🪙`, side); if (ok) sound.tone({ freq: 1200, endFreq: 1800, dur: 0.12, gain: 0.07 }); break;
+      case 'helped': if (w.heroes.some((h) => !h.inJet && w.ranch.inLand(h.x, h.z, -15))) ui.popup(`🤖 +${e.n} ${e.good.icon}`, side); break;
       case 'boatIn': ui.popup(`${e.def.icon} ${e.def.name.toUpperCase()}! STICK TO STEER · Y AT THE SHORE TO GET OUT`, side); break;
       case 'unbuild': ui.popup(`🧹 PICKED UP · +${e.gold} 🪙`, side); break;
+      case 'shovel': ui.popup('🪏 A SHOVEL! STAND STILL ON OPEN LAND AND PRESS Y TO DIG A TUNNEL', side); if (ok) sound.powerReady(); break;
+      case 'jackhammer': ui.popup('⚒️ A JACKHAMMER! HOLD A UNDERGROUND TO DRILL SUPER FAST' + (w.tunnels.hasShovel ? ' · B SWAPS TOOLS' : ' · Y ON OPEN LAND DIGS DOWN'), side); if (ok) sound.powerReady(); break;
+      case 'digTool': ui.popup(e.tool === 'jackhammer' ? '⚒️ JACKHAMMER' : '🪏 SHOVEL', side); if (ok) sound.tone({ freq: 500, endFreq: 700, dur: 0.06, gain: 0.06 }); break;
+      case 'dig':
+        if (e.jack && !e.broke) {
+          // The jackhammer's rattle
+          if (ok) { sound.noiseBurst({ freq: 1500, q: 1.5, dur: 0.06, gain: 0.12 }); sound.tone({ freq: 70, endFreq: 55, dur: 0.07, gain: 0.07, type: 'square' }); }
+          input.rumble(0.35, 0.2, 60, e.hero.slot);
+          break;
+        }
+        if (ok) sound.noiseBurst({ freq: e.broke ? 260 : 420, q: 0.6, dur: e.broke ? 0.22 : 0.1, gain: e.broke ? 0.16 : 0.1, type: 'lowpass' });
+        input.rumble(0.2, e.broke ? 0.45 : 0.25, e.broke ? 90 : 50, e.hero.slot);
+        break;
+      case 'scoop': if (ok) sound.tone({ freq: 110, endFreq: 70, dur: 0.9, gain: 0.08, type: 'sawtooth' }); break;
+      case 'tunnelIn': ui.popup('🕳️ UNDERGROUND · A DIGS AHEAD · X DIGS DEEPER · Y CLIMBS OUT OR DIGS UP' + (w.tunnels.hasJack && w.tunnels.hasShovel ? ' · B SWAPS TOOLS' : ''), side); break;
+      case 'warp': ui.popup(`🌀 WARPED TO THE TUNNEL ${e.where.toUpperCase()}`, side); if (ok) sound.tone({ freq: 300, endFreq: 1400, dur: 0.45, gain: 0.1, type: 'sine' }); input.rumble(0.3, 0.3, 150, e.hero.slot); break;
+      case 'tunnelOut': ui.popup('☀️ BACK UP TOP', side); break;
+      case 'tunnelFind': ui.popup(e.text, side); if (ok) sound.tone({ freq: 880, endFreq: 1320, dur: 0.15, gain: 0.08 }); break;
+      case 'tunnelNope': ui.popup(e.text.toUpperCase(), side, 'counter'); break;
       case 'mineHit': if (ok) sound.tone({ freq: e.broke ? 520 : 1250, endFreq: e.broke ? 180 : 900, dur: e.broke ? 0.2 : 0.06, gain: 0.09, type: e.broke ? 'square' : 'triangle' }); input.rumble(0.15, 0.3, 50, e.hero.slot); break;
       case 'mineEnter': ui.popup(`⛏️ ${e.mine.name.toUpperCase()} · HIT THE ORE ROCKS ${[...new Set([...e.mine.mine.ores, e.mine.mine.deep])].map((k) => GOODS[k].icon).join(' ')}`, side); break;
       case 'harvest': ui.popup(`+${e.n} ${e.good.icon} ${(e.n === 1 ? e.good.one : e.good.name).toUpperCase()}`, side); if (ok) sound.tone({ freq: 660, endFreq: 990, dur: 0.1, gain: 0.08 }); break;
       case 'nope': if (e.why === 'build') { ui.popup(e.text.toUpperCase(), side, 'counter'); break; }
-        ui.popup(e.why === 'bow' ? 'NO BOW YET: FIND A CHEST!' : e.why === 'bombs' ? 'NO BOMBS: LAND TO RELOAD' : 'NO ARROWS!', side, 'counter'); break;
+        ui.popup(e.why === 'bow' ? 'NO BOW YET: FIND A CHEST!' : e.why === 'bombs' ? 'NO BOMBS: LAND TO RELOAD' : e.why === 'arty' ? `NO ${ARTY[e.arty].name.toUpperCase()} LEFT: LAND TO RELOAD` : 'NO ARROWS!', side, 'counter'); break;
+      case 'botZap': {
+        const d = Math.min(...w.heroes.map((h) => Math.hypot(h.x - e.from.x, h.z - e.from.z)));
+        if (ok && d < 40) sound.tone({ freq: 1400, endFreq: 500, dur: 0.09, gain: 0.035 * (1 - d / 40), type: 'sawtooth' });
+        break;
+      }
+      case 'warbotHurt': ui.popup(e.down ? '⚔️ BATTLE ROBOT KNOCKED OUT · FLYING HOME FOR REPAIRS' : '⚔️ BATTLE ROBOT BADLY HURT · FLYING HOME FOR REPAIRS', side, 'counter'); if (ok) sound.tone({ freq: 500, endFreq: 150, dur: 0.4, gain: 0.07, type: 'square' }); break;
+      case 'warbotFixed': ui.popup('⚔️ BATTLE ROBOT REPAIRED · ON ITS WAY BACK TO YOU', side); if (ok) sound.tone({ freq: 400, endFreq: 1000, dur: 0.25, gain: 0.07 }); break;
+      case 'artyPick': ui.popup(`${ARTY[e.arty].icon} ${ARTY[e.arty].name.toUpperCase()}`, side, 'counter'); if (ok) sound.tone({ freq: 700, endFreq: 900, dur: 0.08, gain: 0.06 }); break;
+      case 'artyFire':
+        if (ok) {
+          if (e.arty === 'rockets') sound.noiseBurst({ freq: 1800, q: 0.6, dur: 0.35, gain: e.bot ? 0.07 : 0.18, type: 'bandpass' });
+          else sound.noiseBurst({ freq: e.arty === 'cannon' ? 70 : 140, q: 0.5, dur: e.arty === 'cannon' ? 0.9 : 0.5, gain: e.arty === 'cannon' ? 0.7 : 0.4, type: 'lowpass' });
+        }
+        if (e.arty === 'cannon' && !e.more) input.rumble(0.7, 0.5, 200, side === 1 ? 1 : w.heroes.length > 1 ? 0 : null);
+        break;
+      case 'bigBoom': if (ok) sound.noiseBurst({ freq: 60, q: 0.4, dur: 1.4, gain: 0.8, type: 'lowpass' }); break;
+      case 'clusterOpen': if (ok) sound.noiseBurst({ freq: 2400, q: 0.8, dur: 0.15, gain: 0.12, type: 'bandpass' }); break;
       case 'bombDrop': if (ok) sound.tone({ freq: 900, endFreq: 200, dur: 0.6, gain: 0.06, type: 'sine' }); break;
       case 'missile':
         if (ok) sound.whoosh();
@@ -546,13 +772,21 @@ export class WorldUI {
         if (ok) setTimeout(() => { sound.bell(3); sound.cheer(3); }, 3000);
         break;
       case 'heroDown': ui.popup('KNOCKED OUT!', side, 'counter'); input.rumble(1, 1, 400); break;
-      case 'board': ui.popup('ENGINES ON: PULL BACK TO TAKE OFF', side); if (ok) sound.tone({ freq: 80, endFreq: 220, dur: 1.2, gain: 0.12, type: 'sawtooth' }); break;
+      case 'board': ui.popup(w.jet.craft === 'mech' ? '🤖 BATTLE MECH ONLINE! A CANNONS · X HEAVY WEAPON · RS / U JUMP & STOMP' : 'ENGINES ON: PULL BACK TO TAKE OFF', side); if (ok) sound.tone({ freq: 80, endFreq: 220, dur: 1.2, gain: 0.12, type: 'sawtooth' }); break;
       case 'getOut': ui.popup('ON FOOT', side); break;
       case 'engine':
         ui.popup(e.on ? 'ENGINES ON' : 'ENGINES OFF', side);
         if (ok) sound.tone({ freq: e.on ? 80 : 220, endFreq: e.on ? 220 : 60, dur: e.on ? 1.2 : 0.6, gain: 0.12, type: 'sawtooth' });
         break;
-      case 'gun': if (ok && Math.random() < 0.5) sound.noiseBurst({ freq: 900, q: 0.8, dur: 0.04, gain: 0.1 }); break;
+      case 'gun': if (ok && (e.mech || Math.random() < 0.5)) sound.noiseBurst({ freq: e.mech ? 500 : 900, q: 0.8, dur: e.mech ? 0.08 : 0.04, gain: e.mech ? 0.14 : 0.1 }); break;
+      // The Battle Mech (game/world.js mechWalk): heavy footsteps, the jump jets, the slam
+      case 'mechStep': if (ok) sound.noiseBurst({ freq: 120, q: 0.6, dur: 0.18, gain: 0.22, type: 'lowpass' }); input.rumble(0.3, 0.1, 60, e.hero.slot); break;
+      case 'mechJump': if (ok) sound.noiseBurst({ freq: 700, q: 0.4, dur: 0.6, gain: 0.2 }); input.rumble(0.2, 0.5, 200, e.hero.slot); break;
+      case 'mechSlam':
+        if (e.hit) ui.popup(`💥 STOMP! ×${e.hit}`, side);
+        if (ok) { sound.noiseBurst({ freq: 80, q: 0.3, dur: 0.8, gain: 0.45, type: 'lowpass' }); sound.noiseBurst({ freq: 300, q: 0.5, dur: 0.3, gain: 0.2, type: 'lowpass' }); }
+        input.rumble(1, 0.8, 300, e.hero.slot);
+        break;
       case 'landed': ui.popup('LANDED!', side); if (ok) sound.noiseBurst({ freq: 200, q: 0.5, dur: 0.3, gain: 0.3, type: 'lowpass' }); input.rumble(0.4, 0.3, 150); break;
       case 'takeoff': if (!w.jet.landed) ui.popup('TAKE OFF!', side); break;
       case 'jetCrash':

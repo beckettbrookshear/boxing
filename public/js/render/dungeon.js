@@ -67,6 +67,9 @@ function loadModels() {
     .catch((err) => console.warn('3D models unavailable; using block figures', err));
 }
 
+// Mega Mix (render/world.js) uses the same models for its skeletons
+export { loadModels as loadMonsterModels };
+
 export class DungeonScene {
   constructor(tier, game) {
     this.tier = tier;
@@ -587,6 +590,19 @@ export class DungeonScene {
         b(sn ? 0.08 : 0.05, sn ? 0.3 : 0.12, sn ? 0.08 : 0.2, L(0x3a3a3a), 0, -0.4, sn ? 0.14 : 0.12);
         break;
       }
+      case 'shovel':   // Mega Mix: for digging tunnels (game/tunnels.js)
+        b(0.22, 0.05, 0.05, wood, 0, 0.12, 0); b(0.06, 1.0, 0.06, wood, 0, -0.38, 0);
+        b(0.08, 0.12, 0.06, darkSteel, 0, -0.9, 0); b(0.28, 0.34, 0.03, darkSteel, 0, -1.1, 0.02);
+        break;
+      case 'jackhammer': {   // Mega Mix: drills tunnels fast (game/tunnels.js)
+        // T handle with black grips, a yellow motor body, a steel chisel bit
+        const yellow = L(0xf2b51c), black = L(0x222222);
+        b(0.5, 0.07, 0.07, darkSteel, 0, 0.1, 0); b(0.12, 0.09, 0.09, black, -0.2, 0.1, 0); b(0.12, 0.09, 0.09, black, 0.2, 0.1, 0);
+        b(0.08, 0.2, 0.08, darkSteel, 0, -0.02, 0);
+        b(0.24, 0.42, 0.24, yellow, 0, -0.32, 0); b(0.27, 0.06, 0.27, black, 0, -0.16, 0); b(0.27, 0.06, 0.27, black, 0, -0.5, 0);
+        b(0.1, 0.12, 0.1, darkSteel, 0, -0.6, 0); b(0.045, 0.42, 0.045, steel, 0, -0.85, 0); b(0.025, 0.08, 0.025, steel, 0, -1.09, 0);
+        break;
+      }
       case 'pistol':
         b(0.07, 0.34, 0.08, L(0x2a2c30), 0, -0.2, 0.04); b(0.07, 0.1, 0.16, L(0x5a3a22), 0, -0.06, -0.04);
         break;
@@ -1060,15 +1076,17 @@ export class DungeonScene {
   }
 
   setHeroGear(fig, h) {
-    if (fig.weaponId !== h.melee) {
+    // (in Mega Mix's tunnels: the shovel or jackhammer instead, game/tunnels.js)
+    const melee = h.under ? h.digTool || 'shovel' : h.melee;
+    if (fig.weaponId !== melee) {
       fig.hand.clear();
       fig.offHand.clear();
       // The blade carries on from the arm, tipped up a little
-      const w = this.weaponMesh(h.melee);
+      const w = this.weaponMesh(melee);
       w.rotation.x = -0.7;
       fig.hand.add(w);
-      if (h.melee === 'daggers') { const w2 = this.weaponMesh('daggers'); w2.rotation.x = -0.7; fig.offHand.add(w2); }
-      fig.weaponId = h.melee;
+      if (melee === 'daggers') { const w2 = this.weaponMesh('daggers'); w2.rotation.x = -0.7; fig.offHand.add(w2); }
+      fig.weaponId = melee;
       if (fig.bowHeld) fig.bowHeld = null; // offHand was cleared
     }
     if (fig.bowId !== h.ranged) {

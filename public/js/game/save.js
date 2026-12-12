@@ -5,13 +5,13 @@
 // Kept: gold, gear and health, quests, opened chests, freed camps, war zones
 // won, badges, the war (or peacetime and its jobs), your land (what you
 // built, your animals and what you made), the time of day, your
-// vehicles and where you and they were. Not kept: monsters and soldiers
+// vehicles and where you and they were, and the tunnels you dug. Not kept: monsters and soldiers
 // (they come back anyway), a fight that was underway, or a job in progress.
 import { groundAt, CRAFT, MELEE, RANGED, insideHome } from './world.js';
 
 export const SAVE_VERSION = 1;
 
-const onFoot = (h) => h.alive && !h.inJet && !h.inRocket && !h.inBuilding && !h.tower;
+const onFoot = (h) => h.alive && !h.inJet && !h.inRocket && !h.inBuilding && !h.tower && !h.under;
 
 export function snapshot(w) {
   const war = w.war, cz = w.citizen;
@@ -37,12 +37,13 @@ export function snapshot(w) {
         melee: h.melee, ranged: h.ranged, arrows: h.arrows, maxHp: h.maxHp, hp: h.alive ? h.hp : h.maxHp,
         at: g && g.kind === 'land' && !insideHome(h.x, h.z) ? { x: h.x, z: h.z, face: h.face } : null,
         // A vehicle sitting on the ground stays where you left it (one in the air goes home)
-        jet: j && j.alive && j.landed && !j.roof && groundAt(j.x, j.z).kind === 'land' ? { x: j.x, z: j.z, yaw: j.yaw } : null,
+        jet: j && j.alive && j.landed && !j.roof && !j.under && groundAt(j.x, j.z).kind === 'land' ? { x: j.x, z: j.z, yaw: j.yaw } : null,
       };
     }),
     war: war ? { zones: war.zones.map((zn) => ({ id: zn.id, secured: zn.secured, tower: zn.tower ? zn.tower.kills : 0, crypt: !!(zn.crypt && zn.crypt.cleared), ring: !!(zn.ring && zn.ring.won) })) } : null,
     ranch: w.ranch ? w.ranch.save() : null,   // your land: what you built, your animals, your bag (game/ranch.js)
-    boats: w.boats ? w.boats.save() : [],     // boats you bought, where you left them (game/boats.js)
+    boats: w.boats ? w.boats.save() : [],
+    tunnels: w.tunnels ? w.tunnels.save() : null,   // the tunnels you dug, and the shovel (game/tunnels.js)     // boats you bought, where you left them (game/boats.js)
     citizen: cz ? { helped: [...cz.helped], shifts: { ...cz.shifts }, earned: cz.earned, bought: JSON.parse(JSON.stringify(cz.bought || {})) } : null,
   };
 }
@@ -80,6 +81,7 @@ export function restore(w, s) {
   }
   if (w.ranch && s.ranch) w.ranch.load(s.ranch);
   if (w.boats && s.boats) w.boats.load(s.boats);
+  if (w.tunnels && s.tunnels) w.tunnels.load(s.tunnels);
   if (w.citizen && s.citizen) {
     const cz = w.citizen;
     cz.helped = new Set(s.citizen.helped || []);

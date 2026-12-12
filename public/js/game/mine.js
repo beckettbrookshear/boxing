@@ -128,7 +128,7 @@ export class Mines {
     }
     // A tip the first time you walk into each mine (each visit)
     for (const h of this.w.heroes) {
-      const m = h.inJet || !h.alive ? null : this.at(h.x, h.z);
+      const m = h.inJet || h.under || !h.alive ? null : this.at(h.x, h.z);
       const was = this.where.get(h) || null;
       if (m && m.id !== was) this.w.emit('mineEnter', { hero: h, mine: m });
       this.where.set(h, m ? m.id : null);
