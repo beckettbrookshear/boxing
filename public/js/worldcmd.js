@@ -4,9 +4,10 @@
 //
 // Everything works on player 1 (add "p2" anywhere to do it to player 2).
 
-import { ISLANDS, MAZES, WILDWOODS, HOME, MOBS, MELEE, RANGED, CRAFT, CRAFT_IDS, ARTY, ARTY_IDS, CAMP_IDS, groundAt } from './game/world.js';
+import { CRATERS, ISLANDS, MAZES, WILDWOODS, HOME, MOBS, MELEE, RANGED, CRAFT, CRAFT_IDS, ARTY, ARTY_IDS, CAMP_IDS, groundAt } from './game/world.js';
 import { GOODS, BUILDS } from './game/ranch.js';
 import { esc } from './ui.js';
+import { centerOf, resetPlan, describePlan, losesStuff, resetApply } from './game/reset.js';
 
 const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
 const CELL = 3.5;   // game/tunnels.js
@@ -34,12 +35,16 @@ const COMMANDS = {
   kill:    { args: '[all]', desc: 'Knock out every monster and soldier near you (all: everywhere)' },
   summon:  { args: '<robot | animal> [how many]', desc: 'Free Battle Robots, Work Robots, Farm Robots, or animals for your land', ex: '/summon battle robot 3 · /summon cow 2' },
   vehicle: { args: '<jet | quad | rocket | heli | car | digger>', desc: 'Your vehicle, parked right next to you', ex: '/vehicle heli' },
+  bomb:    { args: '[seconds] [big]', desc: 'A sundial time bomb in front of you: its shadow goes round the dial, then BOOM (only hurts enemies)', ex: '/bomb · /bomb 5 · /bomb 20 big' },
+  sundial: { args: '[seconds]', desc: 'THE SUNDIAL: the world-ending bomb. Leaves a giant crater (everything in it destroyed) and its shockwave knocks out everyone on the map. Hide in your tunnels!', ex: '/sundial · /sundial 30' },
+  rebuild: { args: '', desc: 'Fill in the Sundial\'s craters: everything it destroyed comes back', ex: '/rebuild' },
   ammo:    { args: '', desc: 'Refill bombs, artillery, missiles and arrows' },
   peace:   { args: '', desc: 'Win the war at once: every camp freed (can\'t be undone!)' },
+  sphere:  { args: '<size> [confirm]', desc: 'Put everything in a sphere around you (its size: how many meters out from you it goes) back the way the world began: tunnels, pits, buildings, chests, monsters... Shows what will change first', ex: '/sphere 20 · then /sphere confirm' },
   where:   { args: '', desc: 'Where you are (map coordinates)' },
   clear:   { args: '', desc: 'Clear the messages' },
 };
-const ALIASES = { teleport: 'tp', goto: 'tp', go: 'tp', gm: 'god', health: 'heal', pos: 'where', coords: 'where', car: 'vehicle', ride: 'vehicle', '?': 'help', killall: 'kill' };
+const ALIASES = { timebomb: 'bomb', tnt: 'bomb', doom: 'sundial', nuke: 'sundial', teleport: 'tp', goto: 'tp', go: 'tp', gm: 'god', health: 'heal', pos: 'where', coords: 'where', car: 'vehicle', ride: 'vehicle', '?': 'help', killall: 'kill', reset: 'sphere' };
 
 export class Commands {
   constructor({ getWorld, onOpen, onClose }) {
@@ -335,6 +340,40 @@ export class Commands {
     return `🚀 Your ${CRAFT[c.key].label} is right next to you (Y / I to get in)`;
   }
 
+  bomb(w, h, args) {
+    const big = args.some((a) => /^(big|huge|mega)$/i.test(a));
+    const n = args.map(Number).find((x) => isFinite(x) && x > 0);
+    const secs = Math.max(3, Math.min(60, n || 10));
+    if (h.under || h.inBuilding || h.inRocket) this.fail('Go outside first');
+    const j = w.jets[w.heroes.indexOf(h)];
+    const from = h.inJet && j ? { x: j.x, z: j.z } : h;
+    const d = big ? 5 : 3, s = this.landNear(w, from.x + Math.cos(h.face) * d, from.z + Math.sin(h.face) * d);
+    if (!s) this.fail('No dry land here for the sundial');
+    w.placeSundial(h, s.x, s.z, secs, big);
+    return `☀️💣 ${big ? 'BIG s' : 'S'}undial bomb set: BOOM in ${secs} seconds!`;
+  }
+
+  sundial(w, h, args) {
+    if (w.doom || w.sundials.some((s) => s.doom)) this.fail('The Sundial is already going!');
+    const n = args.map(Number).find((x) => isFinite(x) && x > 0);
+    const secs = Math.max(5, Math.min(120, n || 15));
+    if (h.under || h.inBuilding || h.inRocket) this.fail('Go outside first');
+    const j = w.jets[w.heroes.indexOf(h)];
+    const from = h.inJet && j ? { x: j.x, z: j.z } : h;
+    const s = this.landNear(w, from.x + Math.cos(h.face) * 6, from.z + Math.sin(h.face) * 6);
+    if (!s) this.fail('No dry land here for the Sundial');
+    w.placeSundial(h, s.x, s.z, secs, true, true);
+    return `☢️ THE SUNDIAL is set: the world ends in ${secs} seconds! Hide in your tunnels to survive (/rebuild undoes the crater)`;
+  }
+
+  rebuild(w) {
+    if (!CRATERS.list.length) return 'There are no craters to fill in';
+    const n = CRATERS.list.length;
+    CRATERS.list = [];
+    for (const h of w.heroes) if (!h.under && !h.inJet) h.safeT = Math.max(h.safeT || 0, 1);
+    return `🏗️ ${n === 1 ? 'The crater is' : `All ${n} craters are`} filled in, and everything is back`;
+  }
+
   ammo(w, h) {
     const j = w.jets[w.heroes.indexOf(h)];
     if (j) { j.bombs = 8; j.missileCD = 0; j.boost = 1; if (j.ammo) for (const k of ARTY_IDS) j.ammo[k] = ARTY[k].ammo; }
@@ -347,6 +386,30 @@ export class Commands {
     for (const id of CAMP_IDS) w.liberateCamp(id);
     w.winWar();
     return '🕊️ Every camp is free: the war is over!';
+  }
+
+  sphere(w, h, args) {
+    const sure = args.some((a) => /^(confirm|yes|go|do it)$/i.test(a));
+    const num = args.find((a) => /^\d+(\.\d+)?$/.test(a));
+    let r = num ? +num : null, c;
+    const pend = this.pending && Date.now() - this.pending.t < 60000 ? this.pending : null;
+    if (sure && !r && pend) { r = pend.r; c = pend.c; }
+    if (!r) this.fail(sure ? 'Nothing to confirm: type /sphere 20 first (20 = how many meters out from you)' : '/sphere <size in meters>, e.g. /sphere 20');
+    if (r < 1 || r > 500) this.fail('The sphere has to be 1 to 500 meters');
+    const i = w.heroes.indexOf(h), j = w.jets[i];
+    if (h.inJet && j && j.under) this.fail('Drive the excavator out of your tunnels first');
+    c = c || centerOf(w, h);
+    if (sure && pend && pend.r === r && Math.hypot(pend.c.x - c.x, pend.c.z - c.z) < 4) c = pend.c;
+    const plan = resetPlan(w, c, r), what = describePlan(plan);
+    if (!what.length) { this.pending = null; return `✨ Everything within ${r} m is already the way it began`; }
+    if (!sure) {
+      this.pending = { r, c, t: Date.now() };
+      const warn = losesStuff(plan) ? '<br>⚠️ <b>Things you built or bought in there are gone for good (no refund).</b>' : '';
+      return `🔄 Reset everything within <b>${r} m</b> of you? That's ${esc(what.join(', '))}.${warn}<br>Type <b>/sphere confirm</b> to do it.`;
+    }
+    this.pending = null;
+    resetApply(w, plan);
+    return `🔄 Reset! Everything within ${r} m is back the way it began: ${esc(what.join(', '))}`;
   }
 
   where(w, h) {

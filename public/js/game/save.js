@@ -7,7 +7,7 @@
 // built, your animals and what you made), the time of day, your
 // vehicles and where you and they were, and the tunnels you dug. Not kept: monsters and soldiers
 // (they come back anyway), a fight that was underway, or a job in progress.
-import { groundAt, CRAFT, MELEE, RANGED, insideHome } from './world.js';
+import { groundAt, CRAFT, MELEE, RANGED, insideHome, CRATERS } from './world.js';
 
 export const SAVE_VERSION = 1;
 
@@ -43,6 +43,7 @@ export function snapshot(w) {
     war: war ? { zones: war.zones.map((zn) => ({ id: zn.id, secured: zn.secured, tower: zn.tower ? zn.tower.kills : 0, crypt: !!(zn.crypt && zn.crypt.cleared), ring: !!(zn.ring && zn.ring.won) })) } : null,
     ranch: w.ranch ? w.ranch.save() : null,   // your land: what you built, your animals, your bag (game/ranch.js)
     boats: w.boats ? w.boats.save() : [],
+    craters: CRATERS.list.map((c) => (c.fills && c.fills.length ? [c.x, c.z, c.r, c.d, c.fills] : [c.x, c.z, c.r, c.d])),   // craters the Sundial blew (/rebuild fills them)
     tunnels: w.tunnels ? w.tunnels.save() : null,   // the tunnels you dug, and the shovel (game/tunnels.js)     // boats you bought, where you left them (game/boats.js)
     citizen: cz ? { helped: [...cz.helped], shifts: { ...cz.shifts }, earned: cz.earned, bought: JSON.parse(JSON.stringify(cz.bought || {})) } : null,
   };
@@ -82,6 +83,7 @@ export function restore(w, s) {
   if (w.ranch && s.ranch) w.ranch.load(s.ranch);
   if (w.boats && s.boats) w.boats.load(s.boats);
   if (w.tunnels && s.tunnels) w.tunnels.load(s.tunnels);
+  CRATERS.list = (s.craters || []).filter((c) => Array.isArray(c) && c.slice(0, 4).every(Number.isFinite)).slice(-4).map(([x, z, r, d, fills]) => ({ x, z, r, d, ...(Array.isArray(fills) ? { fills: fills.filter((f) => Array.isArray(f) && f.length === 3 && f.every(Number.isFinite)).slice(0, 16) } : {}) }));
   if (w.citizen && s.citizen) {
     const cz = w.citizen;
     cz.helped = new Set(s.citizen.helped || []);

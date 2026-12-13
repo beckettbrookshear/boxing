@@ -20,6 +20,7 @@ import { loadPeople, peopleReady, realFigure, poseReal } from './people.js';
 import { Grass, groundDetailTexture } from './grass.js';
 import { Scenery } from './scenery.js';
 import { finishVehicle, setAnisotropy, surface, groundMaterial, cutByPits, barkMaterial, foliageTexture, needleTexture, leafMaterial, crownGeometry, firGeometry, dress } from './real.js';
+import { CRATERS, CRATER_RIM, CRATER_LIP, FILLS_MAX } from '../game/world.js';
 import { ISLANDS, LANDMARKS, TREES, HOUSES, WELLS, LAKES, RIVERS, WILDWOODS, MAZES, mazeAt,HOME, LAND_Y, CONTINENT_R, CAMP_DUNGEONS, campDoor, coastR, insideHome, forwardOf, groundAt, ARTY } from '../game/world.js';
 import { LEVELS } from '../game/dungeon.js';
 import { Sky, Environment, PALETTE, waterNormalTexture, waterMaterial, treeGeometries, hillGeometry, smoothHumanoid, smoothEyes, firstPersonArms, GEAR as LOOK } from './cozy.js';
@@ -113,6 +114,15 @@ export class WorldScene {
     this.tunnelArt = world.tunnels && !world.demo ? new TunnelArt(this) : null;   // tunnels you dig (render/tunnels.js)
     loadPeople();   // realistic 3D people (render/people.js), swapped in once they've loaded
     this.bombMeshes = new Map();
+    this.sundialMeshes = new Map();   // sundial bombs (drawSundials)
+    // Craters (updateCraters): their meshes, and the uniforms every cut material reads
+    this.craterMeshes = new Map();
+    this.craterU = { value: [0, 1, 2, 3].map(() => new THREE.Vector4()) };
+    this.craterN = { value: 0 };
+    this.fillU = { value: Array.from({ length: FILLS_MAX }, () => new THREE.Vector4()) };   // patches /sphere filled back in
+    this.fillN = { value: 0 };
+    this.craterSweepT = 0;
+    this.craterKey = '';
     this.bombGeo = new THREE.CapsuleGeometry(0.25, 0.8, 4, 8).rotateX(Math.PI / 2);
     this.bombMat = new THREE.MeshStandardMaterial({ color: 0x3a3a3a, roughness: 0.5, metalness: 0.4 });
     // Artillery (game/world.js ARTY): rockets, cannon shells, cluster bombs, bomblets, mortar rounds
@@ -1883,6 +1893,17 @@ export class WorldScene {
         dg.burst({ x: j.x, y: LAND_Y + 0.3, z: j.z }, 0xd8c8a0, 14, { speed: 3, up: 1.5, size: 0.4, life: 0.9 });
         break;
       }
+      case 'resetSphere': {
+        // /reset: a glowing sphere sweeps out to the edge, then fades
+        const g = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 24), new THREE.MeshBasicMaterial({ color: 0x80e0ff, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide }));
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(1, 0.012, 8, 64).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 }));
+        g.position.set(e.at.x, LAND_Y + e.at.y, e.at.z); ring.position.copy(g.position);
+        this.scene.add(g, ring);
+        (this.resetFx = this.resetFx || []).push({ g, ring, r: e.r, t: 0 });
+        if (this.grass && this.grass.rebuildMap) this.grass.rebuildMap();   // grass grows back where things were
+        for (let i = 0; i < 6; i++) dg.burst({ x: e.at.x + rand(-1, 1) * e.r * 0.5, y: LAND_Y + 1, z: e.at.z + rand(-1, 1) * e.r * 0.5 }, 0xa0f0ff, 12, { speed: 3, up: 4, size: 0.25, life: 1.2, grav: 0 });
+        break;
+      }
       case 'botZap': {
         // A Battle Robot's laser: a bright red beam, and sparks where it hits
         const geo = new THREE.BufferGeometry().setFromPoints([v(e.from.x, e.from.y, e.from.z), v(e.to.x, e.to.y, e.to.z)]);
@@ -2088,6 +2109,9 @@ export class WorldScene {
     if (this.mineArt) this.mineArt.render(dt);
     if (this.tunnelArt) this.tunnelArt.render(dt);
     this.drawBombs(dt);
+    this.drawSundials();
+    this.drawDoom();
+    this.updateCraters(dt);
 
     const gl = this.gl, H = window.innerHeight, split = this.views.length > 1;
     if (split) gl.setScissorTest(true);
@@ -2146,6 +2170,308 @@ export class WorldScene {
 
   // Falling bombs, the bomb-aim marker under each flying vehicle, and the
   // fading lines of sniper shots
+  // Sundial bombs (game/world.js placeSundial): a stone pedestal with a bronze
+  // dial on top, hour marks, a slanted pointer (the gnomon) and its shadow,
+  // which sweeps round once like a clock hand. Near the end the shadow and
+  // the hour marks glow red, flashing faster and faster.
+  buildSundial(big) {
+    const g = new THREE.Group();
+    const stone = new THREE.MeshStandardMaterial({ color: 0xb8b0a0, roughness: 0.9 });
+    const bronze = new THREE.MeshStandardMaterial({ color: 0xc08a3a, roughness: 0.4, metalness: 0.7 });
+    const glow = new THREE.MeshStandardMaterial({ color: 0x2a2a2a, emissive: 0xff2000, emissiveIntensity: 0 });
+    const shadowMat = new THREE.MeshBasicMaterial({ color: 0x1a1208, transparent: true, opacity: 0.8 });
+    const add = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; g.add(m); return m; };
+    add(new THREE.CylinderGeometry(0.55, 0.7, 0.2, 16), stone, 0, 0.1, 0);        // the foot
+    add(new THREE.CylinderGeometry(0.28, 0.36, 0.85, 12), stone, 0, 0.62, 0);     // the column
+    add(new THREE.CylinderGeometry(0.85, 0.7, 0.14, 24), stone, 0, 1.1, 0);       // the top
+    add(new THREE.CylinderGeometry(0.75, 0.75, 0.04, 32), bronze, 0, 1.19, 0);    // the dial
+    // 12 hour marks (the one at the top is the big "BOOM" mark)
+    for (let i = 0; i < 12; i++) {
+      const a = i / 12 * Math.PI * 2, top = i === 0;
+      const m = add(new THREE.BoxGeometry(top ? 0.12 : 0.05, 0.03, top ? 0.2 : 0.14), glow, Math.sin(a) * 0.6, 1.22, -Math.cos(a) * 0.6);
+      m.rotation.y = -a;
+    }
+    // The gnomon: a bronze wedge pointing to the top mark
+    const wedge = new THREE.Shape();
+    wedge.moveTo(0, 0); wedge.lineTo(0.55, 0); wedge.lineTo(0, 0.45); wedge.lineTo(0, 0);
+    const gn = add(new THREE.ExtrudeGeometry(wedge, { depth: 0.04, bevelEnabled: false }), bronze, 0.02, 1.21, 0);
+    gn.rotation.y = Math.PI / 2;   // its long edge lies along -z (toward the top mark)
+    // The shadow: a dark blade from the middle, turned round the dial
+    const hand = new THREE.Group();
+    hand.position.y = 1.215;
+    const blade = new THREE.Mesh(new THREE.PlaneGeometry(0.09, 0.62), shadowMat);
+    blade.rotation.x = -Math.PI / 2; blade.position.z = -0.31;
+    hand.add(blade);
+    g.add(hand);
+    // A little black bomb with a fuse, sitting on the dial (so you know it's a bomb)
+    add(new THREE.SphereGeometry(0.16, 14, 10), new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.5 }), 0.42, 1.36, 0.3);
+    const spark = add(new THREE.SphereGeometry(0.05, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffd040 }), 0.42, 1.56, 0.3);
+    if (big) g.scale.setScalar(2.2);
+    return { g, hand, shadowMat, glow, spark };
+  }
+  drawSundials() {
+    const w = this.w, seen = new Set();
+    for (const s of w.sundials || []) {
+      seen.add(s.id);
+      let o = this.sundialMeshes.get(s.id);
+      if (!o) { o = this.buildSundial(s.big); this.scene.add(o.g); this.sundialMeshes.set(s.id, o); }
+      o.g.position.set(s.x, groundAt(s.x, s.z).h, s.z);
+      const k = Math.min(1, s.t / s.secs), left = s.secs - s.t;
+      o.hand.rotation.y = -k * Math.PI * 2;
+      // The last few seconds: everything flashes red, faster and faster
+      const hot = left < 4 ? (Math.sin(s.t * (left < 1.5 ? 40 : 16)) > 0 ? 1 : 0.2) : 0.25 + 0.15 * Math.sin(s.t * 4);
+      o.glow.emissiveIntensity = hot * 2;
+      o.shadowMat.color.setHex(left < 4 && hot > 0.5 ? 0xff2000 : 0x1a1208);
+      o.spark.scale.setScalar(0.7 + Math.random() * 0.8);
+      o.spark.visible = Math.random() > 0.15;
+    }
+    for (const [id, o] of this.sundialMeshes) if (!seen.has(id)) { this.scene.remove(o.g); this.sundialMeshes.delete(id); }
+  }
+
+  // The Sundial going off (game/world.js updateDoom): a white flash, a
+  // fireball, a mushroom cloud rising miles high, the shockwave ring racing
+  // out over the land, and an orange-brown sky that slowly clears.
+  drawDoom() {
+    const D = this.w.doom;
+    if (!this.doomTint) {
+      const tint = this.doomTint = document.createElement('div');
+      tint.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:5;opacity:0;background:radial-gradient(ellipse at 50% 30%, #ffb040 0%, #a03a10 55%, #2a0a04 100%);mix-blend-mode:multiply';
+      const flash = this.doomFlash = document.createElement('div');
+      flash.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:6;opacity:0;background:#fff';
+      document.body.append(tint, flash);
+    }
+    if (!D) {
+      this.doomTint.style.opacity = 0; this.doomFlash.style.opacity = 0;
+      if (this.doomArt) { this.scene.remove(this.doomArt.g); this.doomArt = null; }
+      return;
+    }
+    if (!this.doomArt || this.doomArt.D !== D) {
+      if (this.doomArt) this.scene.remove(this.doomArt.g);
+      const g = new THREE.Group(), y = groundAt(D.x, D.z).h;
+      g.position.set(D.x, y, D.z);
+      const fireMat = new THREE.MeshBasicMaterial({ color: 0xfff0c0, transparent: true, fog: false });
+      const fire = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 20), fireMat);
+      const smoke = new THREE.MeshStandardMaterial({ color: 0x6a4a38, emissive: 0xff5010, emissiveIntensity: 1, transparent: true, roughness: 1, fog: false });
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 1, 1, 20, 1, true), smoke);
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 16), smoke);
+      cap.scale.y = 0.55;
+      const ringMat = new THREE.MeshBasicMaterial({ color: 0xffe0a0, transparent: true, side: THREE.DoubleSide, fog: false, depthWrite: false });
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.94, 1, 96), ringMat);
+      ring.rotation.x = -Math.PI / 2; ring.position.y = 1.5;
+      const dustMat = new THREE.MeshBasicMaterial({ color: 0x9a6a40, transparent: true, side: THREE.DoubleSide, fog: false, depthWrite: false });
+      const dust = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 96, 1, true), dustMat);
+      g.add(fire, stem, cap, ring, dust);
+      this.scene.add(g);
+      this.doomArt = { D, g, fire, fireMat, stem, cap, smoke, ring, ringMat, dust, dustMat };
+    }
+    const A = this.doomArt, t = D.t;
+    // The fireball: blooms in a couple of seconds, then rises into the cloud's cap
+    const fr = Math.min(1, t / 2) * 160;
+    A.fire.scale.setScalar(Math.max(1, fr));
+    A.fire.position.y = fr * 0.6 + Math.max(0, t - 2) * 25;
+    A.fireMat.opacity = Math.max(0, 1 - Math.max(0, t - 3) / 5);
+    A.fireMat.color.setHSL(0.12 - Math.min(0.1, t * 0.02), 1, Math.max(0.5, 0.95 - t * 0.08));
+    // The mushroom cloud: the stem climbs, the cap swells on top
+    const top = Math.min(900, 60 + Math.max(0, t - 1) * 45);
+    A.stem.scale.set(70 + t * 3, top, 70 + t * 3);
+    A.stem.position.y = top / 2;
+    A.cap.scale.set(150 + t * 9, (150 + t * 9) * 0.55, 150 + t * 9);
+    A.cap.position.y = top;
+    A.smoke.emissiveIntensity = Math.max(0.05, 1.2 - t * 0.06);
+    A.smoke.opacity = Math.min(1, t / 1.5) * Math.max(0, 1 - Math.max(0, t - 28) / 12);
+    A.stem.visible = A.cap.visible = t > 0.6;
+    // The shockwave: a bright ring and a wall of dust racing out over the land
+    const r = Math.max(1, D.r), going = D.r < CONTINENT_R * 2.2;
+    A.ring.scale.setScalar(r);
+    A.ringMat.opacity = going ? 0.85 : 0;
+    A.dust.scale.set(r, 25, r);
+    A.dust.position.y = 12;
+    A.dustMat.opacity = going ? 0.55 : 0;
+    // The flash, then the dark orange sky, clearing slowly
+    this.doomFlash.style.opacity = Math.max(0, 1 - t / 1.8);
+    this.doomTint.style.opacity = Math.min(0.75, t / 2) * Math.max(0, 1 - Math.max(0, t - 25) / 15);
+    for (const view of this.views) view.shake = Math.max(view.shake, t < 4 ? 1.2 : 0);
+    // The shockwave shakes you hard as it passes
+    for (const view of this.views) { const h = view.hero, d = Math.hypot(h.x - D.x, h.z - D.z); if (Math.abs(d - D.r) < 40) view.shake = Math.max(view.shake, 2); }
+  }
+
+  // Craters the Sundial blew (game/world.js CRATERS). Each is a scorched
+  // bowl with a raised rim. Everything that stood inside is gone: every
+  // material in the world (but vehicles, boats, bombs and the like) is cut
+  // away inside a crater from just below the old ground level up to 90 m
+  // above it, shadows too. A new crater shows once the fireball has bloomed.
+  updateCraters(dt) {
+    const D = this.w.doom;
+    const list = CRATERS.list.filter((c, i) => !(D && D.t < 1 && i === CRATERS.list.length - 1 && Math.hypot(c.x - D.x, c.z - D.z) < 2));
+    const key = list.map((c) => `${c.x},${c.z},${c.r},${JSON.stringify(c.fills || [])}`).join(';');
+    if (key !== this.craterKey) {
+      this.craterKey = key;
+      const want = new Set(list.map((c) => `${c.x},${c.z},${c.r}`));
+      for (const [k, m] of this.craterMeshes) if (!want.has(k)) { this.scene.remove(m); m.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); this.craterMeshes.delete(k); }
+      for (const c of list) { const k = `${c.x},${c.z},${c.r}`; if (!this.craterMeshes.has(k)) { const m = this.buildCrater(c); this.scene.add(m); this.craterMeshes.set(k, m); } }
+      list.forEach((c, i) => this.craterU.value[i].set(c.x, c.z, c.r, LAND_Y));
+      this.craterN.value = list.length;
+      const fills = list.flatMap((c) => c.fills || []).slice(0, FILLS_MAX);
+      fills.forEach((f, i) => this.fillU.value[i].set(f[0], f[1], f[2], 0));
+      this.fillN.value = fills.length;
+      // The grass: none in a crater (but back where it's been filled in)
+      if (fills.length || this.hadFills) { if (this.grass && this.grass.rebuildMap) this.grass.rebuildMap(); }
+      else if (this.grass && this.grass.clearAt) for (const c of list) this.grass.clearAt(c.x, c.z, c.r);
+      this.hadFills = fills.length > 0;
+      this.craterSweepT = 0;
+    }
+    // Anything new in the world (buildings rebuilt, things you build) gets cut too
+    if (list.length && (this.craterSweepT -= dt) <= 0) { this.craterSweepT = 2; this.craterSweep(); }
+    // The glowing pool at the bottom cools down
+    for (const m of this.craterMeshes.values()) if (m.userData.lava) m.userData.lava.emissiveIntensity = D ? Math.max(0.5, 3 - D.t * 0.08) : 0.5;
+  }
+  buildCrater(c) {
+    const g = new THREE.Group(), R = c.r, Rr = c.r * CRATER_RIM;
+    const inner = 90, outer = 12, segs = 360, rings = inner + outer;
+    const hash = (a, b) => { const v = Math.sin(a * 127.1 + b * 311.7 + c.x * 0.013 + c.z * 0.071) * 43758.5453; return v - Math.floor(v); };
+    const pos = [], col = [], idx = [];
+    const cDeep = new THREE.Color(0x231d1a), cMid = new THREE.Color(0x4e3626), cWall = new THREE.Color(0x7d5c3e), cRim = new THREE.Color(0x6b5038), cAsh = new THREE.Color(0x3a3734), tmp = new THREE.Color();
+    pos.push(c.x, LAND_Y - c.d, c.z); col.push(cDeep.r, cDeep.g, cDeep.b);
+    for (let i = 1; i <= rings; i++) {
+      // Rings bunch up near the steep edge
+      const r = i <= inner ? R * (1 - (1 - i / inner) ** 2) : R + (Rr - R) * (i - inner) / outer;
+      for (let j = 0; j < segs; j++) {
+        const a = j / segs * Math.PI * 2, x = c.x + Math.cos(a) * r, z = c.z + Math.sin(a) * r;
+        let y;
+        if (r < R) { const k = (r / R) ** 2; y = LAND_Y - c.d * Math.sqrt(Math.max(0, 1 - k * k)); }
+        else y = LAND_Y + CRATER_LIP * Math.max(0, 1 - Math.abs(r - R * 1.04) / (R * 0.08)) ** 2;
+        const edge = i >= rings ? 0 : 1, n = hash(i, j);
+        // Lumps and gullies: big slow ones and small sharp ones
+        const big = Math.sin(a * 7 + i * 0.31) * Math.sin(i * 0.23 + a * 3) + 0.5 * Math.sin(a * 17 - i * 0.5);
+        y += ((n - 0.5) * (r < R ? 3 : 1.4) + big * (r < R ? 4 : 1.5)) * edge * Math.min(1, r / 40);
+        pos.push(x, y, z);
+        const f = r < R ? (LAND_Y - y) / c.d : 0;
+        if (r >= R) tmp.copy(cRim); else if (f > 0.55) tmp.copy(cMid).lerp(cDeep, (f - 0.55) / 0.45); else tmp.copy(cWall).lerp(cMid, f / 0.55);
+        // Layers of rock showing in the walls, and streaks of ash
+        if (r < R && f < 0.8) tmp.multiplyScalar(0.8 + 0.35 * (0.5 + 0.5 * Math.sin(f * 46 + big)));
+        if (hash(j, i) < 0.25 || Math.sin(a * 23) > 0.85) tmp.lerp(cAsh, 0.6);
+        tmp.multiplyScalar(0.8 + n * 0.4);
+        col.push(tmp.r, tmp.g, tmp.b);
+      }
+    }
+    const at = (i, j) => 1 + (i - 1) * segs + (j % segs);
+    for (let j = 0; j < segs; j++) idx.push(0, at(1, j + 1), at(1, j));
+    for (let i = 1; i < rings; i++) for (let j = 0; j < segs; j++) {
+      const a = at(i, j), b = at(i, j + 1), d = at(i + 1, j), e = at(i + 1, j + 1);
+      idx.push(a, b, d, b, e, d);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    const bowl = new THREE.Mesh(geo, this.fillWrap(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true })));
+    bowl.receiveShadow = true;
+    g.add(bowl);
+    // A pool of molten glass at the very bottom
+    const lava = this.fillWrap(new THREE.MeshStandardMaterial({ color: 0x2a1008, emissive: 0xff4a10, emissiveIntensity: 3, roughness: 0.3 }));
+    const pool = new THREE.Mesh(new THREE.CircleGeometry(R * 0.09, 48), lava);
+    pool.rotation.x = -Math.PI / 2; pool.position.set(c.x, LAND_Y - c.d + 0.9, c.z);
+    g.add(pool);
+    g.userData.lava = lava;
+    // Boulders thrown about all over the crater
+    const NB = 1400, rocks = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), this.fillWrap(new THREE.MeshStandardMaterial({ color: 0x4a4038, roughness: 1, flatShading: true })), NB);
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+    for (let k = 0; k < NB; k++) {
+      const a = hash(k, 7) * Math.PI * 2, r = Math.sqrt(hash(3, k)) * Rr * 0.98, x = c.x + Math.cos(a) * r, z = c.z + Math.sin(a) * r;
+      const kk = (r / R) ** 2, y = r < R ? LAND_Y - c.d * Math.sqrt(Math.max(0, 1 - kk * kk)) : LAND_Y + 1;
+      const sz = 0.8 + hash(k, k) ** 2 * 6;
+      q.setFromEuler(e.set(hash(k, 1) * 6, hash(k, 2) * 6, hash(k, 3) * 6));
+      m4.compose(new THREE.Vector3(x, y + sz * 0.3, z), q, new THREE.Vector3(sz, sz * (0.6 + hash(k, 5) * 0.5), sz * (0.8 + hash(k, 6) * 0.4)));
+      rocks.setMatrixAt(k, m4);
+    }
+    rocks.castShadow = rocks.receiveShadow = true;
+    g.add(rocks);
+    return g;
+  }
+  // Cut every material in the world inside the craters (once each)
+  craterSweep() {
+    const skip = new Set();
+    for (const p of this.jetParts) { if (p.root) skip.add(p.root); if (p.room) skip.add(p.room); if (p.tag) skip.add(p.tag); }
+    for (const m of [...this.boatMeshes?.values?.() || [], ...this.bombMeshes.values(), ...this.missileMeshes.values(), ...this.craterMeshes.values()]) skip.add(m);
+    for (const o of this.sundialMeshes.values()) skip.add(o.g);
+    if (this.doomArt) skip.add(this.doomArt.g);
+    for (const v of this.views) skip.add(v.camera);
+    const visit = (o) => {
+      if (skip.has(o)) return;
+      if (o.isMesh) this.craterCut(o);
+      for (const ch of o.children) visit(ch);
+    };
+    visit(this.scene);
+  }
+  craterCut(mesh) {
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const m of mats) this.craterWrap(m);
+    if (!mesh.castShadow) return;
+    if (mesh.customDepthMaterial) this.craterWrap(mesh.customDepthMaterial);
+    else if (!Array.isArray(mesh.material) && mesh.material && mesh.material.userData.craterCut) {
+      // Its shadow is cut away too (shadows are drawn with a separate material)
+      const m = mesh.material;
+      this.craterDepthMats = this.craterDepthMats || new WeakMap();
+      let dm = this.craterDepthMats.get(m);
+      if (!dm) {
+        dm = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: m.map || null, alphaMap: m.alphaMap || null, alphaTest: m.alphaTest || 0, side: m.side });
+        this.craterWrap(dm);
+        this.craterDepthMats.set(m, dm);
+      }
+      mesh.customDepthMaterial = dm;
+    }
+  }
+  // The crater's own bowl, rocks and lava: hidden where /sphere filled it back in
+  fillWrap(m) {
+    const prev = m.onBeforeCompile, FU = this.fillU, FN = this.fillN;
+    m.onBeforeCompile = function (sh, r) {
+      prev.call(this, sh, r);
+      sh.uniforms.uFills = FU; sh.uniforms.uFillN = FN;
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vFlW;')
+        .replace('#include <project_vertex>', `#include <project_vertex>
+          { vec4 flP = vec4(transformed, 1.0);
+          #ifdef USE_INSTANCING
+            flP = instanceMatrix * flP;
+          #endif
+          vFlW = (modelMatrix * flP).xyz; }`);
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', `#include <common>\nvarying vec3 vFlW;\nuniform vec4 uFills[${FILLS_MAX}];\nuniform int uFillN;`)
+        .replace(/void main\(\)\s*\{/, `void main() {
+          for (int k = 0; k < ${FILLS_MAX}; k++) { if (k >= uFillN) break; vec2 fd = vFlW.xz - uFills[k].xy; if (dot(fd, fd) < uFills[k].z * uFills[k].z) discard; }`);
+    };
+    m.customProgramCacheKey = () => 'cratfill';
+    m.userData.craterCut = true;   // (never cut by the crater itself)
+    return m;
+  }
+  craterWrap(m) {
+    if (!m || m.userData.craterCut || m.isShaderMaterial || m.isRawShaderMaterial || m.isPointsMaterial || m.isSpriteMaterial || m.isLineBasicMaterial || m.side === THREE.BackSide) return;
+    m.userData.craterCut = true;
+    const prev = m.onBeforeCompile, key = m.customProgramCacheKey(), U = this.craterU, N = this.craterN, FU = this.fillU, FN = this.fillN;
+    m.onBeforeCompile = function (sh, r) {
+      prev.call(this, sh, r);
+      if (!sh.vertexShader.includes('#include <project_vertex>') || !sh.vertexShader.includes('#include <common>') || !sh.fragmentShader.includes('#include <common>')) return;
+      sh.uniforms.uCraters = U; sh.uniforms.uCraterN = N; sh.uniforms.uFills = FU; sh.uniforms.uFillN = FN;
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vCrW;')
+        .replace('#include <project_vertex>', `#include <project_vertex>
+          { vec4 crP = vec4(transformed, 1.0);
+          #ifdef USE_INSTANCING
+            crP = instanceMatrix * crP;
+          #endif
+          vCrW = (modelMatrix * crP).xyz; }`);
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', `#include <common>\nvarying vec3 vCrW;\nuniform vec4 uCraters[4];\nuniform int uCraterN;\nuniform vec4 uFills[${FILLS_MAX}];\nuniform int uFillN;`)
+        .replace(/void main\(\)\s*\{/, `void main() {
+          { bool crFilled = false;
+            for (int k = 0; k < ${FILLS_MAX}; k++) { if (k >= uFillN) break; vec2 fd = vCrW.xz - uFills[k].xy; if (dot(fd, fd) < uFills[k].z * uFills[k].z) { crFilled = true; break; } }
+            if (!crFilled) for (int k = 0; k < 4; k++) { if (k >= uCraterN) break; vec4 c = uCraters[k]; vec2 dd = vCrW.xz - c.xy; if (dot(dd, dd) < c.z * c.z && vCrW.y > c.w - 3.0 && vCrW.y < c.w + 90.0) discard; } }`);
+    };
+    m.customProgramCacheKey = () => key + '|crater';
+    m.needsUpdate = true;
+  }
+
   drawBombs(dt) {
     const w = this.w, seen = new Set();
     for (const b of w.bombs) {
@@ -2193,6 +2519,15 @@ export class WorldScene {
     }
     for (const n of (this.nukeClouds || []).filter((c) => c.t > 16)) { this.scene.remove(n.g); n.g.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); }
     if (this.nukeClouds) this.nukeClouds = this.nukeClouds.filter((c) => c.t <= 16);
+    for (const f of this.resetFx || []) {
+      f.t += dt;
+      const k = Math.min(1, f.t / 0.8), s = Math.max(0.01, f.r * (1 - (1 - k) ** 3));
+      f.g.scale.setScalar(s); f.ring.scale.setScalar(s);
+      const fade = f.t < 0.8 ? 1 : Math.max(0, 1 - (f.t - 0.8) / 1.2);
+      f.g.material.opacity = 0.35 * fade; f.ring.material.opacity = 0.9 * fade;
+    }
+    for (const f of (this.resetFx || []).filter((x) => x.t > 2)) { this.scene.remove(f.g, f.ring); for (const m of [f.g, f.ring]) { m.geometry.dispose(); m.material.dispose(); } }
+    if (this.resetFx) this.resetFx = this.resetFx.filter((x) => x.t <= 2);
     for (const l of this.snipeLines) { l.t += dt; l.line.material.opacity = Math.max(0, 1 - l.t / 0.25); }
     for (const l of this.snipeLines.filter((x) => x.t > 0.25)) { this.scene.remove(l.line); l.line.geometry.dispose(); l.line.material.dispose(); }
     this.snipeLines = this.snipeLines.filter((x) => x.t <= 0.25);

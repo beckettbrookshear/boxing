@@ -56,7 +56,7 @@ export class Grass {
         let a = 0;
         if (Math.hypot(x, z) < coastR(x, z) - 20) {
           const g = groundAt(x, z);
-          if (g.kind === 'land' && !g.bridge && !g.maze) a = peace ? 1 : clamp(ws.safeGreen(x, z) * 1.4 - 0.2, 0, 1);
+          if (g.kind === 'land' && !g.bridge && !g.maze && !g.crater && !g.pit) a = peace ? 1 : clamp(ws.safeGreen(x, z) * 1.4 - 0.2, 0, 1);
         }
         // Same soft light and dark patches as the ground (render/world.js)
         const n = Math.sin(x * 0.013 + Math.sin(z * 0.009) * 2.3) * Math.cos(z * 0.011 - Math.sin(x * 0.007) * 1.7);
@@ -96,6 +96,13 @@ export class Grass {
     tex.minFilter = THREE.LinearFilter;
     tex.generateMipmaps = false;
     return tex;
+  }
+
+  // Start the grass map over (after /sphere puts things back the way they began)
+  rebuildMap() {
+    const old = this.uniforms.uMask.value;
+    this.uniforms.uMask.value = this.buildMap(this.peace);
+    if (old) old.dispose();
   }
 
   setPeace(peace) {

@@ -541,7 +541,34 @@ export const ROOFS = { at: null };
 // Open pits the excavator dug (game/tunnels.js): the ground is lower there
 export const PITS = { at: null };
 
+// Craters the Sundial blew (game: startDoom). Inside, the ground drops away
+// into a bowl CRATER_D deep, steep at the edge; just outside is a raised rim
+// of thrown-up earth. Everything that stood inside is gone (render/world.js
+// makes it vanish; blocked() lets you through). Saved with the game; /rebuild
+// (worldcmd.js) fills them in again.
+export const CRATER_R = 1000, CRATER_D = 100, CRATER_RIM = 1.1, CRATER_LIP = 8;
+export const CRATERS = { list: [] };   // { x, z, r, d, fills: [[x, z, r], ...] } (fills: patches /sphere filled back in)
+export const FILLS_MAX = 16;          // filled-in patches, all craters together (render/world.js has room for this many)
+const inFill = (c, x, z) => !!c.fills && c.fills.some((f) => (x - f[0]) ** 2 + (z - f[1]) ** 2 < f[2] * f[2]);
+// How far the ground is below normal at (x, z): + down in a crater, - up on its rim
+export function craterDepth(x, z) {
+  let best = 0;
+  for (const c of CRATERS.list) {
+    const dx = x - c.x, dz = z - c.z, R = c.r * CRATER_RIM;
+    if (Math.abs(dx) > R || Math.abs(dz) > R || inFill(c, x, z)) continue;
+    const d = Math.hypot(dx, dz);
+    if (d < c.r) { const k = (d / c.r) ** 2; best = Math.max(best, c.d * Math.sqrt(1 - k * k)); }
+    else if (d < R && best <= 0) best = Math.min(best, -CRATER_LIP * (1 - Math.abs(d - c.r * 1.04) / (c.r * 0.08)) ** 2);
+  }
+  return best;
+}
+
 export function groundAt(x, z) {
+  if (CRATERS.list.length) {
+    const cd = craterDepth(x, z);
+    if (cd > 0.2) { const p = PITS.at && PITS.at(x, z); return { h: Math.min(LAND_Y - cd, p ? p.h : LAND_Y), kind: 'land', island: null, crater: true }; }
+    if (cd < 0) return { h: LAND_Y - cd, kind: 'land', island: areaAt(x, z), rim: true };
+  }
   if (ROOFS.at) { const r = ROOFS.at(x, z); if (r) return r; }
   if (PITS.at) { const p = PITS.at(x, z); if (p) return p; }
   const is = areaAt(x, z);
@@ -652,6 +679,9 @@ export class World {
     this.shots = [];
     this.bullets = [];
     this.bombs = [];
+    this.sundials = [];     // sundial time bombs (/bomb in worldcmd.js; updateSundials)
+    this.doom = null;       // the Sundial's shockwave going round the world (updateDoom)
+    if (!demo) CRATERS.list = [];   // a new world: no craters (save.js puts saved ones back)
     this.missiles = [];
     this.war = null;        // the war zones (game/warzones.js), added by whoever starts the game
     this.citizen = null;    // peacetime businesses and jobs (game/citizen.js), added the same way
@@ -794,11 +824,22 @@ export class World {
       state: 'idle', stateT: rand(0, 2), cd: rand(0.5, 1.5), hurtT: 0, vx: 0, vz: 0,
       walk: 0, moving: false, wanderT: rand(1, 4), wanderA: Math.random() * 6.28,
     };
+    if (CRATERS.list.length && craterDepth(x, z) > 0) { m.alive = false; m.gone = true; }   // nothing lives in a crater
     this.mobs.push(m);
     return m;
   }
 
+  // How far below normal the ground is where you stand: a pit the excavator
+  // dug, or a crater (negative up on a crater's rim)
+  dipAt(x, z) {
+    const p = this.tunnels.pitDepthAt(x, z);
+    if (!CRATERS.list.length) return p;
+    const c = craterDepth(x, z);
+    return p > 0 ? Math.max(p, c) : c;
+  }
+
   blocked(x, z, r) {
+    if (CRATERS.list.length && craterDepth(x, z) > 1) return false;   // nothing stands in a crater
     return this.solids.some((s) => (s.box ? Math.abs(x - s.x) < s.w / 2 + r && Math.abs(z - s.z) < s.d / 2 + r : Math.hypot(s.x - x, s.z - z) < s.r + r));
   }
 
@@ -1007,6 +1048,8 @@ export class World {
     this.updateBullets(dt);
     this.updateItems(dt);
     this.updateBombs(dt);
+    this.updateSundials(dt);
+    this.updateDoom(dt);
     this.updateMissiles(dt);
     if (this.war) this.war.update(dt);
     this.ranch.update(dt);
@@ -1087,7 +1130,7 @@ export class World {
     // Riding the deep drill's lift (game/ranch.js bigdrill)
     if (h.lift) { this.updateLift(h, s, dt); return; }
     // Down into (and back up out of) a pit the excavator dug
-    if (!h.under && !h.inRocket && !h.inBoat) { const e = h.elev || 0; h.elev = e + (-this.tunnels.pitDepthAt(h.x, h.z) - e) * Math.min(1, 10 * dt); }
+    if (!h.under && !h.inRocket && !h.inBoat) { const e = h.elev || 0; h.elev = e + (-this.dipAt(h.x, h.z) - e) * Math.min(1, 10 * dt); }
     h.attackCD -= dt; h.shootCD -= dt; h.rollCD -= dt;
     h.swingT = Math.max(0, h.swingT - dt);
     h.shootT = Math.max(0, h.shootT - dt);
@@ -1869,6 +1912,82 @@ export class World {
     return { x, z };
   }
 
+  // Sundial bombs: a stone sundial set down on the ground. Its shadow sweeps
+  // once round the dial like a clock hand (render/world.js drawSundials), it
+  // ticks faster near the end, and when the shadow is back at the top: BOOM.
+  // The blast hurts monsters and enemy soldiers, never you. `secs` is the
+  // fuse; `big` makes a much bigger blast.
+  // `doom`: the Sundial, the world-ending bomb (/sundial): see updateDoom.
+  placeSundial(h, x, z, secs = 10, big = false, doom = false) {
+    const s = { id: this.nextId++, x, z, t: 0, secs, big: big || doom, doom, owner: h, tick: 0 };
+    this.sundials.push(s);
+    this.emit('sundialSet', { hero: h, at: { x, y: LAND_Y, z }, secs, big, doom });
+    return s;
+  }
+
+  // The Sundial goes off: a flash seen everywhere, a fireball, and a shockwave
+  // racing out across the whole map. Everyone it passes is knocked out:
+  // monsters, soldiers, players (vehicles too). Only your tunnels are deep
+  // enough to hide in. Nothing is broken for good: players come back at home
+  // as usual. render/world.js draws the fireball, cloud, ring and dark sky.
+  startDoom(s) {
+    this.doom = { x: s.x, z: s.z, t: 0, r: 0, owner: s.owner, hit: new Set() };
+    // The crater (render/world.js shows it once the fireball has bloomed)
+    CRATERS.list.push({ x: Math.round(s.x), z: Math.round(s.z), r: CRATER_R, d: CRATER_D });
+    if (CRATERS.list.length > 4) CRATERS.list.shift();
+    this.emit('doom', { at: { x: s.x, y: groundAt(s.x, s.z).h, z: s.z } });
+  }
+  updateDoom(dt) {
+    const D = this.doom;
+    if (!D) return;
+    D.t += dt;
+    const last = D.r;
+    D.r = Math.min(CONTINENT_R * 2.2, D.t * 140);   // the shockwave: 140 m a second
+    const hitNow = (x, z) => { const d = Math.hypot(x - D.x, z - D.z); return d <= D.r; };
+    for (const m of this.mobs) if (m.alive && !D.hit.has(m) && hitNow(m.x, m.z)) { D.hit.add(m); this.hurtMob(m, 1e6, D.owner, 0); }
+    if (this.war) {
+      for (const a of this.war.allies || []) if (a.alive && !D.hit.has(a) && hitNow(a.x, a.z)) { D.hit.add(a); this.war.hurtAlly(a, 1e6); }
+      for (const p of this.war.planes || []) if (p.alive && !D.hit.has(p) && hitNow(p.x, p.z)) { D.hit.add(p); this.war.hurtPlane(p, 1e6, D.owner); }
+    }
+    this.heroes.forEach((h, i) => {
+      if (!h.alive || h.under || h.god || D.hit.has(h) || !hitNow(h.x, h.z)) return;
+      D.hit.add(h);
+      const j = this.jets[i];
+      if (h.inJet && j) {
+        j.alive = false; j.deadT = 0; j.landed = false;
+        this.emit('jetCrash', { how: 'doom', at: { x: j.x, y: j.y, z: j.z }, roll: j.roll, pitch: j.pitch, vy: j.vel ? j.vel.y : 0, kind: groundAt(j.x, j.z).kind });
+        h.inJet = false; h.inRocket = false;
+      }
+      if (h.inBoat) { h.inBoat.rider = null; h.inBoat = null; }
+      h.inBuilding = false; h.tower = null; h.lift = null; h.scope = null; h.elev = 0;
+      h.hp = 0; h.alive = false; h.deadT = 0;
+      this.emit('heroDown', { hero: h, doom: true });
+    });
+    if (last < D.r && D.r >= CONTINENT_R * 2.2) this.emit('doomOver', {});
+    if (D.t > 40) this.doom = null;   // the sky has cleared
+  }
+  updateSundials(dt) {
+    for (const s of this.sundials) {
+      s.t += dt;
+      // A tick each second (each half second near the end)
+      const left = s.secs - s.t, step = left < 3 ? 0.5 : 1;
+      s.tick -= dt;
+      if (s.tick <= 0 && left > 0) { s.tick = step; this.emit('sundialTick', { at: { x: s.x, y: LAND_Y, z: s.z }, left, doom: s.doom }); }
+      if (left > 0) continue;
+      s.done = true;
+      if (s.doom) { this.startDoom(s); continue; }
+      const at = { x: s.x, z: s.z }, R = s.big ? 30 : 14, D = s.big ? 400 : 160;
+      if (this.war) this.war.explode(at, R, D, false, s.owner);
+      else {
+        this.emit('warBoom', { at: { x: at.x, y: LAND_Y, z: at.z }, radius: R, bomb: true });
+        for (const m of this.mobs) { const d = Math.hypot(m.x - at.x, m.z - at.z); if (m.alive && d < R) this.hurtMob(m, D * (1 - d / R * 0.5), s.owner, 6); }
+      }
+      this.emit('bigBoom', { at: { x: at.x, y: groundAt(at.x, at.z).h, z: at.z }, r: R });
+      if (s.big) this.emit('bigBoom', { at: { x: at.x + 6, y: groundAt(at.x, at.z).h, z: at.z - 4 }, r: R });
+    }
+    if (this.sundials.some((s) => s.done)) this.sundials = this.sundials.filter((s) => !s.done);
+  }
+
   updateBombs(dt) {
     const born = [];
     for (const b of this.bombs) {
@@ -1987,7 +2106,7 @@ export class World {
       h.x = rig.x + Math.cos(a) * r; h.z = rig.z + Math.sin(a) * r;
       if (this.blocked(h.x, h.z, 0.4)) { h.x = from.x; h.z = from.z; }
     } else { h.x = from.x; h.z = from.z; }
-    h.elev = -this.tunnels.pitDepthAt(h.x, h.z);
+    h.elev = -this.dipAt(h.x, h.z);
     this.emit('liftOut', { hero: h });
   }
 

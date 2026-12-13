@@ -676,6 +676,7 @@ export class WorldUI {
       case 'harvest': ui.popup(`+${e.n} ${e.good.icon} ${(e.n === 1 ? e.good.one : e.good.name).toUpperCase()}`, side); if (ok) sound.tone({ freq: 660, endFreq: 990, dur: 0.1, gain: 0.08 }); break;
       case 'nope': if (e.why === 'build') { ui.popup(e.text.toUpperCase(), side, 'counter'); break; }
         ui.popup(e.why === 'bow' ? 'NO BOW YET: FIND A CHEST!' : e.why === 'bombs' ? 'NO BOMBS: LAND TO RELOAD' : e.why === 'arty' ? `NO ${ARTY[e.arty].name.toUpperCase()} LEFT: LAND TO RELOAD` : 'NO ARROWS!', side, 'counter'); break;
+      case 'resetSphere': if (ok) { sound.tone({ freq: 300, endFreq: 1400, dur: 0.6, gain: 0.08, type: 'sine' }); sound.noiseBurst({ freq: 900, q: 0.5, dur: 0.8, gain: 0.12, type: 'bandpass' }); } break;
       case 'botZap': {
         const d = Math.min(...w.heroes.map((h) => Math.hypot(h.x - e.from.x, h.z - e.from.z)));
         if (ok && d < 40) sound.tone({ freq: 1400, endFreq: 500, dur: 0.09, gain: 0.035 * (1 - d / 40), type: 'sawtooth' });
@@ -701,6 +702,26 @@ export class WorldUI {
       case 'missileBoom':
         if (ok) sound.noiseBurst({ freq: 110, q: 0.4, dur: 0.5, gain: 0.4, type: 'lowpass' });
         if (e.hit) input.rumble(0.5, 0.4, 150, e.hero.slot);
+        break;
+      case 'sundialSet':
+        if (e.doom) for (let k = 0; k < (w.heroes.length > 1 ? 2 : 1); k++) ui.popup(`☢️ THE SUNDIAL IS SET · THE WORLD ENDS IN ${Math.round(e.secs)} S · HIDE IN YOUR TUNNELS!`, k, 'counter');
+        else ui.popup(`☀️💣 SUNDIAL BOMB SET · BOOM IN ${Math.round(e.secs)} S · RUN!`, side, 'counter');
+        break;
+      case 'doom':
+        if (ok) {
+          sound.noiseBurst({ freq: 60, q: 0.3, dur: 4, gain: 1, type: 'lowpass' });
+          sound.tone({ freq: 55, endFreq: 25, dur: 4, gain: 0.5, type: 'sawtooth' });
+        }
+        for (let k = 0; k < w.heroes.length; k++) input.rumble(1, 1, 2500, w.heroes.length > 1 ? k : null);
+        ui.flash('☢️ THE SUNDIAL', 'The world is ending...', 3500, 'fight');
+        break;
+      case 'doomOver': ui.flash('🌍 THE WORLD SURVIVED', 'Only just. The sky will clear soon.', 3000, 'fight'); break;
+      case 'sundialTick':
+        if (ok) {
+          const d = Math.min(...w.heroes.map((h) => Math.hypot(h.x - e.at.x, h.z - e.at.z)));
+          if (e.doom) sound.tone({ freq: 440, endFreq: 880, dur: 0.45, gain: 0.12, type: 'sawtooth' });   // the air-raid siren, heard everywhere
+          else if (d < 60) sound.tone({ freq: e.left < 3 ? 1400 : 950, endFreq: e.left < 3 ? 1300 : 900, dur: 0.05, gain: 0.12 * (1 - d / 60), type: 'square' });
+        }
         break;
       case 'warBoom':
         if (ok) {
