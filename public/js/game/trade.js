@@ -11,6 +11,7 @@
 import { MELEE, RANGED } from './world.js';
 import { GOODS } from './ranch.js';
 import { BOATS } from './boats.js';
+import { feed, WARE_FILL } from './hunger.js';
 
 // What things cost (buying). Traders sell for these, give or take a little,
 // and buy things back for about 40%.
@@ -103,7 +104,7 @@ export function offers(w, h, n) {
     const old = melee ? h.melee : ranged ? h.ranged : null, back = tradeIn(old);
     if (!why && back > 0) { cost = Math.max(0, price - back); extra = ` (trade in your ${nameOf(old)})`; }
     if (!why && cost > gold) why = `Need ${cost - gold} more 🪙`;
-    if (!why && (id === 'pie' || id === 'apple' || (WARES[id].heal && !WARES[id].maxHp)) && h.hp >= h.maxHp) why = 'You\'re not hungry';
+    if (!why && (id === 'pie' || id === 'apple' || (WARES[id].heal && !WARES[id].maxHp)) && h.hp >= h.maxHp && (h.hunger ?? 100) >= 95) why = 'You\'re not hungry';
     if (!why && WARES[id].boat && w.boats && w.boats.list.length >= 8) why = 'You have enough boats';
     rows.push({ id, act: 'buy', cost, ok: !why, why, deal: id === deal,
       label: `${iconOf(id)} ${nameOf(id)}${extra}`, desc: (WARES[id].desc || (MELEE[id] || RANGED[id]).desc || '') });
@@ -148,6 +149,7 @@ export function trade(w, h, n, row) {
     const dist = Math.round(Math.hypot(b.x - n.x, b.z - n.z));
     return dist < 40 ? 'She\'s all yours! She\'s tied up at the water, just over there.' : `She's all yours! She's waiting at the nearest water, about ${dist} meters away. Look for the ${BOATS[id].icon} on your map.`;
   }
+  if (WARE_FILL[id]) feed(w, h, WARE_FILL[id]);   // it fills you up too (game/hunger.js)
   if (WARES[id].heal || WARES[id].maxHp) { h.maxHp += WARES[id].maxHp || 0; h.hp = Math.min(h.maxHp, h.hp + (WARES[id].heal || 0)); }
   else if (id === 'arrows') h.arrows += 20;
   else if (id === 'pie') h.hp = h.maxHp;

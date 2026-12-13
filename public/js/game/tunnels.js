@@ -123,6 +123,7 @@ export class Tunnels {
     if (g.kind !== 'land' || g.bridge || insideHome(x, z)) return false;
     if (Math.abs(x - HOME.x) < HOME.w / 2 + 1.5 && Math.abs(z - HOME.z) < HOME.d / 2 + 1.5) return false;
     if (this.pits.has(key(i, j))) return false;   // not in the bottom of a pit
+    if (this.w.heist && this.w.heist.vaultAt(x, z)) return true;   // up into a bank vault, even close to its walls (game/heist.js)
     return !this.w.blocked(x, z, 0.6);
   }
 

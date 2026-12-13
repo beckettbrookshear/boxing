@@ -24,6 +24,8 @@ import { Ranch, BUILDS as RANCH_BUILDS, deepOre, GOODS as RANCH_GOODS } from './
 import { Mines } from './mine.js';
 import { Tunnels, UNDER, SCOOP_T } from './tunnels.js';
 import { Boats } from './boats.js';
+import { Heist } from './heist.js';
+import { updateHunger, regenMul, feed, PICKUP_FILL, SLEEP_COST, HUNGER_MAX } from './hunger.js';
 import { MOBS as DUNGEON_MOBS, MELEE as DUNGEON_MELEE, RANGED as DUNGEON_RANGED } from './dungeon.js';
 
 export const LAND_Y = 2;
@@ -709,6 +711,7 @@ export class World {
     this.quests = QUESTS.map((q) => ({ ...q, status: 'available' }));
     this.npcs = [];
     this.buildTownsfolk();
+    this.heist = new Heist(this);   // grocery stores and banks in town (game/heist.js)
     this.challengeT = rand(60, 90);
     this.challengesWon = 0;
     this.warWon = false;
@@ -728,7 +731,7 @@ export class World {
         hp: HERO_HP, maxHp: HERO_HP, alive: true, deadT: 0,
         melee: 'fists', ranged: 'sniper', arrows: 0,
         attackCD: 0, swingT: 0, combo: 0, shootCD: 0, shootT: 0,
-        rollT: 0, rollCD: 0, rollDir: 0, hurtT: 0, safeT: 0, calmT: 99,
+        rollT: 0, rollCD: 0, rollDir: 0, hurtT: 0, safeT: 0, calmT: 99, hunger: HUNGER_MAX,
         moving: false, walk: 0, kills: 0, dmgDealt: 0, inJet: false, inRocket: false, cameraMode: 'first', pitch: 0, aim: 0, rocketDeck: 0, rocketX: 0, rocketZ: 0, use: null,
       });
       this.jets.push(this.newJet(i));
@@ -869,6 +872,7 @@ export class World {
 
   updateNpcs(dt) {
     for (const n of this.npcs) {
+      if (n.heist) continue;   // shopkeepers, tellers and guards (game/heist.js)
       const h = this.nearestHero(n.x, n.z);
       n.wanderT -= dt;
       let move = 0, dir = n.wanderA;
@@ -895,6 +899,7 @@ export class World {
 
   talk(n) {
     if (n.biz && this.citizen) { this.citizen.talk(n); return; }   // a business owner (peacetime)
+    if (n.heist && this.heist) { this.heist.talk(n); return; }     // shopkeeper, bank teller or guard
     // Townspeople trade: open the trade window (main.js pauses the world for it)
     if (n.trade && !n.giver) { n.face = Math.atan2(this.hero.z - n.z, this.hero.x - n.x); this.emit('tradeOpen', { npc: n, hero: this.hero }); return; }
     const say = (text) => this.emit('talk', { name: n.name, text, giver: n.giver });
@@ -1022,6 +1027,7 @@ export class World {
       this.hero = hero;
       this.jet = this.jets[i];
       const s = this.demo ? {} : this.controls(hero);
+      if (!this.demo) updateHunger(this, hero, s, dt);   // the food meter (game/hunger.js)
       if (hero.inBuilding && this.citizen) this.citizen.updateInterior(hero, s, dt);   // inside a city building (game/citizen.js)
       else if (hero.under) this.tunnels.updateUnder(hero, s, dt);   // in your tunnels (game/tunnels.js)
       else if (hero.inRocket) this.updateRocketInterior(s, dt);
@@ -1042,6 +1048,7 @@ export class World {
     this.updateNests(dt);
     this.updateNpcs(dt);
     if (this.citizen) this.citizen.update(dt);   // peacetime: businesses and jobs (game/citizen.js)
+    if (this.heist) this.heist.update(dt);   // grocery stores and banks (game/heist.js)
     this.updateQuests();
     this.updateChallengers(dt);
     this.updateShots(dt);
@@ -1084,7 +1091,7 @@ export class World {
     this.gold = Math.max(this.gold, 99999);
     for (const h of this.heroes) {
       h.arrows = Math.max(h.arrows, 999);
-      if (h.alive) { h.hp = h.maxHp; h.safeT = Math.max(h.safeT, 0.2); }   // nothing can hurt you
+      if (h.alive) { h.hp = h.maxHp; h.hunger = HUNGER_MAX; h.safeT = Math.max(h.safeT, 0.2); }   // nothing can hurt you (or make you hungry)
     }
     for (const j of this.jets) {
       if (!j || !j.alive) continue;
@@ -1112,7 +1119,7 @@ export class World {
       return;
     }
     h.calmT += dt;
-    if (h.calmT > REGEN_DELAY && h.hp < h.maxHp) h.hp = Math.min(h.maxHp, h.hp + REGEN * dt);
+    if (h.calmT > REGEN_DELAY && h.hp < h.maxHp) h.hp = Math.min(h.maxHp, h.hp + REGEN * regenMul(this, h) * dt);   // not when you're hungry
     // Up a sniper tower: the scope is open, the stick aims, A shoots, Y / B climbs down
     if (h.tower) {
       h.snipeCD = (h.snipeCD || 0) - dt;
@@ -1147,7 +1154,7 @@ export class World {
       h.rollDir = mag > 0.15 ? Math.atan2(mz, mx) : h.face;
       this.emit('roll', { hero: h });
     }
-    let speed = HERO_SPEED * (h.speedMul || 1);   // /speed (worldcmd.js)
+    let speed = HERO_SPEED * (h.speedMul || 1) * (h.slowMul || 1);   // /speed (worldcmd.js); sneaking, heavy money bags (game/heist.js)
     if (h.swingT > 0) speed *= 0.5;
     if (h.rollT > 0) { h.rollT -= dt; mx = Math.cos(h.rollDir); mz = Math.sin(h.rollDir); speed = ROLL_SPEED; } else if (mag > 1) { mx /= mag; mz /= mag; }
     const ox = h.x, oz = h.z;
@@ -1210,9 +1217,14 @@ export class World {
       if (this.liberated[id] || Math.hypot(d.x - h.x, d.z - h.z) > USE_R) continue;
       h.use = { kind: 'campDungeon', camp: id, level: CAMP_DUNGEONS[id], x: d.x, z: d.z, label: '💀 Go down into the dungeon: take what this army guards to defeat it' };
     }
+    // Grocery shelves, the checkout, and money bags in a bank vault (game/heist.js)
+    const heistUse = this.heist && this.heist.use(h);
+    // (by your tunnel's hole in a vault: whichever is closer, the bag or the ladder)
+    if (heistUse && !(h.use && h.use.kind === 'tunnelDown' && Math.hypot(h.use.x - h.x, h.use.z - h.z) < Math.hypot(heistUse.x - h.x, heistUse.z - h.z))) h.use = heistUse;
     if (s.upper && h.use) {
       if (h.use.kind === 'sleep') this.sleep(h);
       else if (h.use.kind === 'citizen') this.citizen.act(h, h.use);
+      else if (h.use.kind === 'heist') this.heist.act(h, h.use);
       else if (h.use.kind === 'campDungeon') this.emit('mission', { kind: 'dungeon', level: h.use.level, camp: h.use.camp });
       else if (h.use.kind === 'tower') this.climbUp(h, h.use.tower);
       else if (h.use.kind === 'lift') this.rideLift(h, h.use.rig);
@@ -1243,7 +1255,7 @@ export class World {
   respawnHero() {
     const h = this.hero;
     if (h.inBoat) h.inBoat.rider = null;
-    Object.assign(h, { under: false, inBoat: null, tower: null, lift: null, scope: null, placing: null, elev: 0, x: SPAWN.x + h.index * 2, z: SPAWN.z + h.index, alive: true, hp: h.maxHp, deadT: 0, safeT: 2, rollT: 0, inJet: false, inRocket: false });
+    Object.assign(h, { under: false, inBoat: null, tower: null, lift: null, scope: null, placing: null, elev: 0, x: SPAWN.x + h.index * 2, z: SPAWN.z + h.index, alive: true, hp: h.maxHp, hunger: Math.max(h.hunger ?? HUNGER_MAX, 50), deadT: 0, safeT: 2, rollT: 0, inJet: false, inRocket: false });
     this.emit('respawn', { hero: h });
   }
 
@@ -1513,7 +1525,7 @@ export class World {
       if (this.clock > WAKE_CLOCK) this.dayCount = (this.dayCount || 0) + 1;   // slept past midnight
       this.clock = WAKE_CLOCK;
       this.lastNight = false;
-      for (const x of this.heroes) if (x.alive) x.hp = x.maxHp;
+      for (const x of this.heroes) if (x.alive) { x.hp = x.maxHp; if (!this.noHunger) x.hunger = Math.max(5, (x.hunger ?? HUNGER_MAX) - SLEEP_COST); }   // you wake up hungry
       for (const m of this.mobs) if (m.roamer && m.night) m.gone = true;
       this.roamT = 4;
       this.emit('slept', { hero: h, night: true });
@@ -1565,7 +1577,7 @@ export class World {
       if (it.t > 30 && !it.keep) it.taken = true;
       const h = this.nearestHero(it.x, it.z);
       if (!h.alive || h.inJet || it.t < 0.4 || Math.hypot(it.x - h.x, it.z - h.z) > 0.9) continue;
-      if (it.type === 'food') { if (h.hp >= h.maxHp) continue; h.hp = Math.min(h.maxHp, h.hp + 25); }
+      if (it.type === 'food') { if (h.hp >= h.maxHp && (h.hunger ?? HUNGER_MAX) > HUNGER_MAX - 5) continue; h.hp = Math.min(h.maxHp, h.hp + 25); feed(this, h, PICKUP_FILL); }
       if (it.type === 'arrows') h.arrows += it.n;
       if (it.type === 'parcel') this.carrying = it.quest;
       it.taken = true;

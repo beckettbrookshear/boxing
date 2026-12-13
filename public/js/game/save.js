@@ -25,6 +25,7 @@ export function snapshot(w) {
     allDone: w.allDone,
     liberated: { ...w.liberated },
     warWon: w.warWon,
+    noHunger: !!w.noHunger,   // /hunger off (worldcmd.js)
     clock: w.clock,
     challengesWon: w.challengesWon,
     chests: w.chests.map((c) => (c.open ? 1 : 0)),
@@ -34,7 +35,7 @@ export function snapshot(w) {
       const j = w.jets[i];
       const g = onFoot(h) && groundAt(h.x, h.z);
       return {
-        melee: h.melee, ranged: h.ranged, arrows: h.arrows, maxHp: h.maxHp, hp: h.alive ? h.hp : h.maxHp,
+        melee: h.melee, ranged: h.ranged, arrows: h.arrows, maxHp: h.maxHp, hp: h.alive ? h.hp : h.maxHp, hunger: Math.round(h.hunger ?? 100),
         at: g && g.kind === 'land' && !insideHome(h.x, h.z) ? { x: h.x, z: h.z, face: h.face } : null,
         // A vehicle sitting on the ground stays where you left it (one in the air goes home)
         jet: j && j.alive && j.landed && !j.roof && !j.under && groundAt(j.x, j.z).kind === 'land' ? { x: j.x, z: j.z, yaw: j.yaw } : null,
@@ -44,6 +45,7 @@ export function snapshot(w) {
     ranch: w.ranch ? w.ranch.save() : null,   // your land: what you built, your animals, your bag (game/ranch.js)
     boats: w.boats ? w.boats.save() : [],
     craters: CRATERS.list.map((c) => (c.fills && c.fills.length ? [c.x, c.z, c.r, c.d, c.fills] : [c.x, c.z, c.r, c.d])),   // craters the Sundial blew (/rebuild fills them)
+    heist: w.heist ? w.heist.save() : null,   // what's left in each bank vault (game/heist.js)
     tunnels: w.tunnels ? w.tunnels.save() : null,   // the tunnels you dug, and the shovel (game/tunnels.js)     // boats you bought, where you left them (game/boats.js)
     citizen: cz ? { helped: [...cz.helped], shifts: { ...cz.shifts }, earned: cz.earned, bought: JSON.parse(JSON.stringify(cz.bought || {})) } : null,
   };
@@ -69,6 +71,7 @@ export function restore(w, s) {
     }
   }
   if (s.warWon) w.winWar();
+  w.noHunger = !!s.noHunger;
   // Quests: one you were in the middle of picks up again where it makes sense
   for (const q of w.quests) {
     const st = (s.quests || {})[q.id];
@@ -83,6 +86,7 @@ export function restore(w, s) {
   if (w.ranch && s.ranch) w.ranch.load(s.ranch);
   if (w.boats && s.boats) w.boats.load(s.boats);
   if (w.tunnels && s.tunnels) w.tunnels.load(s.tunnels);
+  if (w.heist && s.heist) w.heist.load(s.heist);
   CRATERS.list = (s.craters || []).filter((c) => Array.isArray(c) && c.slice(0, 4).every(Number.isFinite)).slice(-4).map(([x, z, r, d, fills]) => ({ x, z, r, d, ...(Array.isArray(fills) ? { fills: fills.filter((f) => Array.isArray(f) && f.length === 3 && f.every(Number.isFinite)).slice(0, 16) } : {}) }));
   if (w.citizen && s.citizen) {
     const cz = w.citizen;
@@ -98,6 +102,7 @@ export function restore(w, s) {
     if (RANGED[d.ranged]) h.ranged = d.ranged;
     h.arrows = Math.max(0, d.arrows | 0);
     h.maxHp = Math.max(h.maxHp, d.maxHp | 0);
+    if (Number.isFinite(d.hunger)) h.hunger = Math.max(20, Math.min(100, d.hunger));   // never back to a starving game
     h.hp = Math.min(h.maxHp, Math.max(1, d.hp | 0));
     if (d.at && groundAt(d.at.x, d.at.z).kind === 'land') { h.x = d.at.x; h.z = d.at.z; h.face = d.at.face || 0; }
     const craft = (s.crafts || [])[i];

@@ -7,6 +7,7 @@
 import { CRATERS, ISLANDS, MAZES, WILDWOODS, HOME, MOBS, MELEE, RANGED, CRAFT, CRAFT_IDS, ARTY, ARTY_IDS, CAMP_IDS, groundAt } from './game/world.js';
 import { GOODS, BUILDS } from './game/ranch.js';
 import { esc } from './ui.js';
+import { HUNGER_MAX } from './game/hunger.js';
 import { centerOf, resetPlan, describePlan, losesStuff, resetApply } from './game/reset.js';
 
 const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -29,6 +30,8 @@ const COMMANDS = {
   day:     { args: '', desc: 'Same as /time day' },
   night:   { args: '', desc: 'Same as /time night' },
   heal:    { args: '', desc: 'Full health (and your vehicle fixed)' },
+  feed:    { args: '', desc: 'Fill up your food meter' },
+  hunger:  { args: '<on | off>', desc: 'Turn hunger on or off', ex: '/hunger off' },
   god:     { args: '', desc: 'Nothing can hurt you (type it again to turn it off)' },
   speed:   { args: '<0.5-5>', desc: 'How fast you walk (1 is normal)', ex: '/speed 3' },
   spawn:   { args: '<monster> [how many]', desc: 'zombie, skeleton, spider, soldier, swordsman: in front of you', ex: '/spawn zombie 5' },
@@ -265,6 +268,13 @@ export class Commands {
     const j = w.jets[w.heroes.indexOf(h)];
     if (j && j.alive) j.hp = 100;
     return '❤️ Full health';
+  }
+  feed(w, h) { h.hunger = HUNGER_MAX; return '🍗 Full up!'; }
+  hunger(w, h, args) {
+    const v = (args[0] || '').toLowerCase();
+    w.noHunger = v === 'off' ? true : v === 'on' ? false : !w.noHunger;
+    if (!w.noHunger) for (const x of w.heroes) x.hunger = Math.max(x.hunger ?? HUNGER_MAX, 50);
+    return w.noHunger ? '🍗 Hunger is off: you never get hungry' : '🍗 Hunger is on: keep your food meter up (LB / Q eats)';
   }
   god(w, h) {
     h.god = !h.god;

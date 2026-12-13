@@ -86,6 +86,8 @@ export class Grass {
     for (const w of WELLS) circle(w.x, w.z, 2);
     rect(HOME.x, HOME.z, HOME.w + 4, HOME.d + 4);   // a texel is ~1.6 m: room so none pokes through the floor by the walls
     if (ws.w.garage) circle(ws.w.garage.x, ws.w.garage.z, 3.5);
+    // Grocery stores and banks (game/heist.js)
+    for (const b of ws.w.heist ? ws.w.heist.all : []) rect(b.x, b.z, (b.rot % 2 ? b.D : b.W) + 4, (b.rot % 2 ? b.W : b.D) + 4);
     // Tunnel holes you dug (game/tunnels.js); new ones are cleared with clearAt
     for (const h of ws.w.tunnels ? ws.w.tunnels.holes : []) circle(cellCenter(h.i), cellCenter(h.j), 2.6);
     const tex = new THREE.CanvasTexture(big);

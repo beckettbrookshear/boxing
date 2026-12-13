@@ -7,12 +7,22 @@ import { offers, trade, traderTitle, traderHello, isFriend } from './game/trade.
 import { cityPlanFrom, foundCity, cityDone, rentOf, CITY_PRICE } from './game/workers.js';
 import { BUILDS, BUILD_IDS, GOODS, underOk, landArea, growPrice, plotPrice, GROW_R, GROW_MAX, PLOT_MAX, PLOT_R, BARTER_BONUS, HAGGLE_MIN } from './game/ranch.js';
 import { BOATS } from './game/boats.js';
+import { HUNGRY, WELL_FED, hungerLabel, foodName, FILL } from './game/hunger.js';
 import { GEAR, LANDMARKS, BADGES, ISLANDS, LAKES, RIVERS, WILDWOODS, MAZES, wildwoodEdge, TROPHY_KINDS, MELEE, RANGED, CAMP_IDS, WORLD_R, coastR, groundAt, insideHome, CRAFT, ARTY } from './game/world.js';
 
 const CSS = `
 #wd-hud .buildtip { position: absolute; left: 50%; bottom: 24%; transform: translateX(-50%); text-align: center; font-size: clamp(14px, 1.6vw, 24px);
   background: #0009; padding: 0.6vh 1.2vw; border-radius: 10px; white-space: nowrap; }
 #wd-hud .buildtip .bad { color: #ff8a7a; }
+#wd-hud .food { display: flex; align-items: center; gap: 0.4em; margin-top: 0.4vh; font-size: clamp(11px, 1.1vw, 16px); }
+#wd-hud .food .bar.fd { flex: 0 0 55%; height: clamp(7px, 1.1vh, 13px); border-width: 2px; }
+#wd-hud .food .bar.fd .fill { background: linear-gradient(#ffc070, #d07a20); transition: width 0.3s; }
+#wd-hud .food .bar.fd .fill.low { background: linear-gradient(#ff7a5a, #d0200a); animation: pulse 0.6s infinite alternate; }
+#wd-hud .food .txt { text-shadow: 0 1px 2px #000; white-space: nowrap; }
+#wd-hud .food .txt.bad { color: #ff9a8a; font-weight: 800; }
+#wd-hud .food.hidden { display: none; }
+#wd-hud .heisttip { position: absolute; left: 50%; bottom: 31%; transform: translateX(-50%); font-size: clamp(13px, 1.3vw, 20px); white-space: nowrap; background: rgba(0,0,0,0.45); padding: 0.3em 0.8em; border-radius: 0.6em; text-shadow: 0 1px 2px #000; }
+#wd-hud .heisttip.hidden { display: none; }
 #wd-hud .landtip { position: absolute; left: 50%; bottom: 27%; transform: translateX(-50%); font-size: clamp(13px, 1.3vw, 20px); opacity: 0.85; white-space: nowrap; }
 #wd-trade .panel { min-width: min(620px, 92vw); max-height: 92vh; overflow-y: auto; }
 #wd-trade h2 { margin: 0 0 0.6vh; }
@@ -139,8 +149,9 @@ export class WorldUI {
       <div class="talk hidden"></div>
       ${world.heroes.map((h, i) => `<div class="player" data-i="${i}">
         <div class="scope hidden"><div class="dot"></div><div class="tip">🎯 Stick aim · A shoot · B close scope</div></div>
-        <div class="warn hidden"></div><div class="buildtip hidden"></div><div class="landtip hidden"></div>
+        <div class="warn hidden"></div><div class="buildtip hidden"></div><div class="landtip hidden"></div><div class="heisttip hidden"></div>
         <div class="card">${world.heroes.length > 1 ? `<div class="who" style="color:${hex(h.color)}">${h.name}</div>` : ''}<div class="bar hp"><div class="fill"></div></div>
+          <div class="food"><span class="ico">🍗</span><div class="bar fd"><div class="fill"></div></div><span class="txt"></span></div>
           <div class="gear"><span class="melee"></span><span class="ranged"></span></div>
           <div class="fly hidden"></div><div class="state hidden"></div><div class="down hidden"></div></div>
         <div class="prompt hidden"></div></div>`).join('')}
@@ -210,6 +221,17 @@ export class WorldUI {
       const pct = Math.max(0, h.hp) / h.maxHp * 100;
       fill.style.width = pct + '%';
       fill.classList.toggle('low', pct < 30);
+      // The food meter (game/hunger.js)
+      const food = $('.food'), fv = h.hunger ?? 100;
+      food.classList.toggle('hidden', !!w.noHunger);
+      if (!w.noHunger) {
+        const ff = food.querySelector('.fill'), tx = food.querySelector('.txt');
+        ff.style.width = fv + '%';
+        ff.classList.toggle('low', fv < HUNGRY);
+        tx.classList.toggle('bad', fv < HUNGRY);
+        const has = w.ranch && Object.keys(FILL).some((g) => (w.ranch.bag[g] || 0) > 0);
+        this.set(tx, k + 'food', `${hungerLabel(fv)}${fv < WELL_FED && has ? ' · LB / Q: eat' : fv < HUNGRY && !has ? ' · find food!' : ''}`);
+      }
       const m = MELEE[h.melee], r = h.ranged ? RANGED[h.ranged] : null;
       const T = w.tunnels, both = T && T.hasJack && T.hasShovel;
       const digLabel = h.digTool === 'jackhammer' ? `⚒️ Jackhammer · hold A drills${both ? ' · B: 🪏' : ''}` : `🪏 Shovel · A digs${both ? ' · B: ⚒️' : ''}`;
@@ -239,6 +261,10 @@ export class WorldUI {
       const wild = !onLand && !deep && !pl && !h.inBuilding && w.ranch.barterSpot(h);
       lt.classList.toggle('hidden', !(onLand || deep || wild) || !!pl);
       if ((onLand || deep || wild) && !pl) this.set(lt, k + 'lt', deep ? '⛏️ Your tunnels · 🔨 View button / C: build' : onLand ? '🏡 Your land · 🔨 View button / C: build' : '🤝 Like this spot? View button / C: barter for the land');
+      // In a grocery store or bank, or on the run (game/heist.js)
+      const ht = $('.heisttip'), heist = w.heist && h.alive && !h.inJet ? w.heist.hint(h) : '';
+      ht.classList.toggle('hidden', !heist);
+      if (heist) this.set(ht, k + 'ht', heist);
       const warn = $('.warn');
       warn.classList.toggle('hidden', !h.inJet || !j.warn);
       if (h.inJet && j.warn) this.set(warn, k + 'warn', j.warn);
@@ -257,7 +283,7 @@ export class WorldUI {
     });
     const h = h0;
     this.set(this.q('.help'), 'help', w.heroes.length > 1
-      ? '🎮 On foot: left stick walk · right stick look · A attack · X shoot · B roll · Y use · Aircraft: A guns · X artillery (View: switch) · B scope · RS missile · ⌨ Missile U, or V / Enter on split keyboard'
+      ? '🎮 On foot: left stick walk · right stick look · A attack · X shoot · B roll · Y use · LB eat · Aircraft: A guns · X artillery (View: switch) · B scope · RS missile · ⌨ Missile U, or V / Enter on split keyboard'
       : h.tower ? '🎯 Sniper tower: stick aim · A shoot · Y / B climb down · ⌨ WASD · J · I'
       : h.inJet && CRAFT[w.jets[0].craft].digger
         ? `🎮 Excavator: stick drive · A ${w.jets[0].under ? 'dig' : 'dig your mine'} · X ${w.jets[0].under ? 'drive up out of the tunnels' : 'drive down into a tunnel'} · RS warp · LB/RB stop · Y get out · ⌨ WASD · J · L · U warp · Q/E · I`
@@ -265,7 +291,7 @@ export class WorldUI {
         ? '🎮 Battle Mech: stick walk & turn · A arm cannons · X heavy weapon (View: switch) · RS jump & stomp · B scope · LT/RT run · LB/RB stop · Y get out · ⌨ WASD · J · L · U jump · Space run · I'
       : h.inJet
         ? `🎮 Stick steer (up = climb) · A guns · X artillery · View switch · B scope${CRAFT[w.jets[0].craft].ground ? '' : ' · RS missile'} · LB/RB stop & hover · LT/RT boost · Y engines (landed: get out) · ⌨ WASD · J · L · K${CRAFT[w.jets[0].craft].ground ? '' : ' · U'} · Q/E · Space · I`
-        : `🎮 Left stick walk · right stick look · A punch / swing · X ${h.ranged === 'rifle' ? 'rifle' : h.ranged === 'sniper' ? 'sniper' : h.ranged === 'pistol' ? 'pistol' : 'bow'} · B roll · Y use · ⌨ WASD · double-click for mouse look · arrows look · click · right-click · K · I`);
+        : `🎮 Left stick walk · right stick look · A punch / swing · X ${h.ranged === 'rifle' ? 'rifle' : h.ranged === 'sniper' ? 'sniper' : h.ranged === 'pistol' ? 'pistol' : 'bow'} · B roll · Y use${w.noHunger ? '' : ' · LB eat'} · ⌨ WASD · double-click for mouse look · arrows look · click · right-click · K · I${w.noHunger ? '' : ' · Q eat'}`);
 
     this.drawMap();
 
@@ -675,7 +701,29 @@ export class WorldUI {
       case 'mineEnter': ui.popup(`⛏️ ${e.mine.name.toUpperCase()} · HIT THE ORE ROCKS ${[...new Set([...e.mine.mine.ores, e.mine.mine.deep])].map((k) => GOODS[k].icon).join(' ')}`, side); break;
       case 'harvest': ui.popup(`+${e.n} ${e.good.icon} ${(e.n === 1 ? e.good.one : e.good.name).toUpperCase()}`, side); if (ok) sound.tone({ freq: 660, endFreq: 990, dur: 0.1, gain: 0.08 }); break;
       case 'nope': if (e.why === 'build') { ui.popup(e.text.toUpperCase(), side, 'counter'); break; }
+        if (e.why === 'full') { ui.popup('YOU\'RE FULL', side, 'counter'); break; }
+        if (e.why === 'noFood') { ui.popup('NO FOOD IN YOUR BAG: FARM SOME, OR BUY SOME FROM A COOK IN TOWN', side, 'counter'); break; }
         ui.popup(e.why === 'bow' ? 'NO BOW YET: FIND A CHEST!' : e.why === 'bombs' ? 'NO BOMBS: LAND TO RELOAD' : e.why === 'arty' ? `NO ${ARTY[e.arty].name.toUpperCase()} LEFT: LAND TO RELOAD` : 'NO ARROWS!', side, 'counter'); break;
+      case 'ate':
+        ui.popup(`😋 ${GOODS[e.what] ? GOODS[e.what].icon : '🍽️'} ${foodName(e.what).toUpperCase()} +${e.n} FOOD${e.full ? ' · FULL!' : ''}`, side);
+        if (ok) { sound.tone({ freq: 300, endFreq: 420, dur: 0.07, gain: 0.07, type: 'square' }); setTimeout(() => sound.tone({ freq: 320, endFreq: 460, dur: 0.07, gain: 0.07, type: 'square' }), 140); }
+        break;
+      case 'hungry': ui.popup(e.starving ? '😫 STARVING! EAT SOMETHING (LB / Q)' : '🍗 YOU\'RE HUNGRY: HEALTH WON\'T COME BACK UNTIL YOU EAT', side, 'counter'); if (ok) sound.tone({ freq: 160, endFreq: 110, dur: 0.5, gain: 0.08, type: 'sawtooth' }); break;
+      // Grocery stores and banks (game/heist.js)
+      case 'grab': if (ok) sound.tone({ freq: 700, endFreq: 900, dur: 0.06, gain: 0.05, type: 'triangle' }); break;
+      case 'paid': ui.popup(`🛒 PAID ${e.cost} 🪙 FOR ${e.n} THING${e.n > 1 ? 'S' : ''} · THANK YOU!`, side); if (ok) { sound.tone({ freq: 1200, dur: 0.08, gain: 0.07 }); setTimeout(() => sound.tone({ freq: 1600, dur: 0.12, gain: 0.07 }), 90); } break;
+      case 'shoplift': ui.popup(e.clean ? `🤫 YOU SNUCK OUT WITH ${e.n} THING${e.n > 1 ? 'S' : ''}!` : `🏃 YOU GOT AWAY WITH ${e.n} THING${e.n > 1 ? 'S' : ''}!`, side); if (ok) sound.tone({ freq: 500, endFreq: 1000, dur: 0.3, gain: 0.08, type: 'triangle' }); break;
+      case 'caught': ui.popup(`❗ ${e.name.toUpperCase()}: "${e.shout}"`, side, 'counter'); if (ok) { sound.tone({ freq: 900, endFreq: 1400, dur: 0.15, gain: 0.1, type: 'square' }); } input.rumble(0.6, 0.6, 250); break;
+      case 'busted': ui.popup(`🚔 BUSTED BY ${e.who.toUpperCase()}! ${e.bank ? 'THE MONEY GOES BACK' : 'THEY TOOK IT ALL BACK'}${e.fine ? ` · FINE ${e.fine} 🪙` : ''}`, side, 'counter'); if (ok) sound.tone({ freq: 400, endFreq: 150, dur: 0.6, gain: 0.1, type: 'sawtooth' }); input.rumble(1, 1, 400); break;
+      case 'bagGrab': ui.popup(`💰 +${e.value} 🪙 BAG${e.alarmIn ? ` · ALARM IN ${e.alarmIn}s!` : ''}`, side); if (ok) sound.tone({ freq: 600, endFreq: 1100, dur: 0.12, gain: 0.08, type: 'triangle' }); break;
+      case 'alarm':
+        ui.popup('🚨 ALARM! THE VAULT DOOR IS OPENING · GET BACK DOWN YOUR TUNNEL!', side, 'counter');
+        if (ok) for (let i = 0; i < 6; i++) setTimeout(() => sound.tone({ freq: 700, endFreq: 1100, dur: 0.35, gain: 0.08, type: 'square' }), i * 400);
+        input.rumble(0.8, 0.8, 500);
+        break;
+      case 'alarmOff': if (w.heroes.some((h) => !h.inJet && Math.hypot(h.x - e.b.x, h.z - e.b.z) < 60)) ui.popup(`🏦 ${e.b.name.toUpperCase()} CALMED DOWN (AND PATCHED ITS FLOOR)`, side); break;
+      case 'heistDone': ui.popup(`💰 HEIST COMPLETE! ${e.bags} BAG${e.bags > 1 ? 'S' : ''} FROM ${e.bank.toUpperCase()} · +${e.gold} 🪙`, side, 'counter'); if (ok) { sound.tone({ freq: 600, endFreq: 1200, dur: 0.2, gain: 0.09 }); setTimeout(() => sound.tone({ freq: 900, endFreq: 1800, dur: 0.3, gain: 0.09 }), 200); } break;
+      case 'starve': if (ok) sound.tone({ freq: 140, endFreq: 100, dur: 0.2, gain: 0.05, type: 'sawtooth' }); break;
       case 'resetSphere': if (ok) { sound.tone({ freq: 300, endFreq: 1400, dur: 0.6, gain: 0.08, type: 'sine' }); sound.noiseBurst({ freq: 900, q: 0.5, dur: 0.8, gain: 0.12, type: 'bandpass' }); } break;
       case 'botZap': {
         const d = Math.min(...w.heroes.map((h) => Math.hypot(h.x - e.from.x, h.z - e.from.z)));

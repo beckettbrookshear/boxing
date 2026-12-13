@@ -61,6 +61,14 @@ export const GOODS = {
   steel:     { name: 'Steel Beams', one: 'Steel Beam', icon: '🔩', price: 30, metal: true },
   goldbar:   { name: 'Gold Bars', one: 'Gold Bar', icon: '🥇', price: 65, metal: true },
   wire:      { name: 'Copper Wire', one: 'Copper Wire', icon: '➰', price: 16, metal: true },
+  // Groceries (the grocery stores in town: game/heist.js)
+  apple:      { name: 'Apples', one: 'Apple', icon: '🍎', price: 3, food: true, shop: true },
+  banana:     { name: 'Bananas', one: 'Banana', icon: '🍌', price: 3, food: true, shop: true },
+  cheese:     { name: 'Cheese', one: 'Cheese', icon: '🧀', price: 8, food: true, shop: true },
+  cookie:     { name: 'Cookies', one: 'Cookie', icon: '🍪', price: 4, food: true, shop: true },
+  chocolate:  { name: 'Chocolate', one: 'Chocolate Bar', icon: '🍫', price: 6, food: true, shop: true },
+  soup:       { name: 'Soup', one: 'Can of Soup', icon: '🥫', price: 7, food: true, shop: true },
+  watermelon: { name: 'Watermelons', one: 'Watermelon', icon: '🍉', price: 10, food: true, shop: true },
 };
 
 // Everything you can build. size: [w, d] in meters (before turning); solid:

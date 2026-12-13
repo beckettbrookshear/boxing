@@ -1,7 +1,9 @@
 // /reset (worldcmd.js): put everything inside a sphere back the way the
 // world began. The sphere is centered on you (underground too: tunnels count
 // by how deep they are). Inside it:
-//   - dug tunnels and rooms are filled in, open pits and craters too
+//   - dug tunnels and rooms are filled in, open pits and craters too; a
+//     ladder shaft from the ground down to your tunnels is filled in if the
+//     sphere touches any of it (the tunnel below stays unless it's inside)
 //   - everything you built, your animals and robots, are gone (no refund)
 //   - plots you bought are given back (cities and all); your home land
 //     shrinks back to where it started if your house is inside
@@ -36,6 +38,10 @@ export function resetPlan(w, c, r) {
   const column = (x, z, top, bottom) => inside(x, Math.max(bottom, Math.min(top, c.y)), z);
   const plan = { c, r };
   plan.cells = T ? [...T.cells.values()].filter((k) => inside(cc(k.i), UNDER - (k.low || 0), cc(k.j))) : [];
+  // Ladder shafts: a column from the ground down to the tunnel
+  plan.holes = T ? [...T.cells.values()].filter((k) => k.hole && !plan.cells.includes(k) && column(cc(k.i), cc(k.j), 0, UNDER)) : [];
+  // Blocks you'd started digging into (cracks) under the sphere
+  plan.cracks = T ? [...T.progress.keys()].filter((k) => { const [i, j] = k.replace(/^v/, '').split(',').map(Number); return column(cc(i), cc(j), 0, UNDER); }) : [];
   plan.pits = T ? [...T.pits.values()].filter((p) => column(cc(p.i), cc(p.j), 0, -p.d)) : [];
   const yOf = (t) => (t.under ? UNDER - (T ? T.lowAt(t.x, t.z) : 0) : -(T ? T.pitDepthAt(t.x, t.z) : 0));
   plan.things = R ? R.things.filter((t) => inside(t.x, yOf(t), t.z)) : [];
@@ -63,6 +69,7 @@ export function describePlan(p) {
   const n = (k, one, many) => (k ? `${k} ${k === 1 ? one : many}` : null);
   const out = [
     n(p.cells.length, 'tunnel block filled in', 'tunnel blocks filled in'),
+    n(p.holes.length, 'hole in the ground filled in', 'holes in the ground filled in'),
     n(p.pits.length, 'pit filled in', 'pit blocks filled in'),
     n(p.things.length, 'thing you built removed', 'things you built removed'),
     n(p.animals.length, 'animal / robot removed', 'animals / robots removed'),
@@ -89,7 +96,11 @@ export function resetApply(w, p) {
     for (const c of p.cells) { T.cells.delete(c.i + ',' + c.j); T.progress.delete(c.i + ',' + c.j); }
   }
   if (T && p.pits.length) for (const q of p.pits) T.pits.delete(q.i + ',' + q.j);
-  if (T && (p.cells.length || p.pits.length)) T.version++;
+  if (T) for (const c of p.holes) c.hole = false;
+  if (T) for (const k of p.cracks) T.progress.delete(k);
+  if (T && (p.cells.length || p.pits.length || p.holes.length || p.cracks.length)) T.version++;
+  // No way up any more: anyone down in the tunnels comes back up where they are
+  if (T && !T.holes.length) for (const h of w.heroes) if (h.under && !h.inJet) T.leave(h);
   // Your things: gone, no refund
   if (R) {
     for (const t of p.things) {

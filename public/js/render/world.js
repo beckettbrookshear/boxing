@@ -12,9 +12,11 @@ import { SkyScene } from './sky.js';
 import { CRAFTS } from '../game/air.js';
 import { WarZoneArt } from './warzones.js';
 import { CitizenArt } from './citizen.js';
+import { HeistArt } from './heist.js';
 import { RanchArt } from './ranch.js';
 import { MineArt } from './mine.js';
 import { TunnelArt } from './tunnels.js';
+import { Look } from './look.js';
 import { SCOOP_T } from '../game/tunnels.js';
 import { loadPeople, peopleReady, realFigure, poseReal } from './people.js';
 import { Grass, groundDetailTexture } from './grass.js';
@@ -73,6 +75,7 @@ export class WorldScene {
     setAnisotropy(Math.min(8, this.gl.capabilities.getMaxAnisotropy()));
     this.oldToneMapping = this.gl.toneMapping;
     this.gl.toneMapping = THREE.NeutralToneMapping;
+    this.look = new Look(this.gl);   // the finishing photo filter: brighter, more colorful, a soft glow (render/look.js)
     this.buildLight();
     this.buildSea();
     this.buildIslands();
@@ -112,6 +115,7 @@ export class WorldScene {
     this.ranchArt = world.ranch && !world.demo ? new RanchArt(this) : null;   // your land (render/ranch.js)
     this.mineArt = world.mines ? new MineArt(this) : null;   // the mines (render/mine.js)
     this.tunnelArt = world.tunnels && !world.demo ? new TunnelArt(this) : null;   // tunnels you dig (render/tunnels.js)
+    this.heistArt = world.heist && !world.demo ? new HeistArt(this) : null;   // grocery stores and banks (render/heist.js)
     loadPeople();   // realistic 3D people (render/people.js), swapped in once they've loaded
     this.bombMeshes = new Map();
     this.sundialMeshes = new Map();   // sundial bombs (drawSundials)
@@ -152,6 +156,7 @@ export class WorldScene {
   dispose() {
     if (this.env) this.env.dispose();
     if (this.oldToneMapping != null) this.gl.toneMapping = this.oldToneMapping;
+    if (this.look) this.look.dispose();
     this.scene.traverse((o) => {
       if (o.geometry) o.geometry.dispose();
       const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
@@ -2031,8 +2036,8 @@ export class WorldScene {
     this.scene.fog.near = (120 + 100 * day) * haze;
     this.scene.fog.far = (420 + 340 * day) * haze;
     this.sun.intensity = 0.25 + 1.75 * day;
-    this.sun.color.setHex(day > 0.3 ? 0xfff0d8 : 0xa8b8ff).lerp(this.duskSun || (this.duskSun = new THREE.Color(0xffb070)), dusk * 0.6);
-    this.hemi.intensity = (0.45 + 0.85 * day) * 0.85;   // soft, even fill: cartoon shadows aren't black
+    this.sun.color.setHex(day > 0.3 ? 0xffe9cc : 0xa8b8ff).lerp(this.duskSun || (this.duskSun = new THREE.Color(0xffb070)), dusk * 0.6);
+    this.hemi.intensity = (0.45 + 0.85 * day) * 0.95;   // soft, even fill: cartoon shadows aren't black
     this.hemi.color.setHex(day > 0.3 ? 0xeaf6ff : 0x7a8ad0);
     this.hemi.groundColor.setHex(day > 0.3 ? 0x9ab868 : 0x3a4a5a);
     if (this.stars) {
@@ -2108,6 +2113,7 @@ export class WorldScene {
     if (this.ranchArt) this.ranchArt.render(dt);
     if (this.mineArt) this.mineArt.render(dt);
     if (this.tunnelArt) this.tunnelArt.render(dt);
+    if (this.heistArt) this.heistArt.render(dt);
     this.drawBombs(dt);
     this.drawSundials();
     this.drawDoom();
@@ -2115,6 +2121,8 @@ export class WorldScene {
 
     const gl = this.gl, H = window.innerHeight, split = this.views.length > 1;
     if (split) gl.setScissorTest(true);
+    let post = false;
+    try { post = !!this.look && this.look.begin(); } catch (err) { console.warn('Look filter off:', err); this.look.ok = false; }
     if (this.grass) this.grass.update(dt);
     this.scenery.update(dt, this.views[0].camera.position);
     for (const view of this.views) {
@@ -2145,12 +2153,14 @@ export class WorldScene {
       const r = view.rect;
       gl.setViewport(r.x, H - r.y - r.h, r.w, r.h);
       if (split) gl.setScissor(r.x, H - r.y - r.h, r.w, r.h);
+      if (post) this.look.view(r, H, split);
       if (this.tunnelArt) this.tunnelArt.beforeView(view);
       gl.render(this.scene, view.camera);
       if (own) own.root.visible = j.alive && !view.hero.inRocket;
     }
     if (split) gl.setScissorTest(false);
     gl.setViewport(0, 0, window.innerWidth, H);
+    if (post) this.look.end();
   }
 
   drawMissiles(dt) {

@@ -223,6 +223,22 @@ if (q.get('place')) setTimeout(() => world.ranch.startPlacing(world.hero, q.get(
 if (q.get('buildmenu')) setTimeout(() => { wui.openBuild(world.hero, { ind: 'industrial', land: 'land', barter: 'barter' }[q.get('buildmenu')] || null); go('worldTrade'); }, 500);
 // ?crater=1: a Sundial crater centered 40 m ahead of you, already blown (to try /sphere on)
 if (q.get('crater')) { const h = world.hero; CRATERS.list.push({ x: Math.round(h.x + 300), z: Math.round(h.z), r: 290, d: 100 }); }
+// ?hunger=20: start that hungry, with some food in your bag
+if (q.get('hunger')) { world.hero.hunger = +q.get('hunger'); world.ranch.bag = { ...world.ranch.bag, bread: 2, egg: 4, carrot: 3 }; }
+// ?heist=store / bank / vault: stand in the Oakvale grocery store, the bank's lobby, or inside its vault (dug up from a tunnel)
+if (q.get('heist') && world.heist) {
+  const H = world.heist, b = q.get('heist') === 'store' ? H.stores[0] : H.banks[0], h = world.hero;
+  if (q.get('heist') === 'vault') {
+    const T = world.tunnels, C = 3.5;
+    for (let i = Math.floor((b.x - 10) / C); i <= Math.floor((b.x + 10) / C) && !h.vault; i++) for (let j = Math.floor((b.z - 10) / C); j <= Math.floor((b.z + 10) / C); j++) {
+      const x = (i + 0.5) * C, z = (j + 0.5) * C;
+      if (H.inVault(b, x, z) && T.canOpenUp(i, j)) { T.hasShovel = true; T.open(i, j, true); h.x = x; h.z = z; h.vault = true; break; }
+    }
+    delete h.vault;
+  } else { const p = b.toW(1.5, b.D / 2 - 2); h.x = p.x; h.z = p.z; }
+  h.face = Math.atan2(b.z - h.z, b.x - h.x);
+  world.gold = 50;
+}
 // Cheat commands: / opens the box (like the real game) · ?cmd=/give gold 500;/time night: run those
 const cmds = new Commands({ getWorld: () => world });
 window.cmds = cmds;

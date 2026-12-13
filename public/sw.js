@@ -1,6 +1,6 @@
 // Service worker: caches the game so it works offline and can be installed as an app.
 // Bump VERSION whenever you ship changes.
-const VERSION = 'v84';
+const VERSION = 'v89';
 const CACHE = `blockbrawl-${VERSION}`;
 const ADDONS = [
   'postprocessing/EffectComposer.js', 'postprocessing/Pass.js', 'postprocessing/ShaderPass.js',
@@ -12,8 +12,8 @@ const FILES = [
   './', './index.html', './css/style.css', './manifest.webmanifest',
   './js/main.js', './js/input.js', './js/audio.js', './js/ui.js', './js/airui.js', './js/airdesign.js', './js/dungeonui.js', './js/armyui.js', './js/worldui.js', './js/worldcmd.js', './js/savestore.js',
   './js/game/fighter.js', './js/game/match.js', './js/game/controllers.js', './js/game/powers.js', './js/game/air.js', './js/game/dungeon.js', './js/game/army.js', './js/game/world.js', './js/game/warzones.js', './js/game/citizen.js', './js/game/save.js', './js/game/trade.js', './js/game/ranch.js', './js/game/mine.js', './js/game/tunnels.js', './js/game/workers.js',
-  './js/game/warbots.js', './js/game/reset.js', './js/game/boats.js',
-  './js/render/blocky.js', './js/render/smooth.js', './js/render/hd.js', './js/render/knockdown.js', './js/render/sky.js', './js/render/dungeon.js', './js/render/army.js', './js/render/world.js', './js/render/warzones.js', './js/render/citizen.js', './js/render/cozy.js', './js/render/ranch.js', './js/render/mine.js', './js/render/tunnels.js', './js/render/people.js', './js/render/grass.js', './js/render/scenery.js', './js/render/real.js',
+  './js/game/warbots.js', './js/game/reset.js', './js/game/hunger.js', './js/game/heist.js', './js/game/boats.js',
+  './js/render/blocky.js', './js/render/smooth.js', './js/render/hd.js', './js/render/knockdown.js', './js/render/sky.js', './js/render/dungeon.js', './js/render/army.js', './js/render/world.js', './js/render/warzones.js', './js/render/citizen.js', './js/render/cozy.js', './js/render/ranch.js', './js/render/mine.js', './js/render/tunnels.js', './js/render/heist.js', './js/render/people.js', './js/render/grass.js', './js/render/scenery.js', './js/render/real.js', './js/render/look.js',
   './vendor/three.module.js', ...ADDONS,
   './models/monsters/skeleton.glb', './models/people/soldier.glb', './models/people/michelle.glb', './models/people/man.glb', './models/monsters/slime.glb',
   ...['grass', 'sand', 'dirt', 'mud', 'rock', 'mossy_rock', 'bark', 'plaster', 'planks', 'floor', 'roof_tiles', 'roof_slate', 'brick'].flatMap((n) => [`./textures/${n}.jpg`, `./textures/${n}_normal.jpg`]), './textures/leaves.png',
