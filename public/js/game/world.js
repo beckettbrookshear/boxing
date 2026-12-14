@@ -997,16 +997,28 @@ export class World {
     }
   }
 
-  // Keep a walker on land and out of trees, hills and buildings.
+  // Keep a walker on land and out of trees, hills and buildings. A long move
+  // (a roll, a fast hero) goes in short steps so it can't jump into a wall.
   walkTo(e, nx, nz) {
+    const dx = nx - e.x, dz = nz - e.z, n = Math.ceil(Math.hypot(dx, dz) / 0.2);
+    if (n <= 1) { this.walkStep(e, nx, nz); return; }
+    for (let i = 0; i < n; i++) this.walkStep(e, e.x + dx / n, e.z + dz / n);
+  }
+  walkStep(e, nx, nz) {
     const ok = (x, z) => groundAt(x, z).kind === 'land';
     const ox = e.x, oz = e.z;
     if (ok(nx, nz)) { e.x = nx; e.z = nz; } else if (ok(nx, e.z)) e.x = nx; else if (ok(e.x, nz)) e.z = nz;
     for (const s of this.solids) {
       if (s.box) {
-        // A wall: push out along the shorter way
+        // A wall: push back out the side you came from (so a thin wall can't
+        // push you through to the far side), else the shorter way
         const px = s.w / 2 + e.r - Math.abs(e.x - s.x), pz = s.d / 2 + e.r - Math.abs(e.z - s.z);
-        if (px > 0 && pz > 0) { if (px < pz) e.x += Math.sign(e.x - s.x || 1) * px; else e.z += Math.sign(e.z - s.z || 1) * pz; }
+        if (px > 0 && pz > 0) {
+          const outX = Math.abs(ox - s.x) >= s.w / 2 + e.r - 0.01, outZ = Math.abs(oz - s.z) >= s.d / 2 + e.r - 0.01;
+          const alongX = outX !== outZ ? outX : px < pz;
+          if (alongX) e.x = s.x + Math.sign((outX ? ox : e.x) - s.x || 1) * (s.w / 2 + e.r);
+          else e.z = s.z + Math.sign((outZ ? oz : e.z) - s.z || 1) * (s.d / 2 + e.r);
+        }
         continue;
       }
       if (Math.abs(s.x - e.x) > s.r + e.r || Math.abs(s.z - e.z) > s.r + e.r) continue;

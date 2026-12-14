@@ -225,9 +225,9 @@ if (q.get('buildmenu')) setTimeout(() => { wui.openBuild(world.hero, { ind: 'ind
 if (q.get('crater')) { const h = world.hero; CRATERS.list.push({ x: Math.round(h.x + 300), z: Math.round(h.z), r: 290, d: 100 }); }
 // ?hunger=20: start that hungry, with some food in your bag
 if (q.get('hunger')) { world.hero.hunger = +q.get('hunger'); world.ranch.bag = { ...world.ranch.bag, bread: 2, egg: 4, carrot: 3 }; }
-// ?heist=store / bank / vault: stand in the Oakvale grocery store, the bank's lobby, or inside its vault (dug up from a tunnel)
+// ?heist=store / bank / vault / jail: stand in the Oakvale grocery store, the bank's lobby, or inside its vault (dug up from a tunnel)
 if (q.get('heist') && world.heist) {
-  const H = world.heist, b = q.get('heist') === 'store' ? H.stores[0] : H.banks[0], h = world.hero;
+  const H = world.heist, b = q.get('heist') === 'store' ? H.stores[0] : q.get('heist') === 'jail' ? H.stations[0] : H.banks[0], h = world.hero;
   if (q.get('heist') === 'vault') {
     const T = world.tunnels, C = 3.5;
     for (let i = Math.floor((b.x - 10) / C); i <= Math.floor((b.x + 10) / C) && !h.vault; i++) for (let j = Math.floor((b.z - 10) / C); j <= Math.floor((b.z + 10) / C); j++) {
@@ -238,6 +238,7 @@ if (q.get('heist') && world.heist) {
   } else { const p = b.toW(1.5, b.D / 2 - 2); h.x = p.x; h.z = p.z; }
   h.face = Math.atan2(b.z - h.z, b.x - h.x);
   world.gold = 50;
+  if (q.get('heist') === 'jail') H.jail(h, b.town);   // ?heist=jail: locked up for the night
 }
 // Cheat commands: / opens the box (like the real game) · ?cmd=/give gold 500;/time night: run those
 const cmds = new Commands({ getWorld: () => world });

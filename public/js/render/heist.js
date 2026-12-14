@@ -60,13 +60,13 @@ export class HeistArt {
   build() {
     const scene = this.s.scene;
     for (const b of this.H.all) {
-      const store = b.kind === 'store';
+      const store = b.kind === 'store', cop = b.kind === 'police';
       const g = new THREE.Group();
       g.position.set(b.x, LAND_Y, b.z);
       g.rotation.y = -b.rot * Math.PI / 2;   // (matches game/heist.js frame())
       const P = { g, b };
-      const wallM = this.mat(store ? 0xf4efe2 : 0xd8d2c4);
-      const trim = store ? 0x2a9a4a : 0x2a3a6a;
+      const wallM = this.mat(store ? 0xf4efe2 : cop ? 0xc8d4e8 : 0xd8d2c4);
+      const trim = store ? 0x2a9a4a : cop ? 0x1a3a8a : 0x2a3a6a;
       P.walls = [];   // (cut down low while you're inside in third person, so you can see in)
       P.tall = [];    // (and these hidden then)
       for (const o of b.solids) {
@@ -81,6 +81,10 @@ export class HeistArt {
           st.rotation.x = 0.35;
           P.tall.push(st);
         }
+      } else if (cop) {
+        // A blue light over the door
+        P.lamp = this.box(g, 0.6, 0.35, 0.35, new THREE.MeshBasicMaterial({ color: 0x3060ff }), 0, 2.9, b.D / 2 + 0.25);
+        P.tall.push(P.lamp);
       } else {
         for (const sx of [-1, 1]) for (const k of [0.25, 0.75]) {
           const c = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, b.H, 12), this.mat(0xeeeae0));
@@ -95,14 +99,14 @@ export class HeistArt {
       for (const sx of [-1, 1]) P.tall.push(this.box(g, 0.3, 0.35, b.D + 0.3, tm, sx * b.W / 2, b.H + 0.12, 0));
       const roof = new THREE.Group();
       this.box(roof, b.W + 0.2, 0.25, b.D + 0.2, this.mat(store ? 0xe8e4d8 : 0xd8d4c8), 0, b.H + 0.2, 0);
-      if (!store) {
+      if (!store && !cop) {
         const r = new THREE.Mesh(this.s.constructor.roofGeometry(b.W, b.D, 1.8), this.mat(0x4a5a7a, { flatShading: true }));
         r.position.y = b.H + 0.5;
         roof.add(r);
       }
       g.add(roof);
       P.roof = roof;
-      const sign = new THREE.Sprite(new THREE.SpriteMaterial({ map: signTexture(`${store ? '🛒' : '🏦'} ${b.name}`, store ? '#2a9a4a' : '#2a3a6a'), depthWrite: false }));
+      const sign = new THREE.Sprite(new THREE.SpriteMaterial({ map: signTexture(`${store ? '🛒' : cop ? '🚓' : '🏦'} ${b.name}`, store ? '#2a9a4a' : cop ? '#1a3a8a' : '#2a3a6a'), depthWrite: false }));
       sign.scale.set(9, 2.25, 1);
       sign.position.set(0, b.H + (store ? 2.2 : 3.6), b.D / 2);
       g.add(sign);
@@ -112,7 +116,7 @@ export class HeistArt {
       P.floor.receiveShadow = true;
       g.add(P.floor);
 
-      if (store) this.buildStore(P); else this.buildBank(P);
+      if (store) this.buildStore(P); else if (cop) this.buildPolice(P); else this.buildBank(P);
       g.traverse((o) => { if (o.isMesh && o !== P.floor) { o.castShadow = true; o.receiveShadow = true; } });
       scene.add(g);
       this.parts.set(b.id, P);
@@ -159,6 +163,46 @@ export class HeistArt {
     P.cone.renderOrder = 2;
     this.s.scene.add(P.cone);
     P.floorCol = 0xe8e8e8;
+  }
+
+  buildPolice(P) {
+    const { g, b } = P;
+    const steel = this.mat(0x4a4e56, { metalness: 0.6, roughness: 0.4 });
+    // Bars: rows of thin posts along each barred side, and a rail top and bottom
+    const bars = (o, grp, x0 = o.lx, z0 = o.lz) => {
+      const long = o.lw > o.ld, len = long ? o.lw : o.ld;
+      for (let t = -len / 2 + 0.1; t <= len / 2 - 0.05; t += 0.22) {
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 2.5, 6), steel);
+        m.position.set(x0 + (long ? t : 0), 1.25, z0 + (long ? 0 : t));
+        grp.add(m);
+      }
+      for (const y of [0.08, 2.45]) this.box(grp, long ? len : 0.1, 0.08, long ? 0.1 : len, steel, x0, y, z0);
+    };
+    for (const o of b.solids) {
+      if (o.tag === 'bars') bars(o, g);
+      else if (o.tag === 'desk') {
+        this.box(g, o.lw, 0.8, o.ld, this.mat(0x6a4a30), o.lx, 0.4, o.lz);
+        this.box(g, 0.5, 0.35, 0.1, this.mat(0x222228), o.lx + 0.4, 1.0, o.lz - 0.2);   // a computer
+      }
+    }
+    // The cell door: slides open (to the right) when you're let out
+    const d = b.door, door = new THREE.Group();
+    door.position.set(d.lx, 0, d.lz);
+    bars({ lx: 0, lz: 0, lw: d.lw, ld: 0.2 }, door, 0, 0);
+    g.add(door);
+    P.cellDoor = door;
+    // A bench to sleep on in the cell, and a police car out front
+    this.box(g, 3.2, 0.45, 0.8, this.mat(0x8a7a6a), b.cell.lx, 0.22, b.cell.z0 + 0.6);
+    const car = new THREE.Group();
+    car.position.set(b.W / 2 + 2.6, 0, b.D / 2 - 1.5);
+    this.box(car, 1.9, 0.7, 4.2, this.mat(0x1a1a22), 0, 0.55, 0);
+    this.box(car, 1.92, 0.08, 4.22, this.mat(0xf4f4f4), 0, 0.75, 0);
+    this.box(car, 1.7, 0.6, 2.1, this.mat(0xf0f0f0), 0, 1.2, -0.2);
+    this.box(car, 1.5, 0.45, 2.2, this.mat(0x9fd8ff, { emissive: 0x203040 }), 0, 1.2, -0.2);
+    P.lights = [this.box(car, 0.5, 0.18, 0.3, new THREE.MeshBasicMaterial({ color: 0x601010 }), -0.3, 1.6, -0.2), this.box(car, 0.5, 0.18, 0.3, new THREE.MeshBasicMaterial({ color: 0x101060 }), 0.3, 1.6, -0.2)];
+    for (const [x, z] of [[-0.95, 1.3], [0.95, 1.3], [-0.95, -1.4], [0.95, -1.4]]) { const wh = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.25, 12).rotateZ(Math.PI / 2), this.mat(0x111111)); wh.position.set(x, 0.36, z); car.add(wh); }
+    g.add(car);
+    P.floorCol = 0xc8d0dc;
   }
 
   buildBank(P) {
@@ -281,6 +325,13 @@ export class HeistArt {
         else if (inside && m.mode === 'phone') this.icon(n, '📞', null, 0.9);
         else if (inside && m.mode === 'paper') this.icon(n, '📄', null, 0.9);
         else this.icon(n, null);
+      } else if (b.kind === 'police') {
+        P.cellDoor.position.x += ((b.door.lx + (b.locked ? 0 : 1.3)) - P.cellDoor.position.x) * 0.1;
+        const chase = b.cops.some((c) => c.mark === '!'), f = Math.sin(t * 12) > 0;
+        P.lights[0].material.color.setHex(chase && f ? 0xff2020 : 0x601010);
+        P.lights[1].material.color.setHex(chase && !f ? 0x3050ff : 0x101060);
+        P.lamp.material.color.setHex(chase && f ? 0x80a0ff : 0x3060ff);
+        for (const c of b.cops) this.icon(c, c.mark === '!' ? '🚨' : null, null, 1.1);
       } else {
         P.door.rotation.y = b.doorOpen * 1.7;
         P.wheel.rotation.z = b.doorOpen * 6;

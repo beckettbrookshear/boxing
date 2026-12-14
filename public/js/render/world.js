@@ -2153,7 +2153,7 @@ export class WorldScene {
       const r = view.rect;
       gl.setViewport(r.x, H - r.y - r.h, r.w, r.h);
       if (split) gl.setScissor(r.x, H - r.y - r.h, r.w, r.h);
-      if (post) this.look.view(r, H, split);
+      if (post) this.look.view(r, H, split, view.camera);
       if (this.tunnelArt) this.tunnelArt.beforeView(view);
       gl.render(this.scene, view.camera);
       if (own) own.root.visible = j.alive && !view.hero.inRocket;

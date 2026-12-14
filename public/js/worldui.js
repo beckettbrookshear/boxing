@@ -258,7 +258,7 @@ export class WorldUI {
         this.set(bt, k + 'bt', `${d.icon} <b>${esc(d.name)}</b>${d.price ? ` · ${d.price} 🪙` : ''} ${pl.ok ? '✅' : `<span class="bad">✖ ${esc(pl.why)}</span>`}${pl.type === 'tube' ? `<br>${pl.laying ? '🟢 <b>Laying tubes</b>: walk and they go down · A stop' : 'A: start laying tubes as you walk'}` : ''}<br><small>🎮 A ${d.tool ? 'pick up' : pl.type === 'tube' ? 'lay on/off' : 'place'} · LB/RB turn · B stop · View menu &nbsp; ⌨ click / J · Q/E · K · C</small>`);
       }
       const lt = $('.landtip'), deep = !!h.under && h.alive;
-      const wild = !onLand && !deep && !pl && !h.inBuilding && w.ranch.barterSpot(h);
+      const wild = !onLand && !deep && !pl && !h.inBuilding && !h.jail && w.ranch.barterSpot(h);
       lt.classList.toggle('hidden', !(onLand || deep || wild) || !!pl);
       if ((onLand || deep || wild) && !pl) this.set(lt, k + 'lt', deep ? '⛏️ Your tunnels · 🔨 View button / C: build' : onLand ? '🏡 Your land · 🔨 View button / C: build' : '🤝 Like this spot? View button / C: barter for the land');
       // In a grocery store or bank, or on the run (game/heist.js)
@@ -714,7 +714,7 @@ export class WorldUI {
       case 'paid': ui.popup(`🛒 PAID ${e.cost} 🪙 FOR ${e.n} THING${e.n > 1 ? 'S' : ''} · THANK YOU!`, side); if (ok) { sound.tone({ freq: 1200, dur: 0.08, gain: 0.07 }); setTimeout(() => sound.tone({ freq: 1600, dur: 0.12, gain: 0.07 }), 90); } break;
       case 'shoplift': ui.popup(e.clean ? `🤫 YOU SNUCK OUT WITH ${e.n} THING${e.n > 1 ? 'S' : ''}!` : `🏃 YOU GOT AWAY WITH ${e.n} THING${e.n > 1 ? 'S' : ''}!`, side); if (ok) sound.tone({ freq: 500, endFreq: 1000, dur: 0.3, gain: 0.08, type: 'triangle' }); break;
       case 'caught': ui.popup(`❗ ${e.name.toUpperCase()}: "${e.shout}"`, side, 'counter'); if (ok) { sound.tone({ freq: 900, endFreq: 1400, dur: 0.15, gain: 0.1, type: 'square' }); } input.rumble(0.6, 0.6, 250); break;
-      case 'busted': ui.popup(`🚔 BUSTED BY ${e.who.toUpperCase()}! ${e.bank ? 'THE MONEY GOES BACK' : 'THEY TOOK IT ALL BACK'}${e.fine ? ` · FINE ${e.fine} 🪙` : ''}`, side, 'counter'); if (ok) sound.tone({ freq: 400, endFreq: 150, dur: 0.6, gain: 0.1, type: 'sawtooth' }); input.rumble(1, 1, 400); break;
+      case 'busted': ui.popup(`🚔 BUSTED BY ${e.who.toUpperCase()}! ${e.bank ? 'THE MONEY GOES BACK' : 'THEY TOOK IT ALL BACK'}${e.fine ? ` · FINE ${e.fine} 🪙` : ''}${e.jail ? ' · OFF TO JAIL!' : ''}`, side, 'counter'); if (ok) sound.tone({ freq: 400, endFreq: 150, dur: 0.6, gain: 0.1, type: 'sawtooth' }); input.rumble(1, 1, 400); break;
       case 'bagGrab': ui.popup(`💰 +${e.value} 🪙 BAG${e.alarmIn ? ` · ALARM IN ${e.alarmIn}s!` : ''}`, side); if (ok) sound.tone({ freq: 600, endFreq: 1100, dur: 0.12, gain: 0.08, type: 'triangle' }); break;
       case 'alarm':
         ui.popup('🚨 ALARM! THE VAULT DOOR IS OPENING · GET BACK DOWN YOUR TUNNEL!', side, 'counter');
@@ -722,6 +722,9 @@ export class WorldUI {
         input.rumble(0.8, 0.8, 500);
         break;
       case 'alarmOff': if (w.heroes.some((h) => !h.inJet && Math.hypot(h.x - e.b.x, h.z - e.b.z) < 60)) ui.popup(`🏦 ${e.b.name.toUpperCase()} CALMED DOWN (AND PATCHED ITS FLOOR)`, side); break;
+      case 'jailed': ui.popup(`🔒 LOCKED UP IN ${e.station.toUpperCase()} FOR THE NIGHT...`, side, 'counter'); if (ok) { sound.noiseBurst({ freq: 300, q: 2, dur: 0.25, gain: 0.25, type: 'bandpass' }); setTimeout(() => sound.tone({ freq: 220, endFreq: 180, dur: 0.3, gain: 0.08, type: 'square' }), 250); } break;
+      case 'released': ui.popup('🌅 GOOD MORNING! YOU\'RE FREE TO GO · STAY OUT OF TROUBLE!', side, 'counter'); if (ok) sound.tone({ freq: 500, endFreq: 900, dur: 0.3, gain: 0.08 }); break;
+      case 'jailbreak': ui.popup('🕳️ JAILBREAK! YOU DUG YOUR WAY OUT!', side, 'counter'); if (ok) sound.tone({ freq: 400, endFreq: 1200, dur: 0.4, gain: 0.09, type: 'triangle' }); break;
       case 'heistDone': ui.popup(`💰 HEIST COMPLETE! ${e.bags} BAG${e.bags > 1 ? 'S' : ''} FROM ${e.bank.toUpperCase()} · +${e.gold} 🪙`, side, 'counter'); if (ok) { sound.tone({ freq: 600, endFreq: 1200, dur: 0.2, gain: 0.09 }); setTimeout(() => sound.tone({ freq: 900, endFreq: 1800, dur: 0.3, gain: 0.09 }), 200); } break;
       case 'starve': if (ok) sound.tone({ freq: 140, endFreq: 100, dur: 0.2, gain: 0.05, type: 'sawtooth' }); break;
       case 'resetSphere': if (ok) { sound.tone({ freq: 300, endFreq: 1400, dur: 0.6, gain: 0.08, type: 'sine' }); sound.noiseBurst({ freq: 900, q: 0.5, dur: 0.8, gain: 0.12, type: 'bandpass' }); } break;

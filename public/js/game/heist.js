@@ -23,9 +23,12 @@
 
 import { ISLANDS, groundAt } from './world.js';
 import { GOODS } from './ranch.js';
+import { SLEEP_COST } from './hunger.js';
 
 export const STORE = { W: 14, D: 10, H: 3.4 };
 export const BANK = { W: 16, D: 15, H: 4.2 };
+export const POLICE = { W: 12, D: 9, H: 3.6 };
+const COP_SPEED = 4.8, JAIL_T = 9;   // a night in jail takes this many seconds
 const DOOR = 2.6;                 // door gap in the front wall
 const WALL = 0.3;
 const CART_MAX = 12, BAGS_MAX = 3;
@@ -76,6 +79,7 @@ export class Heist {
     this.w = world;
     this.stores = [];
     this.banks = [];
+    this.stations = [];   // police stations with a jail cell
     this.version = 0;
     const towns = ISLANDS.filter((i) => i.town && STAFF[i.id]);
     let k = 900;
@@ -85,14 +89,17 @@ export class Heist {
       if (s) { Object.assign(s, { name: st.store }); this.setupStore(s, st, k++); this.stores.push(s); }
       const b = this.place(is, 'bank', 1.05, BANK);
       if (b) { Object.assign(b, { name: st.bank }); this.setupBank(b, st, k++); this.banks.push(b); }
+      const p = this.place(is, 'police', Math.PI / 2, POLICE, 1.1) || this.place(is, 'police', -Math.PI / 2, POLICE, 0.95);
+      if (p) { Object.assign(p, { name: `${is.name} Police` }); this.setupPolice(p, st, k++); this.stations.push(p); }
     }
+    this.jailT = 0; this.jailD = 0;   // a night in jail: seconds left, and how far the clock has to go
   }
 
   // Find open land for a building on the open (south) side of the town square
-  place(is, kind, angle, size) {
+  place(is, kind, angle, size, dist = 0.6) {
     const w = this.w;
     for (let t = 0; t < 40; t++) {
-      const a = angle + (t % 2 ? 1 : -1) * Math.ceil(t / 2) * 0.12, d = is.r * (0.6 + (t % 5) * 0.04);
+      const a = angle + (t % 2 ? 1 : -1) * Math.ceil(t / 2) * 0.12, d = is.r * (dist + (t % 5) * 0.04);
       const x = Math.round(is.x + Math.cos(a) * d), z = Math.round(is.z + Math.sin(a) * d);
       // Door toward the square
       const rot = ((Math.round(Math.atan2(-(is.x - x), is.z - z) / (Math.PI / 2)) % 4) + 4) % 4;
@@ -147,8 +154,8 @@ export class Heist {
     // The vault: the back of the building, sealed by a steel door
     const vz = -1;   // the vault's front wall (deep enough that a tunnel block always fits under it)
     b.vault = { x0: -5, x1: 5, z0: -b.D / 2, z1: vz };
-    box(w, b, -5, (vz - b.D / 2) / 2, 0.5, -b.D / 2 - vz, 'vaultwall');
-    box(w, b, 5, (vz - b.D / 2) / 2, 0.5, -b.D / 2 - vz, 'vaultwall');
+    box(w, b, -5, (vz - b.D / 2) / 2, 0.5, vz + b.D / 2, 'vaultwall');
+    box(w, b, 5, (vz - b.D / 2) / 2, 0.5, vz + b.D / 2, 'vaultwall');
     box(w, b, -3.1, vz, 3.8, 0.5, 'vaultwall');
     box(w, b, 3.1, vz, 3.8, 0.5, 'vaultwall');
     b.door = box(w, b, 0, vz, 2.4, 0.5, 'vaultdoor');
@@ -164,13 +171,37 @@ export class Heist {
     this.refill(b);
     b.alarm = { on: false, t: 0, calm: 0, breach: null };
   }
+  setupPolice(p, st, k) {
+    const w = this.w;
+    // The jail cell in the back corner: bars, and a barred door that locks
+    p.cell = { x0: -p.W / 2, x1: -1.5, z0: -p.D / 2, z1: -0.5, lx: -3.75, lz: -2.6 };
+    box(w, p, -5.2, -0.5, 1.6, 0.2, 'bars');
+    box(w, p, -2.25, -0.5, 1.5, 0.2, 'bars');
+    box(w, p, -1.5, -2.5, 0.2, 4, 'bars');
+    p.door = box(w, p, -3.7, -0.5, 1.4, 0.2, 'celldoor');
+    p.locked = true;
+    box(w, p, 2.6, -1.2, 2.6, 0.9, 'desk');
+    p.cops = ['Officer Dale', 'Officer Ruiz'].map((name, i) => {
+      const n = this.staff(p, name, i ? 1.8 : -1.8, p.D / 2 + 1.6, Math.PI / 2, k + 70 + i, { shirt: 0x1a3a8a, pants: 0x1a1a3a });
+      n.role = 'cop';
+      return n;
+    });
+  }
+  // A door you can't walk through while it's shut (the vault door, a cell door)
+  setSolid(o, on) {
+    const i = this.w.solids.indexOf(o);
+    if (on && i < 0) this.w.solids.push(o);
+    else if (!on && i >= 0) this.w.solids.splice(i, 1);
+  }
+  inCell(p, x, z) { const q = p.toL(x, z), c = p.cell; return q.x > c.x0 && q.x < c.x1 && q.z > c.z0 && q.z < c.z1; }
+
   refill(b) {
     for (const g of b.bags) { g.taken = false; g.value = Math.round(rand(60, 140) / 5) * 5; }
     b.day = this.w.dayCount || 0;
     this.version++;
   }
   inVault(b, x, z) { const p = b.toL(x, z), v = b.vault; return p.x > v.x0 + 0.3 && p.x < v.x1 - 0.3 && p.z > v.z0 + 0.3 && p.z < v.z1 - 0.3; }
-  get all() { return [...this.stores, ...this.banks]; }
+  get all() { return [...this.stores, ...this.banks, ...this.stations]; }
   buildingAt(x, z, pad = 0) { return this.all.find((b) => b.inside(x, z, pad)) || null; }
 
   // ---------------------------------------------------------------- Y: what you can do here
@@ -179,6 +210,7 @@ export class Heist {
     const b = this.buildingAt(h.x, h.z);
     if (!b) return null;
     const near = (p, r) => Math.hypot(p.x - h.x, p.z - h.z) < r;
+    if (b.kind === 'police') return null;
     if (b.kind === 'store') {
       const cart = this.cartOf(h, b);
       const pay = b.toW(b.payAt.lx, b.payAt.lz);
@@ -239,7 +271,8 @@ export class Heist {
     const w = this.w, b = this.all.find((x) => x.id === n.heist);
     const lines = n.role === 'clerk' ? (b.mood.wary > 0 ? ['I\'ve got my eye on you...', 'Don\'t try anything funny.'] : ['Welcome! Grab a cart. Everything\'s fresh today.', 'Pay at the counter, please!', 'The cheese is very good this week.'])
       : n.role === 'teller' ? ['Welcome to ' + b.name + '! Your money is safe with us. Our vault is solid steel, all the way round.', 'Nobody has ever broken into our vault. Nobody!', 'Steel walls, steel door... and the floor? Well, who\'d dig a tunnel?']
-        : ['Move along, citizen.', 'Nothing to see here.', 'I\'m watching this bank. All day, every day.'];
+        : n.role === 'cop' ? ['Stay out of trouble, now.', 'Shoplifting is a crime! We lock thieves up overnight.', 'Our jail cell is very comfy. You don\'t want to find out, though.', 'If you hear an alarm, that\'s us coming.']
+          : ['Move along, citizen.', 'Nothing to see here.', 'I\'m watching this bank. All day, every day.'];
     w.emit('talk', { name: n.name, text: lines[Math.floor(Math.random() * lines.length)] });
   }
 
@@ -248,6 +281,8 @@ export class Heist {
     const w = this.w;
     for (const s of this.stores) this.updateStore(s, dt);
     for (const b of this.banks) this.updateBank(b, dt);
+    for (const p of this.stations) this.updatePolice(p, dt);
+    this.updateJail(dt);
     // Speed: sneaking (LT / Shift) and heavy money bags
     for (const h of w.heroes) {
       // Knocked out: whatever you were carrying goes back
@@ -346,10 +381,10 @@ export class Heist {
       const fine = Math.min(w.gold, FINE_STORE);
       w.gold -= fine;
       h.cart = null; h.stolen = null;
-      h.x -= Math.cos(n.face) * -1.2; h.z -= Math.sin(n.face) * -1.2;
       this.endChase(s);
       m.wary = 120;
-      w.emit('busted', { hero: h, fine, who: n.name, store: true });
+      w.emit('busted', { hero: h, fine, who: n.name, store: true, jail: true });
+      this.jail(h, s.town);
       return;
     }
     // Lost you: you're too far, out of sight underground, or flew off
@@ -377,7 +412,7 @@ export class Heist {
     // The silent alarm counts down, then rings
     if (!A.on && A.t > 0) { A.t -= dt; if (A.t <= 0) this.ring(b); }
     b.doorOpen += ((A.on ? 1 : 0) - b.doorOpen) * Math.min(1, dt * 1.5);
-    this.setDoorSolid(b, b.doorOpen < 0.3);
+    this.setSolid(b.door, b.doorOpen < 0.3);
     b.teller.face = b.dirW(A.on ? -Math.PI / 2 : Math.PI / 2);
     b.teller.mark = A.on ? '!' : null;
     if (!A.on) {
@@ -398,11 +433,6 @@ export class Heist {
       for (const g of b.guards) { g.mark = null; walkTo(w, g, g.post.x, g.post.z, 3, dt, b); }
       if (A.calm > CALM_AFTER) this.calm(b);
     }
-  }
-  setDoorSolid(b, shut) {
-    const s = b.door, i = this.w.solids.indexOf(s);
-    if (shut) { const odd = b.rot % 2 === 1; s.w = odd ? 0.5 : 2.4; s.d = odd ? 2.4 : 0.5; s.r = 1.25; if (i < 0) this.w.solids.push(s); }
-    else if (i >= 0) this.w.solids.splice(i, 1);
   }
   ring(b) {
     const w = this.w, A = b.alarm;
@@ -436,11 +466,9 @@ export class Heist {
     h.loot = null;
     const fine = Math.min(w.gold, FINE_BANK);
     w.gold -= fine;
-    // Marched out the front door
-    const out = b.toW(0, b.D / 2 + 3);
-    h.x = out.x; h.z = out.z; h.safeT = Math.max(h.safeT || 0, 2);
     this.version++;
-    w.emit('busted', { hero: h, fine, who: g.name, bank: true });
+    w.emit('busted', { hero: h, fine, who: g.name, bank: true, jail: true });
+    this.jail(h, b.town);
   }
   escape(h, b) {
     const w = this.w, total = h.loot.bags.reduce((a, g) => a + g.value, 0);
@@ -449,8 +477,88 @@ export class Heist {
     h.loot = null;
   }
 
+  // ---------------------------------------------------------------- the police
+  // Who the police in this town are after: a shoplifter being chased, or
+  // whoever has the bank's money once the alarm rings
+  wanted(town) {
+    const s = this.stores.find((x) => x.town === town && x.mood.chase);
+    if (s && s.mood.chase.h.alive && !s.mood.chase.h.jail) return { h: s.mood.chase.h, store: s };
+    const b = this.banks.find((x) => x.town === town && x.alarm.on);
+    const h = b && this.w.heroes.find((x) => x.loot && x.loot.bank === b.id && x.loot.bags.length && x.alive && !x.under && !x.inJet);
+    return h ? { h, bank: b } : null;
+  }
+  updatePolice(p, dt) {
+    const w = this.w, want = this.wanted(p.town);
+    for (const c of p.cops) {
+      if (want) {
+        const h = want.h, bld = this.buildingAt(c.x, c.z, 0.2) || this.buildingAt(h.x, h.z, 0.2) || p;
+        c.mark = '!';
+        walkTo(w, c, h.x, h.z, COP_SPEED, dt, bld);
+        if (Math.hypot(c.x - h.x, c.z - h.z) < CATCH && !h.under && !h.inJet) { this.copCatch(h, want, c); break; }
+      } else {
+        c.mark = null;
+        walkTo(w, c, c.post.x, c.post.z, 3, dt, this.buildingAt(c.x, c.z, 0.2) || p);
+        if (!c.moving) c.face = c.post.face;
+      }
+    }
+  }
+  copCatch(h, want, c) {
+    if (want.store) {   // the shopkeeper gets it all back
+      const s = want.store, items = h.cart && h.cart.store === s.id ? h.cart.items : h.stolen && h.stolen.store === s.id ? h.stolen.items : {};
+      if (h.stolen && h.stolen.store === s.id) for (const [k, q] of Object.entries(h.stolen.items)) this.w.ranch.bag[k] = Math.max(0, (this.w.ranch.bag[k] || 0) - q);
+      for (const [k, q] of Object.entries(items)) { const sp = s.spots.find((x) => x.good === k && x.stock < x.max); if (sp) sp.stock = Math.min(sp.max, sp.stock + q); }
+      h.cart = null; h.stolen = null;
+      this.endChase(s);
+      s.mood.wary = 120;
+      const fine = Math.min(this.w.gold, FINE_STORE);
+      this.w.gold -= fine;
+      this.w.emit('busted', { hero: h, fine, who: c.name, store: true, jail: true });
+      this.jail(h, s.town);
+    } else this.bust(h, want.bank, c);
+  }
+
+  // Locked in the cell overnight: the night goes by fast, and in the morning
+  // the door opens. (Or dig your way out, if you've got a shovel...)
+  jail(h, town) {
+    const w = this.w, p = this.stations.find((x) => x.town === town) || this.stations[0];
+    if (!p) return;
+    for (const s of this.stores) if (s.mood.chase && s.mood.chase.h === h) this.endChase(s);
+    const at = p.toW(p.cell.lx, p.cell.lz);
+    Object.assign(h, { x: at.x, z: at.z, cart: null, loot: null, stolen: null, jail: p.id, safeT: 3, rollT: 0, moving: false });
+    h.face = p.dirW(Math.PI / 2);
+    p.locked = true;
+    this.setSolid(p.door, true);
+    if (this.jailT <= 0) {
+      const WAKE = 0.27, d = ((WAKE - w.clock) % 1 + 1) % 1;
+      this.jailD = d < 0.15 ? d + 1 : d;   // always a whole night
+      this.jailT = JAIL_T;
+    }
+    w.emit('jailed', { hero: h, station: p.name });
+  }
+  updateJail(dt) {
+    const w = this.w, inmates = w.heroes.filter((h) => h.jail);
+    for (const p of this.stations) if (!inmates.some((h) => h.jail === p.id) && p.locked) { p.locked = false; this.setSolid(p.door, false); }
+    if (!inmates.length) { this.jailT = 0; return; }
+    // Out through a tunnel: a jailbreak!
+    for (const h of inmates) if (h.under || h.inJet || !h.alive) { h.jail = null; if (h.under) w.emit('jailbreak', { hero: h }); }
+    if (!w.heroes.some((h) => h.jail)) { this.jailT = 0; return; }
+    const step = Math.min(dt, this.jailT);
+    w.clock += this.jailD * step / JAIL_T;   // (world.js updateDayNight starts a new day past midnight)
+    this.jailT -= step;
+    for (const h of w.heroes) if (h.jail) h.safeT = Math.max(h.safeT, 0.5);
+    if (this.jailT <= 0) {
+      for (const h of w.heroes.filter((x) => x.jail)) {
+        h.jail = null;
+        h.hp = h.maxHp;
+        if (!w.noHunger) h.hunger = Math.max(5, (h.hunger ?? 100) - SLEEP_COST);
+        w.emit('released', { hero: h });
+      }
+    }
+  }
+
   // HUD hint for hero h (worldui.js), or ''
   hint(h) {
+    if (h.jail) return `🔒 <b>In jail overnight...</b> out at sunrise (${Math.ceil(this.jailT)}s)${this.w.tunnels && (this.w.tunnels.hasShovel || this.w.tunnels.hasJack) ? ' · or dig your way out 🪏' : ''}`;
     if (h.under) return this.underHint(h);
     if (h.loot && h.loot.bags.length) {
       const b = this.banks.find((x) => x.id === h.loot.bank), total = h.loot.bags.reduce((a, g) => a + g.value, 0);
@@ -459,8 +567,11 @@ export class Heist {
     }
     const s = this.stores.find((x) => x.mood.chase && x.mood.chase.h === h);
     if (s) return '🏃 <b>RUN! The shopkeeper is after you!</b> (lose them, or hide down a tunnel)';
+    const cop = this.stations.find((p) => p.cops.some((c) => c.mark === '!' && this.wanted(p.town) && this.wanted(p.town).h === h));
+    if (cop && !this.buildingAt(h.x, h.z)) return '🚓 <b>THE POLICE ARE AFTER YOU!</b> Get away, or hide down a tunnel';
     const b = this.buildingAt(h.x, h.z);
     if (!b) return '';
+    if (b.kind === 'police') return `🚓 ${esc2(b.name)} · get caught stealing and you'll spend the night in that cell`;
     if (b.kind === 'store') {
       const cart = h.cart && h.cart.store === b.id && h.cart.n ? h.cart : null;
       const m = b.mood, eye = m.mode === 'watch' ? (m.sus > 0.08 ? '👀 <b>They\'re getting suspicious...</b>' : '👀 watching') : m.mode === 'phone' ? '📞 on the phone' : '📄 busy with paperwork';
@@ -522,10 +633,15 @@ function walkTo(w, n, tx, tz, speed, dt, b) {
     const lined = Math.abs(p.x) < 0.9;
     ({ x: tx, z: tz } = inN ? (lined ? doorOut : doorIn) : (lined ? doorIn : doorOut));
   }
+  if (!inN && w.heist) {
+    // Outside: walk round any of these buildings in the way (to its corner)
+    const wp = around(w.heist.all, n.x, n.z, tx, tz);
+    if (wp) ({ x: tx, z: tz } = wp);
+  }
   if (inN) {
     // Find the way round counters and shelves (and stay out of a shut vault)
     n.pathT = (n.pathT || 0) - dt;
-    if (n.pathT <= 0 || !n.path || Math.hypot(n.pathTo.x - tx, n.pathTo.z - tz) > 0.6) { n.path = findPath(w, b, n.x, n.z, tx, tz); n.pathTo = { x: tx, z: tz }; n.pathT = 0.3; }
+    if (n.pathT <= 0 || !n.path || n.pathB !== b || Math.hypot(n.pathTo.x - tx, n.pathTo.z - tz) > 0.6) { n.path = findPath(w, b, n.x, n.z, tx, tz); n.pathTo = { x: tx, z: tz }; n.pathB = b; n.pathT = 0.3; }
     const P = n.path;
     while (P && P.length > 1 && Math.hypot(P[0].x - n.x, P[0].z - n.z) < 0.35) P.shift();
     if (P && P.length > 1) ({ x: tx, z: tz } = P[0]);
@@ -549,7 +665,7 @@ function findPath(w, b, x0, z0, x1, z1) {
   const nx = Math.ceil(b.W / GRID), nz = Math.ceil(b.D / GRID);
   const at = (lx, lz) => [Math.max(0, Math.min(nx - 1, Math.floor((lx + b.W / 2) / GRID))), Math.max(0, Math.min(nz - 1, Math.floor((lz + b.D / 2) / GRID)))];
   const mid = (i, j) => ({ x: -b.W / 2 + (i + 0.5) * GRID, z: -b.D / 2 + (j + 0.5) * GRID });
-  const R = 0.42, live = b.solids.filter((o) => o.tag !== 'vaultdoor' || w.solids.includes(o));
+  const R = 0.42, live = b.solids.filter((o) => (o.tag !== 'vaultdoor' && o.tag !== 'celldoor') || w.solids.includes(o));
   const free = new Uint8Array(nx * nz);
   for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
     const m = mid(i, j);
@@ -578,3 +694,36 @@ function findPath(w, b, x0, z0, x1, z1) {
   out.push({ x: x1, z: z1 });
   return out;
 }
+
+// The corner to head for to get round whichever building is in the way of a
+// walk from (x, z) to (tx, tz) outside, or null if nothing's in the way: the
+// shortest way round its four corners
+function around(list, x, z, tx, tz) {
+  let b = null, bd = Infinity;
+  for (const o of list) {
+    const d = Math.hypot(o.x - x, o.z - z);
+    if (d < bd && segBox(x, z, tx, tz, foot(o, 0.3))) { bd = d; b = o; }
+  }
+  if (!b) return null;
+  const F = foot(b, 0.3), hw = F.w / 2 + 1, hd = F.d / 2 + 1;
+  const nodes = [{ x, z }, ...[[1, 1], [1, -1], [-1, -1], [-1, 1]].map(([sx, sz]) => ({ x: b.x + sx * hw, z: b.z + sz * hd })), { x: tx, z: tz }];
+  const clear = (a, c) => !segBox(a.x, a.z, c.x, c.z, F);
+  const dist = nodes.map(() => Infinity), prev = nodes.map(() => -1), done = nodes.map(() => false);
+  dist[0] = 0;
+  for (;;) {
+    let u = -1;
+    for (let k = 0; k < nodes.length; k++) if (!done[k] && dist[k] < Infinity && (u < 0 || dist[k] < dist[u])) u = k;
+    if (u < 0 || u === nodes.length - 1) break;
+    done[u] = true;
+    for (let k = 0; k < nodes.length; k++) {
+      if (done[k] || !clear(nodes[u], nodes[k])) continue;
+      const d = dist[u] + Math.hypot(nodes[k].x - nodes[u].x, nodes[k].z - nodes[u].z);
+      if (d < dist[k]) { dist[k] = d; prev[k] = u; }
+    }
+  }
+  let k = nodes.length - 1;
+  if (prev[k] < 0) return null;
+  while (prev[k] !== 0) k = prev[k];
+  return k === nodes.length - 1 ? null : nodes[k];
+}
+const foot = (b, pad) => ({ x: b.x, z: b.z, w: (b.rot % 2 ? b.D : b.W) + pad * 2, d: (b.rot % 2 ? b.W : b.D) + pad * 2 });

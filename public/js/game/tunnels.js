@@ -149,7 +149,7 @@ export class Tunnels {
     if (hole) return { kind: 'tunnelDown', cell: hole, x: cellCenter(hole.i), z: cellCenter(hole.j), label: '🪜 Climb down into your tunnel', warp: this.warpInfo(hole) };
     if (!(this.hasShovel || this.hasJack) || h.moving) return null;
     const i = cellOf(h.x), j = cellOf(h.z);
-    if (!this.canOpenUp(i, j)) return null;
+    if (!this.canOpenUp(i, j) && !h.jail) return null;   // (in a jail cell: dig your way out, even by the bars; game/heist.js)
     return { kind: 'digDown', i, j, x: h.x, z: h.z, label: this.toolOf(h) === 'jackhammer' ? '⚒️ Drill a tunnel down here' : '🪏 Dig a tunnel down here' };
   }
 
