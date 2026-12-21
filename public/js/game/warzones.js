@@ -22,6 +22,7 @@
 // (Airplanes). Doing each once earns its badge (world.award).
 
 import { groundAt, ISLANDS, LAKES, LAND_Y } from './world.js';
+import { botsNear, hurtBot } from './warbots.js';
 
 export const ZONES_DEF = [
   { id: 'windmill', name: 'Windmill Ridge', x: 250, z: -350, red: 12, feature: 'tower' },
@@ -70,7 +71,7 @@ export class WarZones {
     // pick the front: red attacks from the side facing away from Home Field.
     this.zones = ZONES_DEF.map((d) => {
       let { x, z } = d;
-      for (let k = 0; k < 30 && !this.openLand(x, z); k++) { x += rand(-40, 40); z += rand(-40, 40); }
+      for (let k = 0; k < 30 && !this.openLand(x, z, d.id); k++) { x += rand(-40, 40); z += rand(-40, 40); }
       const away = Math.atan2(z, x);
       return {
         ...d, x, z, dir: { x: Math.cos(away), z: Math.sin(away) }, active: false, secured: false,
@@ -223,10 +224,11 @@ export class WarZones {
     return null;
   }
 
-  openLand(x, z) {
+  // id: the zone being placed; its own Red Army camp (same id) is meant to be right behind it
+  openLand(x, z, id = null) {
     if (groundAt(x, z).kind !== 'land') return false;
     if (LAKES.some((l) => Math.hypot(x - l.x, z - l.z) < l.r + ZONE_R)) return false;
-    return !ISLANDS.some((i) => Math.hypot(x - i.x, z - i.z) < i.r + ZONE_R + 20);
+    return !ISLANDS.some((i) => i.id !== id && Math.hypot(x - i.x, z - i.z) < i.r + ZONE_R + 20);
   }
 
   get securedCount() { return this.zones.filter((z) => z.secured).length; }
@@ -239,6 +241,8 @@ export class WarZones {
 
   update(dt) {
     const w = this.w;
+    // The war is won: everyone goes home and no new fighting starts.
+    if (w.warWon) { if (!this.over) this.endWar(); return; }
     this.skirmishScan -= dt;
     if (this.skirmishScan <= 0) {
       this.skirmishScan = 1;
@@ -286,6 +290,7 @@ export class WarZones {
   updateSkirmish(skirmish, dt) {
     const reds = this.reds(skirmish).filter((soldier) => soldier.alive);
     const blues = this.blues(skirmish).filter((soldier) => soldier.alive);
+    const blueSide = [...blues, ...botsNear(this.w, skirmish.x, skirmish.z, 70)];
     skirmish.redT += dt;
     skirmish.blueT += dt;
     if (skirmish.redT > RED_EVERY * 2 && reds.length < (skirmish.red || SKIRMISH_RED)) {
@@ -297,7 +302,7 @@ export class WarZones {
       skirmish.blueT = 0;
       this.spawnBlue(skirmish);
     }
-    for (const soldier of this.reds(skirmish)) this.updateSoldier(soldier, skirmish, dt, blues, true);
+    for (const soldier of this.reds(skirmish)) this.updateSoldier(soldier, skirmish, dt, blueSide, true);
     for (const soldier of this.blues(skirmish)) this.updateSoldier(soldier, skirmish, dt, reds, false);
     this.allies = this.allies.filter((ally) => ally.alive || ally.deadT < 1.5);
   }
@@ -371,14 +376,39 @@ export class WarZones {
     if (zn.ring) this.updateRing(zn);
     if (zn.air) this.updateAir(zn, dt);
     // Soldiers fight
-    for (const m of this.reds(zn)) this.updateSoldier(m, zn, dt, blues, true);
+    const blueSide = [...blues, ...botsNear(w, zn.x, zn.z, ZONE_R + 40)];
+    for (const m of this.reds(zn)) this.updateSoldier(m, zn, dt, blueSide, true);
     for (const a of this.blues(zn)) this.updateSoldier(a, zn, dt, reds, false);
     // Clean up the fallen
     this.allies = this.allies.filter((a) => a.alive || a.deadT < 1.5);
     // Who's winning: shown on the HUD
     const total = zn.red;
     zn.control = 1 - (zn.redLeft + reds.length) / total;
+    // While the zone's Red Army camp (world.js, same id) still stands, it keeps
+    // sending soldiers: only freeing the camp (its dungeon) wins the zone.
+    const camp = this.w.liberated && this.w.liberated[zn.id] === undefined && ISLANDS.some((i) => i.camp && i.id === zn.id);
+    if (camp && zn.redLeft <= 0) zn.redLeft = 3;
     if (!zn.secured && zn.redLeft <= 0 && reds.length === 0) this.secure(zn);
+  }
+
+  // Peace: every Red Army soldier leaves, the blue squads stand down, every
+  // zone counts as won, and the roaming skirmishes are over for good.
+  endWar() {
+    this.over = true;
+    for (const m of this.w.mobs) if (m.zone || m.kind === 'soldier') m.gone = true;
+    this.allies = [];
+    this.tracers = [];
+    this.skirmishes.clear();
+    for (const zn of this.zones) { zn.secured = true; zn.active = false; zn.redLeft = 0; }
+  }
+
+  // The camp behind this zone was freed (world.liberateCamp): the Red Army here gives up.
+  campFreed(id) {
+    const zn = this.zones.find((z) => z.id === id);
+    if (!zn || zn.secured) return;
+    zn.redLeft = 0;
+    for (const m of this.reds(zn)) if (m.alive) m.gone = true;
+    this.secure(zn);
   }
 
   secure(zn) {
@@ -438,6 +468,7 @@ export class WarZones {
   }
 
   hurtAlly(a, dmg) {
+    if (a.warbot || a.type === 'warbot') { hurtBot(this.w, a, dmg); return; }
     a.hp -= dmg;
     a.hurtT = 0.18;
     if (a.hp <= 0 && a.alive) { a.alive = false; a.deadT = 0; this.w.emit('allyDown', { ally: a }); }

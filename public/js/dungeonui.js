@@ -5,6 +5,8 @@
 // elements and styles, like airui.js.
 import { Menu, esc } from './ui.js';
 import { GEAR, MELEE, RANGED } from './game/dungeon.js';
+// The game's own tables (g.gearDefs etc.) also hold Mega Mix's fists and guns.
+const gearOf = (g) => g.gearDefs || GEAR, meleeOf = (g) => g.meleeDefs || MELEE, rangedOf = (g) => g.rangedDefs || RANGED;
 
 const CSS = `
 #dg-hud { position: fixed; inset: 0; pointer-events: none; font-weight: 800; text-shadow: 0 2px 0 #000; }
@@ -136,9 +138,9 @@ export class DungeonUI {
       const pct = Math.max(0, h.hp) / h.maxHp * 100;
       fill.style.width = pct + '%';
       fill.classList.toggle('low', pct < 30);
-      const m = MELEE[h.melee], r = RANGED[h.ranged];
+      const m = meleeOf(g)[h.melee], r = rangedOf(g)[h.ranged];
       this.set(el.querySelector('.melee'), 'm' + i, `${m.icon} ${m.name}`);
-      this.set(el.querySelector('.ranged'), 'r' + i, `${r.icon} ${r.name} <b class="${h.arrows ? '' : 'empty'}">×${h.arrows}</b>`);
+      this.set(el.querySelector('.ranged'), 'r' + i, `${r.icon} ${r.name} <b class="${h.arrows || r.infinite ? '' : 'empty'}">${r.infinite ? '∞' : '×' + h.arrows}</b>`);
       const pot = el.querySelector('.potion');
       const ready = h.potionCD <= 0;
       this.set(pot, 'p' + i, ready ? '🧪 Ready' : `🧪 ${Math.ceil(h.potionCD)}s`);
@@ -152,7 +154,7 @@ export class DungeonUI {
       const it = h.alive ? h.onItem : null;
       pr.classList.toggle('hidden', !it);
       if (it) {
-        const gear = GEAR[it.gear];
+        const gear = gearOf(g)[it.gear];
         const p = sc.project({ x: it.x, y: 1.7, z: it.z });
         pr.style.left = p.x + 'px';
         pr.style.top = p.y + 'px';
@@ -226,7 +228,7 @@ export class DungeonUI {
         if (e.why === 'potion') ui.popup(`POTION IN ${Math.ceil(e.hero.potionCD)}s`, side(e.hero));
         break;
       case 'chest': ui.popup('CHEST!', side(e.hero)); if (ok) sound.powerReady(); break;
-      case 'pickup': ui.popup(`${GEAR[e.gear].icon} ${GEAR[e.gear].name.toUpperCase()}!`, side(e.hero)); if (ok) sound.block(); break;
+      case 'pickup': ui.popup(`${gearOf(g)[e.gear].icon} ${gearOf(g)[e.gear].name.toUpperCase()}!`, side(e.hero)); if (ok) sound.block(); break;
       case 'collect':
         if (!ok) break;
         if (e.item.type === 'gem') sound.tone({ freq: 1500, endFreq: 2000, dur: 0.06, gain: 0.05 });
@@ -235,7 +237,7 @@ export class DungeonUI {
         if (e.item.type === 'food') ui.popup('+ FOOD', side(e.hero));
         break;
       case 'roomStart':
-        ui.flash(e.room.name.toUpperCase(), e.room.boss ? 'Defeat the Bone King!' : e.room.relic ? `Clear the room to reach the ${g.level.relic.icon} ${g.level.relic.name}!` : 'The gates are shut — clear the room!', 1600, 'fight');
+        ui.flash(e.room.name.toUpperCase(), e.room.boss ? `Defeat ${(g.bossName || 'the Bone King').replace(/^The /, 'the ')}!` : e.room.relic ? `Clear the room to reach the ${g.level.relic.icon} ${g.level.relic.name}!` : 'The gates are shut — clear the room!', 1600, 'fight');
         if (ok) sound.bell(1);
         break;
       case 'wave': if (e.wave > 0) ui.popup(`WAVE ${e.wave + 1} OF ${e.waves}`, 2, 'counter'); break;
@@ -247,7 +249,7 @@ export class DungeonUI {
         ui.popup(g.heroes.length > 1 ? `${e.hero.name} KNOCKED OUT!` : 'KNOCKED OUT!', side(e.hero), 'counter');
         input.rumble(1, 1, 400, slotOf(e.hero));
         break;
-      case 'win': ui.flash('VICTORY!', g.level && g.level.relic ? `You have the ${g.level.relic.icon} ${g.level.relic.name}!` : 'The Bone King is beaten!', 2600, 'fight'); if (ok) { sound.bell(3); sound.cheer(2); } break;
+      case 'win': ui.flash('VICTORY!', g.level && g.level.relic ? `You have the ${g.level.relic.icon} ${g.level.relic.name}!` : `${g.bossName || 'The Bone King'} is beaten!`, 2600, 'fight'); if (ok) { sound.bell(3); sound.cheer(2); } break;
       case 'relicShown': ui.flash(`${e.relic.icon} THE ${e.relic.name.toUpperCase()}!`, 'Grab it from the pedestal!', 2000, 'fight'); if (ok) sound.powerReady(); break;
       case 'lose': ui.flash('DEFEATED', 'Out of lives', 2600, ''); if (ok) sound.bell(2); break;
       default: break;
@@ -260,9 +262,9 @@ export class DungeonUI {
     title.textContent = r.won ? 'VICTORY!' : 'DEFEATED';
     title.className = 'title ' + (r.won ? 'win' : 'lose');
     this.resultEl.querySelector('.method').textContent = r.won
-      ? (r.relic ? `You took the ${r.relic.icon} ${r.relic.name} in ${fmt(r.time)}!` : `You beat the Bone King in ${fmt(r.time)}!`)
+      ? (r.relic ? `You took the ${r.relic.icon} ${r.relic.name} in ${fmt(r.time)}!` : `You beat ${(g.bossName || 'the Bone King').replace(/^The /, 'the ')} in ${fmt(r.time)}!`)
       : `You cleared ${r.rooms - 1} of ${g.rooms.length - 1} rooms · ${fmt(r.time)}`;
-    const rows = g.heroes.map((h) => `<tr><td><span style="color:${hex(h.color)}">■</span> ${esc(h.name)}</td><td>${h.kills}</td><td>${h.dmgDealt}</td><td>${MELEE[h.melee].icon} ${RANGED[h.ranged].icon}</td></tr>`);
+    const rows = g.heroes.map((h) => `<tr><td><span style="color:${hex(h.color)}">■</span> ${esc(h.name)}</td><td>${h.kills}</td><td>${h.dmgDealt}</td><td>${meleeOf(g)[h.melee].icon} ${rangedOf(g)[h.ranged].icon}</td></tr>`);
     this.resultEl.querySelector('.stats').innerHTML = '<tr><th>Hero</th><th>Defeated</th><th>Damage</th><th>Gear</th></tr>' + rows.join('')
       + `<tr><td>💎 Gems</td><td colspan="3">${r.gems}</td></tr>`;
   }

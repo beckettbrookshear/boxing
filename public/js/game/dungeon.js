@@ -29,7 +29,6 @@ export const RANGED = {
   triple:   { name: 'Triple Bow', icon: '🎆', dmg: 7,  speed: 20, cd: 0.6, n: 3, spread: 0.35, pierce: false, desc: 'Three arrows at once' },
 };
 export const GEAR = { ...MELEE, ...RANGED };
-const isRanged = (id) => !!RANGED[id];
 
 // ------------------------------------------------------------------ mobs
 // hp, speed (m/s), r: body radius, dmg, reach: how close they attack from,
@@ -42,7 +41,17 @@ export const MOBS = {
   slimelet: { name: 'Slimelet',  hp: 12, speed: 2.2, r: 0.33, dmg: 4, reach: 0.9, windup: 0.35, cd: 1.0, gems: 0 },
   blastbug: { name: 'Blast Bug', hp: 14, speed: 2.7, r: 0.4, dmg: 25, reach: 1.6, windup: 1.2, cd: 99, gems: 1, explodes: true },
   boneking: { name: 'The Bone King', hp: 700, speed: 1.4, r: 1.1, dmg: 18, reach: 2.8, windup: 0.9, cd: 2.2, gems: 25, boss: true },
+  // The Red Army, for the dungeons under Mega Mix's army camps (army: true).
+  // Each one fights like the monster it stands in for (ARMY_SWAP).
+  rifleman: { name: 'Rifleman',    hp: 28, speed: 2.0, r: 0.4, dmg: 7, reach: 10, windup: 0.6, cd: 1.9, gems: 1, ranged: true, shot: 'bullet', army: true },
+  trooper:  { name: 'Trooper',     hp: 34, speed: 2.0, r: 0.4, dmg: 8, reach: 1.3, windup: 0.5, cd: 1.2, gems: 1, army: true },
+  dog:      { name: 'Army Dog',    hp: 22, speed: 3.5, r: 0.45, dmg: 6, reach: 3.2, windup: 0.45, cd: 1.6, gems: 1, lunge: true, army: true },
+  heavy:    { name: 'Heavy',       hp: 60, speed: 1.4, r: 0.55, dmg: 10, reach: 1.5, windup: 0.6, cd: 1.4, gems: 2, army: true },
+  drone:    { name: 'Bomb Drone',  hp: 14, speed: 2.8, r: 0.4, dmg: 25, reach: 1.6, windup: 1.2, cd: 99, gems: 1, explodes: true, army: true },
+  general:  { name: 'The Red General', hp: 650, speed: 1.6, r: 0.95, dmg: 16, reach: 2.6, windup: 0.85, cd: 2.2, gems: 25, boss: true, army: true },
 };
+// An army dungeon spawns soldiers where a monster dungeon spawns monsters.
+const ARMY_SWAP = { zombie: 'trooper', skeleton: 'rifleman', spider: 'dog', slime: 'heavy', slimelet: 'trooper', blastbug: 'drone', boneking: 'general' };
 
 // ------------------------------------------------------------------ level
 // Rooms are rectangles of floor (x, z, w, h in tiles), joined by corridors.
@@ -150,10 +159,19 @@ export class DungeonGame {
   // players: 1 or 2. input: the shared Input (state for 1 player, players[] for 2).
   // demo: no humans; a CPU hero wanders and fights (for menu backgrounds).
   // level: which dungeon (see LEVELS; 'crypt' is the Dungeon game's own).
-  constructor({ players = 1, input = null, demo = false, level = 'crypt' } = {}) {
+  // army: Red Army soldiers instead of monsters (Mega Mix's camp dungeons).
+  // gear: { melee, ranged } extra weapon tables (Mega Mix's fists and guns).
+  // loadout: per hero { melee, ranged, arrows, hp, maxHp, fallback }: what each
+  //   hero brings in. fallback: the never-empty gun to switch to when out of ammo.
+  constructor({ players = 1, input = null, demo = false, level = 'crypt', army = false, gear = null, loadout = null } = {}) {
     this.level = LEVELS[level] || LEVELS.crypt;
     this.levelId = LEVELS[level] ? level : 'crypt';
     this.theme = this.level.theme;
+    this.army = army;
+    this.meleeDefs = { ...MELEE, ...(gear && gear.melee) };
+    this.rangedDefs = { ...RANGED, ...(gear && gear.ranged) };
+    this.gearDefs = { ...this.meleeDefs, ...this.rangedDefs };
+    this.bossName = MOBS[army ? 'general' : 'boneking'].name;
     this.input = input;
     this.demo = demo;
     this.listeners = [];
@@ -187,8 +205,19 @@ export class DungeonGame {
         melee: 'sword', ranged: 'bow', arrows: START_ARROWS,
         attackCD: 0, swingT: 0, combo: 0, shootCD: 0, shootT: 0,
         rollT: 0, rollCD: 0, rollDir: 0, potionCD: 0, hurtT: 0, safeT: 0,
-        moving: false, walk: 0, onItem: null, kills: 0, dmgDealt: 0, cpu: demo,
+        moving: false, walk: 0, onItem: null, kills: 0, dmgDealt: 0, cpu: demo, fallback: null,
       });
+      // Coming in from Mega Mix: you keep your own weapons, ammo and health.
+      const l = loadout && loadout[i];
+      if (l) {
+        const h = this.heroes[i];
+        if (this.meleeDefs[l.melee]) h.melee = l.melee;
+        if (this.rangedDefs[l.ranged]) h.ranged = l.ranged;
+        if (l.fallback && this.rangedDefs[l.fallback]) h.fallback = l.fallback;
+        if (l.arrows != null) h.arrows = l.arrows;
+        if (l.maxHp) h.maxHp = l.maxHp;
+        h.hp = Math.max(1, Math.min(h.maxHp, l.hp ?? h.maxHp));
+      }
     }
     this.checkpoint = start;
     this.room = null;          // the room whose gates are shut right now
@@ -203,6 +232,8 @@ export class DungeonGame {
     const g = new Uint8Array(MAP_W * MAP_H); // 0 wall, 1 floor
     const fill = (x, z, w, h, v) => { for (let j = z; j < z + h; j++) for (let i = x; i < x + w; i++) g[j * MAP_W + i] = v; };
     this.rooms = this.level.rooms.map((r, i) => ({ ...r, index: i, cleared: !!r.start || !r.waves.length, active: false, wave: -1, gates: [] }));
+    // The army's boss room is the General's, not the Bone King's
+    if (this.army) for (const r of this.rooms) if (r.boss) r.name = "The General's Headquarters";
     for (const r of this.rooms) fill(r.x, r.z, r.w, r.h, 1);
     for (const c of this.level.corridors) fill(c.x, c.z, c.w, c.h, 1);
     for (const r of this.rooms) for (const [x, z] of r.pillars || []) fill(x, z, 2, 2, 0);
@@ -268,6 +299,7 @@ export class DungeonGame {
 
   // ---------------------------------------------------------------- spawning
   spawnMob(kind, x, z, extra = {}) {
+    if (this.army && ARMY_SWAP[kind]) kind = ARMY_SWAP[kind];
     const def = MOBS[kind];
     const hp = Math.round(def.hp * (def.boss && this.heroes.length > 1 ? 1.5 : 1));
     const m = {
@@ -424,7 +456,7 @@ export class DungeonGame {
   }
 
   takeGear(h, it) {
-    const slot = isRanged(it.gear) ? 'ranged' : 'melee';
+    const slot = this.rangedDefs[it.gear] ? 'ranged' : 'melee';
     const old = h[slot];
     h[slot] = it.gear;
     it.gear = old;               // your old weapon stays on the floor
@@ -452,7 +484,7 @@ export class DungeonGame {
   }
 
   swing(h) {
-    const w = MELEE[h.melee];
+    const w = this.meleeDefs[h.melee];
     h.combo = (h.combo + 1) % 3;
     const big = h.combo === 0;
     h.attackCD = w.cd * (big ? 1.25 : 1);
@@ -472,15 +504,22 @@ export class DungeonGame {
   }
 
   shoot(h) {
-    const w = RANGED[h.ranged];
-    if (h.arrows <= 0) { h.shootCD = 0.3; this.emit('nope', { hero: h, why: 'arrows' }); return; }
-    h.arrows--;
+    const w = this.rangedDefs[h.ranged];
+    if (!w.infinite && h.arrows <= 0) {
+      h.shootCD = 0.3;
+      // Out of ammo: back to the gun that never runs out (Mega Mix's sniper rifle)
+      if (h.fallback && h.fallback !== h.ranged) { h.ranged = h.fallback; this.emit('pickup', { hero: h, gear: h.ranged }); }
+      else this.emit('nope', { hero: h, why: 'arrows' });
+      return;
+    }
+    if (!w.infinite) h.arrows--;
     h.shootCD = w.cd;
     h.shootT = 0.25;
-    this.autoAim(h, 18, 3);
+    this.autoAim(h, w.aim ? Math.min(w.aim, 30) : 18, 3);
+    const gun = ['rifle', 'pistol', 'sniper'].includes(h.ranged);
     for (let i = 0; i < w.n; i++) {
       const a = h.face + (w.n > 1 ? (i / (w.n - 1) - 0.5) * w.spread * 2 : 0);
-      this.shots.push({ id: this.nextId++, kind: h.ranged === 'crossbow' ? 'bolt' : 'arrow', from: 'hero', owner: h,
+      this.shots.push({ id: this.nextId++, kind: h.ranged === 'crossbow' ? 'bolt' : gun ? 'bullet' : 'arrow', from: 'hero', owner: h,
         x: h.x + Math.cos(a) * 0.5, z: h.z + Math.sin(a) * 0.5, vx: Math.cos(a) * w.speed, vz: Math.sin(a) * w.speed,
         dmg: w.dmg, pierce: w.pierce, hitIds: new Set(), life: 1.4 });
     }
@@ -662,7 +701,7 @@ export class DungeonGame {
         if (m.stateT >= def.windup) {
           if (def.explodes) { this.explode(m); return; }
           if (def.ranged) {
-            this.shots.push({ id: this.nextId++, kind: 'arrow', from: 'mob', owner: m, x: m.x, z: m.z,
+            this.shots.push({ id: this.nextId++, kind: def.shot || 'arrow', from: 'mob', owner: m, x: m.x, z: m.z,
               vx: Math.cos(m.face) * 13, vz: Math.sin(m.face) * 13, dmg: def.dmg, life: 1.3, hitIds: new Set() });
             this.emit('mobShoot', { mob: m });
             m.cd = def.cd; this.setState(m, 'chase');
@@ -726,7 +765,7 @@ export class DungeonGame {
         m.face = toward;
         if (d < def.reach + 0.6 && m.cd <= 0) {
           this.setState(m, 'slam');
-          this.blasts.push({ x: m.x + Math.cos(m.face) * 1.6, z: m.z + Math.sin(m.face) * 1.6, r: 3.2, t: 0, life: def.windup * fast, color: 0xb040ff });
+          this.blasts.push({ x: m.x + Math.cos(m.face) * 1.6, z: m.z + Math.sin(m.face) * 1.6, r: 3.2, t: 0, life: def.windup * fast, color: def.army ? 0xff6020 : 0xb040ff });
           this.emit('bossWindup', { mob: m, attack: 'slam' });
         } else if (m.volleyT <= 0) {
           this.setState(m, 'volley');
@@ -761,7 +800,7 @@ export class DungeonGame {
           const n = m.phase2 ? 9 : 7;
           for (let i = 0; i < n; i++) {
             const a = toward + (i / (n - 1) - 0.5) * 1.6 + (m.volleyN % 2) * 0.1;
-            this.shots.push({ id: this.nextId++, kind: 'bone', from: 'mob', owner: m, x: m.x + Math.cos(a) * 1.2, z: m.z + Math.sin(a) * 1.2,
+            this.shots.push({ id: this.nextId++, kind: def.army ? 'bullet' : 'bone', from: 'mob', owner: m, x: m.x + Math.cos(a) * 1.2, z: m.z + Math.sin(a) * 1.2,
               vx: Math.cos(a) * 8, vz: Math.sin(a) * 8, dmg: 9, life: 2.5, hitIds: new Set() });
           }
           m.volleyN++;

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Play Block Brawlers in its own app window.
+"""Play Game Galaxy in its own app window.
 
     python3 play.py
 
@@ -52,8 +52,14 @@ def open_window(url):
         exe = shutil.which(name)
         if exe:
             os.makedirs(PROFILE, exist_ok=True)
+            # On Wayland, Chrome names its window so the app menu entry can't
+            # match it (the dock shows a plain gear). Run it through X11 when
+            # that's there: the window is then "BlockBrawlers", like the
+            # menu entry's StartupWMClass, so the dock shows the game's icon.
+            x11 = ["--ozone-platform=x11"] if os.environ.get("WAYLAND_DISPLAY") and os.environ.get("DISPLAY") else []
             return subprocess.Popen([
                 exe,
+                *x11,
                 f"--app={url}",
                 f"--user-data-dir={PROFILE}",
                 "--window-size=1280,760",
@@ -76,7 +82,7 @@ def main():
     port = free_port()
     httpd = start_server(port)
     url = f"http://localhost:{port}/"
-    print(f"Block Brawlers is running at {url}")
+    print(f"Game Galaxy is running at {url}")
     window = open_window(url)
     try:
         if window is not None and window.args[0] != shutil.which("firefox"):

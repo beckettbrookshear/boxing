@@ -15,21 +15,33 @@
      ?demo=1         the menu background (camera circles Home Island)
      ?trophies=3     start with that many trophies
      ?x=180&z=30     start at that spot (Oakvale's square is at 180, 20)
-     ?duel=1         a challenger turns up right away -->
+     ?duel=1         a challenger turns up right away
+     ?clock=0.27     time of day (0.25 sunrise, 0.5 noon, 0.75 sunset, 0 midnight)
+     ?face=0         which way you face (radians; 0 east, -1.57 north)
+     ?fp=1           first-person view (looks at the horizon)
+     ?peace=1        the war is already won (green land)
+     ?craft=digger   start with that vehicle (jet quad rocket heli car digger mech)
+     ?zoom=0.4       camera closer (for checking people up close)
+     ?craft=car      your vehicle is the car (or heli, quad, rocket) -->
 <canvas id="game"></canvas>
 <div id="banner"></div>
 <div id="subbanner"></div>
 <div id="popups"></div>
 <div id="pad-status"></div>
+<!-- The model loaders and geometry helpers (vendor/addons) import "three" by name -->
+<script type="importmap">{ "imports": { "three": "../vendor/three.module.js" } }</script>
 <script type="module">
 import * as THREE from '../vendor/three.module.js';
 import { Input } from '../js/input.js';
 import { Sound } from '../js/audio.js';
 import { UI } from '../js/ui.js';
-import { World, LANDMARKS, TROPHY_KINDS } from '../js/game/world.js';
+import { World, LANDMARKS, TROPHY_KINDS, CRATERS } from '../js/game/world.js';
 import { WorldScene } from '../js/render/world.js';
 import { WorldUI } from '../js/worldui.js';
 import { WarZones } from '../js/game/warzones.js';
+import { Commands } from '../js/worldcmd.js';
+import { CELL } from '../js/game/tunnels.js';
+import * as wcity from '../js/game/workers.js';
 
 const q = new URLSearchParams(location.search);
 const canvas = document.getElementById('game');
@@ -44,12 +56,16 @@ window.addEventListener('resize', resize);
 
 const input = new Input(), sound = new Sound(), ui = new UI();
 let screen = 'world';
-const wui = new WorldUI({ ui, sound, input, actions: { resume: () => go('world'), quit: () => location.reload() } });
-function go(s) { screen = s; ui.show({ world: 'none', worldPause: 'wd-pause' }[s]); wui.show(s); }
-const world = new World({ input, mouse: wui.mouse, demo: q.get('demo') === '1' });
+const wui = new WorldUI({ ui, sound, input, actions: { resume: () => go('world'), closeTrade: () => go('world'), quit: () => location.reload() } });
+function go(s) { screen = s; ui.show({ world: 'none', worldPause: 'wd-pause', worldTrade: 'wd-trade' }[s]); wui.show(s); }
+const world = new World({ input, demo: q.get('demo') === '1', crafts: [q.get('craft') || 'jet', 'jet'] });
+window.world = world;   // for poking at from the console
 if (!q.get('demo')) world.war = new WarZones(world);
 world.on((e, w) => {
   wui.onEvent(e, w);
+  if (e.type === 'tradeOpen') { wui.openTrade(e.npc, e.hero); go('worldTrade'); }
+  if (e.type === 'buildOpen') { wui.openBuild(e.hero); go('worldTrade'); }
+  if (e.type === 'warpOpen') { wui.openWarp(e.hero, e.from); go('worldTrade'); }
   if (e.type === 'mission') { console.log('MISSION ' + e.kind); setTimeout(() => world.missionDone(e.kind, true), 300); }
 });
 for (let i = 0; i < +(q.get('trophies') || 0); i++) world.trophies[TROPHY_KINDS[i]] = true;
@@ -58,9 +74,208 @@ const l = LANDMARKS.find((x) => x.kind === at);
 if (l) { world.hero.x = l.door.x; world.hero.z = l.door.z + 2; world.hero.face = -Math.PI / 2; }
 if (q.get('x')) { world.hero.x = +q.get('x'); world.hero.z = +q.get('z'); }
 if (q.get('duel')) world.challengeT = 0;
+if (q.get('clock')) world.clock = +q.get('clock');
+if (q.get('face')) world.hero.face = +q.get('face');
+if (q.get('pitch')) world.hero.pitch = +q.get('pitch');
+if (q.get('fp')) world.hero.cameraMode = 'first';
+// ?craft=car (or heli, quad, rocket): your vehicle
+if (q.get('craft')) world.jets[0].craft = q.get('craft');
+// ?mobs=zombie,skeleton,spider: those monsters a few meters in front of you
+if (q.get('mobs')) q.get('mobs').split(',').forEach((k, i) => { const m = world.spawnMob(k, world.hero.x - 4 + i * 4, world.hero.z - 7, null); if (m) m.face = Math.PI / 2; });
+// ?warpmenu=1: three tunnel exits dug, and the list of where to warp to open
+if (q.get('warpmenu')) setTimeout(() => { const T = world.tunnels, here = T.open(Math.floor(world.hero.x / 3.5), Math.floor(world.hero.z / 3.5), true); T.open(150, 50, true); T.open(-70, 120, true); T.chooseWarp(world.hero, here); }, 500);
+// ?nearjet=1: stand beside your vehicle, looking at it
+if (q.get('nearjet')) { const j = world.jets[0]; world.hero.x = j.x + 4; world.hero.z = j.z + 5; world.hero.face = Math.atan2(j.z - world.hero.z, j.x - world.hero.x); }
+if (q.get('peace')) world.winWar();
+// ?trade=1: open the trade window with the nearest townsperson (after ?npc=)
+if (q.get('gold')) world.gold = +q.get('gold');
+// ?test=1: test mode (infinite everything) · ?selftest=1: run the build / collect / sell loop and log it
+if (q.get('test')) { world.testMode = true; }
+if (q.get('selftest')) setTimeout(() => {
+  const r = world.ranch, h = world.hero, log = (m) => console.log('SELFTEST ' + m);
+  world.gold = 500; h.x = -12; h.z = 26; h.face = Math.PI; h.pitch = 0;
+  r.startPlacing(h, 'chicken'); log('chicken fits=' + h.placing.ok + ' why=' + h.placing.why + ' at ' + h.placing.x + ',' + h.placing.z);
+  r.place(h); log('animals=' + r.animals.length + ' gold=' + world.gold);
+  h.face = Math.PI / 2; r.startPlacing(h, 'fence'); log('fence rot=' + h.placing.rot + ' ok=' + h.placing.ok + ' why=' + h.placing.why); r.place(h);
+  log('things=' + r.things.length + ' solids blocked=' + world.blocked(h.placing.x, h.placing.z, 0.1) + ' gold=' + world.gold);
+  r.stopPlacing(h);
+  for (let i = 0; i < 40 * 60; i++) r.update(1 / 60);
+  const a = r.animals[0]; log('chicken stock=' + a.stock);
+  h.x = a.x + 0.5; h.z = a.z; r.update(0.016); log('bag=' + JSON.stringify(r.bag));
+  const n = world.npcs.find((x) => x.trade && !x.giver);
+  wui.openTrade(n, h); go('worldTrade');
+  const i = wui.tradeMenu.items.findIndex((it) => it.label().includes('Egg'));
+  log('sell row ' + i + ' ' + (i >= 0 ? wui.tradeMenu.items[i].label().replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ') : ''));
+  const g0 = world.gold; if (i >= 0) wui.tradeMenu.items[i].action(); log('gold ' + g0 + ' -> ' + world.gold + ' bag=' + JSON.stringify(r.bag));
+  world.testMode = true; world.update(0.016); log('test mode gold=' + world.gold + ' arrows=' + h.arrows);
+}, 600);
+// ?ranch=1: a sample place on your land (a pen with animals, fields, a forge and an oven), things ready to collect
+if (q.get('ranch')) {
+  const r = world.ranch, X = -20, Z = 24;
+  for (let i = 0; i < 4; i++) { r.build('fence', X - 9 + i * 2, Z - 3); r.build('fence', X - 9 + i * 2, Z + 5); }
+  for (let i = 0; i < 4; i++) { r.build('fence', X - 10, Z - 2 + i * 2, 1); if (i !== 1) r.build('fence', X - 2, Z - 2 + i * 2, 1); }
+  r.build('cow', X - 7, Z + 1, 0, 0.5, { stock: 1 }); r.build('sheep', X - 4.5, Z + 2.5, 0, 2); r.build('chicken', X - 5, Z - 1, 0, 1, { stock: 2 }); r.build('pig', X - 8, Z + 3.5, 0, -0.5);
+  r.build('wheat', X + 2, Z + 1, 0, 0, { stock: 3 }); r.build('carrots', X + 5.5, Z + 1, 0, 0, { t: 30 });
+  r.build('forge', X + 3, Z + 6, 0, 0, { stock: 2 }); r.build('oven', X + 7, Z + 6); r.build('loom', X - 0.5, Z + 9, 1);
+  r.bag = { egg: 4, milk: 2, tools: 3 };
+}
+// ?pits=1: pits the excavator dug (a deep quarry with steps down) and a tunnel shaft, in front of you
+if (q.get('pits')) {
+  const T = world.tunnels, h = world.hero, ci = Math.floor(h.x / 3.5), cj = Math.floor(h.z / 3.5) - 4;
+  for (let a = -2; a <= 1; a++) for (let b = -1; b <= 1; b++) T.pits.set(`${ci + a},${cj + b}`, { i: ci + a, j: cj + b, d: a === -2 ? 1.5 : a === -1 ? 3 : 4.5 });
+  T.pits.set(`${ci - 3},${cj}`, { i: ci - 3, j: cj, d: 1.5 });
+  T.open(ci + 4, cj, true); T.open(Math.floor(h.x / 3.5) + 1, Math.floor(h.z / 3.5) - 1, true); T.version++;
+}
+// ?mine=1: an open-pit mine in front of you, stepping down in benches to 18 m
+if (q.get('mine')) {
+  const T = world.tunnels, h = world.hero, ci = Math.floor(h.x / 3.5), cj = Math.floor(h.z / 3.5) - 7;
+  for (let a = -5; a <= 5; a++) for (let b = -5; b <= 5; b++) {
+    const ring = Math.max(Math.abs(a), Math.abs(b));
+    T.pits.set(`${ci + a},${cj + b}`, { i: ci + a, j: cj + b, d: Math.min(18, (6 - ring) * 3) });
+  }
+  T.version++;
+  // &nuke=3: a mining nuke in the middle of it, going off in 3 seconds
+  if (q.get('nuke')) world.ranch.build('nuke', ci * 3.5 + 1.75, cj * 3.5 + 1.75, 0, 0, { t: 10 - +q.get('nuke') });
+}
+// ?industry=1: the industrial machines on your land (and a blasting charge with its fuse lit)
+if (q.get('industry')) {
+  const r = world.ranch, X = -20, Z = 24;
+  r.build('parlor', X - 6, Z + 2); r.build('silo', X + 2, Z - 2); r.build('depot', X + 9, Z + 3);
+  r.build('bigdrill', X - 6, Z + 10, 0, 0, { stock: 4, kind: 'diamond' }); r.build('smelter', X - 1, Z + 9);
+  r.build('refinery', X + 4, Z + 10, 0, 0, { stock: 3, busy: true }); r.build('wiremill', X + 9, Z + 10, 0, 0, { busy: true });
+  if (q.get('flood')) { r.build('flood', X - 10, Z + 18, 3); r.build('flood', X + 12, Z + 18, 3); r.build('flood', X + 2, Z + 26, 1); }
+  if (q.get('industry') === '2') r.build('blast', X + 2, Z + 15, 0, 0, { t: 3 });
+  r.bag = { egg: 3, coal: 9, iron: 4 };
+}
+// ?derrick=1: a deep drill derrick in front of you, its shaft already bored deep (&lift=500: you, 500 m down it)
+if (q.get('derrick')) {
+  const r = world.ranch, h = world.hero, rig = r.build('bigdrill', Math.round(h.x), Math.round(h.z) - 12, 0, 0, { depth: 1200 });
+  if (q.get('lift')) { world.rideLift(h, rig); h.lift.d = +q.get('lift'); h.elev = -h.lift.d; h.face = -1.57; }
+}
+// ?hub=1: a factory hub linking machines on your land with conveyor belts (&plots=1: a bought plot and grown home land)
+if (q.get('hub')) {
+  const r = world.ranch, X = -20, Z = 24;
+  if (q.get('plots')) { world.gold += 2000; r.grow(); const p = r.plotSpot(X, Z - 2, 0); r.buyPlot(p.x, p.z); }
+  r.build('hub', X + 3, Z + 12); r.build('smelter', X - 6, Z + 16); r.build('wiremill', X + 11, Z + 17);
+  r.build('stall', X - 5, Z + 6, 0); r.build('depot', X + 10, Z + 6); r.build('drill', X + 4, Z + 22);
+  r.build('silo', X - 8, Z + 24);
+  r.bag = { iron: 20, coal: 20, copper: 20 };
+}
+// ?tubes=1: an auto-miner joined by tubes to a forge, then on to an auto-sell stall; a smelter on a bent tube line
+if (q.get('tubes')) {
+  const r = world.ranch, X = -26, Z = 34;
+  r.build('drill', X, Z, 0, 0, { stock: 2 });
+  for (let i = 1; i <= 3; i++) r.build('tube', X + 0.5 + i, Z);
+  const f = r.build('forge', X + 5.3, Z, 0, 0, { busy: true });
+  r.build('stall', f.x + 2.7, Z, 0);
+  for (let i = 0; i < 4; i++) r.build('tube', X, Z + 1.3 + i);
+  for (let i = 1; i <= 4; i++) r.build('tube', X + i, Z + 4.3);
+  r.build('smelter', X + 6.2, Z + 4.3, 0, 0, { busy: true });
+  r.build('tube', X + 12, Z + 8);
+}
+// ?farm=1: a bought plot east of your land, all farmland (rows of wheat and carrots)
+if (q.get('farm')) { const r = world.ranch; world.gold += 3000; const p = r.plotSpot(-20, 22, 0); r.buyPlot(p.x, p.z); r.farmAll(p.x, p.z, 'mixed'); r.things.forEach((t, i) => { if (i % 3 === 0) t.stock = 3; }); }
+// ?city=1: a city your Work Robots are building on a plot east of your land (half done), and a worn-out forge
+if (q.get('city')) {
+  const r = world.ranch; world.gold += 3000;
+  const p = r.plotSpot(-20, 22, 0); r.buyPlot(p.x, p.z);
+  r.build('worker', -14, 30); r.build('worker', -12, 26); r.build('worker', 2, 22);
+  r.build('forge', -26, 34, 0, 0, { cond: 0.2 });
+  wcity.foundCity(r, p.x, p.z);
+  r.plots[0].city.bldgs.forEach((b, i) => { if (i < 7) { b.paid = true; b.prog = i < 5 ? 1 : 0.45; b.said = b.prog >= 1; } });
+  wcity.restoreCities(r);
+}
+// ?auto=1: the automation machines: an auto-miner, a market stall and two farm robots
+if (q.get('auto')) {
+  const r = world.ranch, X = -20, Z = 24;
+  r.build('drill', X + 2, Z + 12, 0, 0, { stock: 3, kind: 'gold' }); r.build('stall', X - 4, Z + 12, 0);
+  r.build('robot', X + 2, Z + 4); r.build('robot', X - 3, Z + 7);
+  r.bag = { egg: 6, wheat: 4, gem: 2 };
+}
+// ?furnish=1: a warehouse beside the house (full of crates) and furniture in the house
+if (q.get('furnish')) {
+  const r = world.ranch, X = -20, Z = 12;
+  r.build('warehouse', X + 13, Z + 15, 1);
+  r.bag = { ...r.bag, egg: 20, wheat: 25, milk: 12, wool: 9 };
+  r.build('rug2', X + 1.5, Z + 0.6); r.build('sofa', X + 1.5, Z + 2.3, 2); r.build('tv', X + 1.5, Z - 1.3, 0);
+  r.build('armchair', X + 3.6, Z + 1.2, 2); r.build('shelf', X - 1.6, Z - 3.0, 0); r.build('lamp', X - 2.4, Z + 2.9);
+  r.build('plant', X + 4, Z + 3); r.build('dtable', X + 3.2, Z - 0.6, 0); r.build('chair', X + 2.2, Z - 0.6);
+}
+// ?place=TYPE: start placing that (the see-through preview) · ?buildmenu=1: open the build menu
+// ?dig=1: a little tunnel network under where you stand, and you down in it
+// (?dig=2: the same, but stay up top by the holes; ?tp=1: third-person view)
+if (q.get('tp')) world.hero.cameraMode = 'third';
+if (q.get('dig')) {
+  const T = world.tunnels, h = world.hero, ci = Math.floor(h.x / CELL), cj = Math.floor(h.z / CELL);
+  T.hasShovel = true;
+  if (q.get('jack')) { T.hasJack = true; h.digWith = 'jackhammer'; }   // &jack=1: with the jackhammer too
+  T.open(ci, cj, true);
+  for (let k = 1; k < 7; k++) T.open(ci + k, cj);
+  for (let k = 1; k < 5; k++) T.open(ci + 6, cj - k);
+  T.open(ci + 6, cj - 5, true);
+  for (let k = 1; k < 4; k++) T.open(ci + 2, cj + k);
+  // &deep=1: the tunnel ahead steps down into a deeper room
+  if (q.get('deep')) { for (let k = 2; k < 7; k++) T.cells.get(`${ci + k},${cj}`).low = k < 4 ? 1.5 : 4.5; T.version++; }
+  if (q.get('dig') === '1') T.enter(h, ci, cj);
+  if (q.get('dig') === '1' && q.get('deep') === '2') { h.x = (ci + 5.5) * CELL; h.face = Math.PI; h.elev = -42 - 4.5; }
+}
+if (q.get('place')) setTimeout(() => world.ranch.startPlacing(world.hero, q.get('place')), 300);
+if (q.get('buildmenu')) setTimeout(() => { wui.openBuild(world.hero, { ind: 'industrial', land: 'land', barter: 'barter' }[q.get('buildmenu')] || null); go('worldTrade'); }, 500);
+// ?crater=1: a Sundial crater centered 40 m ahead of you, already blown (to try /sphere on)
+if (q.get('crater')) { const h = world.hero; CRATERS.list.push({ x: Math.round(h.x + 300), z: Math.round(h.z), r: 290, d: 100 }); }
+// ?hunger=20: start that hungry, with some food in your bag
+if (q.get('hunger')) { world.hero.hunger = +q.get('hunger'); world.ranch.bag = { ...world.ranch.bag, bread: 2, egg: 4, carrot: 3 }; }
+// ?heist=store / bank / vault / jail: stand in the Oakvale grocery store, the bank's lobby, or inside its vault (dug up from a tunnel)
+if (q.get('heist') && world.heist) {
+  const H = world.heist, b = q.get('heist') === 'store' ? H.stores[0] : q.get('heist') === 'jail' ? H.stations[0] : H.banks[0], h = world.hero;
+  if (q.get('heist') === 'vault') {
+    const T = world.tunnels, C = 3.5;
+    for (let i = Math.floor((b.x - 10) / C); i <= Math.floor((b.x + 10) / C) && !h.vault; i++) for (let j = Math.floor((b.z - 10) / C); j <= Math.floor((b.z + 10) / C); j++) {
+      const x = (i + 0.5) * C, z = (j + 0.5) * C;
+      if (H.inVault(b, x, z) && T.canOpenUp(i, j)) { T.hasShovel = true; T.open(i, j, true); h.x = x; h.z = z; h.vault = true; break; }
+    }
+    delete h.vault;
+  } else { const p = b.toW(1.5, b.D / 2 - 2); h.x = p.x; h.z = p.z; }
+  h.face = Math.atan2(b.z - h.z, b.x - h.x);
+  world.gold = 50;
+  if (q.get('heist') === 'jail') H.jail(h, b.town);   // ?heist=jail: locked up for the night
+}
+// Cheat commands: / opens the box (like the real game) · ?cmd=/give gold 500;/time night: run those
+const cmds = new Commands({ getWorld: () => world });
+window.cmds = cmds;
+window.addEventListener('keydown', (e) => { if (!cmds.isOpen && (e.key === '/' || (e.metaKey && e.ctrlKey)) && !(e.target && e.target.tagName === 'INPUT')) { e.preventDefault(); cmds.open('/'); } });
+if (q.get('cmd')) setTimeout(() => { for (const c of q.get('cmd').split(';')) cmds.run(c); if (q.get('cmdopen')) cmds.open(q.get('cmdopen')); }, 600);
+// ?warbots=3: that many Battle Robots, and you out at a war zone with them (&far=1: off to the side, looking at them)
+if (q.get('warbots')) { const r = world.ranch, h = world.hero, L = r.lands()[0], zn = world.war.zones[0]; h.x = zn.x - zn.dir.x * 26; h.z = zn.z - zn.dir.z * 26; h.face = Math.atan2(zn.dir.z, zn.dir.x); world.testMode = true;
+  for (let i = 0; i < +q.get('warbots'); i++) { const b = r.build('warbot', L.x + i, L.z + 6); b.x = h.x - 3 + i * 2; b.z = h.z - 3; } }
+// ?barter=1: out in the world on open land, with goods to barter (&buildmenu=barter opens the deal)
+if (q.get('barter')) { const r = world.ranch, h = world.hero; r.bag = { wheat: 80, egg: 40, gem: 3, iron: 25 }; h.x = 130; h.z = 22; }
+if (q.get('trade')) setTimeout(() => {
+  const n = world.npcs.find((x) => x.trade && !x.giver); world.hero.x = n.x - 2; world.hero.z = n.z; world.talk(n);
+  // ?buy=N: press trade on row N, twice over (buy, then see the new state)
+  if (q.get('buy')) { wui.tradeMenu.index = +q.get('buy'); wui.tradeMenu.items[+q.get('buy')].action(); console.log('TRADE gold=' + world.gold + ' melee=' + world.hero.melee); }
+}, 500);
+// ?npc=N: bring the Nth person 3 m in front of you (to look at them up close)
+if (q.get('npc')) { const n = world.npcs[+q.get('npc')] || world.npcs[0], h = world.hero; if (n) { n.x = h.x + Math.cos(h.face) * 2.6; n.z = h.z + Math.sin(h.face) * 2.6; n.face = h.face + Math.PI; n.home = { x: n.x, z: n.z }; } }
 if (at === 'jet') { world.hero.x = world.jet.x + 2; world.hero.z = world.jet.z + 2; }
+// ?boats=1: one of each boat in the water by you, ?sail=1: sitting in the first
+if (q.get('boats')) {
+  const h = world.hero;
+  for (const k of ['speedboat', 'sailboat', 'rowboat']) world.boats.buy(k, h);
+  world.boats.list.forEach((b, i) => { const s = world.boats.nearWater(b.x + i * 9, b.z + i * 4); if (s) Object.assign(b, s); });
+  if (q.get('sail')) world.boats.board(h, world.boats.list[0]);
+}
+// ?drive=1: start sitting in your vehicle (on the ground)
+if (q.get('drive')) world.board();
 if (q.get('fly')) { world.board(); Object.assign(world.jet, { landed: false, y: 40, speed: 38, spool: 1, x: 60, z: 60, yaw: 0.8 }); }
+// ?arty=cannon (rockets, cluster, mortar, bomb): that heavy weapon picked, firing every 1.5 s (with ?fly=1 or ?craft=car&drive=1)
+if (q.get('drive')) { world.board(); }
+if (q.get('arty')) setInterval(() => { const j = world.jets[0]; world.hero = world.heroes[0]; world.jet = j; j.ammo = j.ammo || {}; j.arty = q.get('arty'); j.ammo[j.arty] = 99; j.bombs = 8; world.fireArty(); }, 1500);
 const scene = new WorldScene({ renderer: gl }, world);
+if (q.get('zoom')) {
+  const orig = scene.updateCamera.bind(scene), z = +q.get('zoom');
+  scene.updateCamera = (view, dt) => { orig(view, dt); view.camera.position.lerp(view.camLook, 1 - z); view.camera.lookAt(view.camLook); };
+}
 wui.start(world, scene);
 go('world');
 for (let t = 0; t < +(q.get('ff') || 0); t += 1 / 60) world.update(1 / 60);
@@ -68,13 +283,16 @@ window.wd = { world, scene, wui };
 
 let last = performance.now();
 function loop(now) {
-  const dt = Math.min(0.05, (now - last) / 1000);
+  const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));   // the first frame can come out negative
   last = now;
   const s = input.poll(dt);
   if (s.anyPress) sound.unlock();
   if (screen === 'world') { if (s.pause) go('worldPause'); else world.update(dt); }
   else if (screen === 'worldPause') { if (s.pause) go('world'); else wui.pauseMenu.handle(s); }
-  scene.render(screen === 'worldPause' ? 0 : dt);
+  else if (screen === 'worldTrade') { if (s.pause) wui.closeTrade(); else wui.tradeMenu.handle(s); }
+  scene.render(screen === 'world' ? dt : 0);
+  // ?camlog=1: print the first view's camera now and then (debugging)
+  if (q.get('camlog') && (loop.n = (loop.n || 0) + 1) < 12) { const c = scene.views[0].camera; console.log('CAM ' + [c.position.x, c.position.y, c.position.z, c.up.y].map((n) => n.toFixed(2)).join(' ') + ' hero ' + world.hero.x.toFixed(1) + ',' + world.hero.z.toFixed(1) + ' mode ' + world.hero.cameraMode + ' face ' + world.hero.face.toFixed(2)); }
   wui.update(dt);
   requestAnimationFrame(loop);
 }

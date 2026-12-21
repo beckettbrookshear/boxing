@@ -15,11 +15,14 @@ import { AirDesigner, loadDesign } from './airdesign.js';
 import { DungeonGame } from './game/dungeon.js';
 import { DungeonScene } from './render/dungeon.js';
 import { DungeonUI } from './dungeonui.js';
-import { World, CRAFT_IDS as WORLD_CRAFTS } from './game/world.js';
+import { World, CRAFT_IDS as WORLD_CRAFTS, CAMP_IDS, MELEE as WORLD_MELEE, RANGED as WORLD_RANGED } from './game/world.js';
 import { WorldScene } from './render/world.js';
 import { WorldUI } from './worldui.js';
 import { WarZones } from './game/warzones.js';
+import { Commands } from './worldcmd.js';
 import { Citizen } from './game/citizen.js';
+import { snapshot, restore, describe } from './game/save.js';
+import { loadSave, writeSave } from './savestore.js';
 import { ArmyGame, GUNS, GUN_IDS } from './game/army.js';
 import { ArmyScene } from './render/army.js';
 import { ArmyUI } from './armyui.js';
@@ -480,14 +483,19 @@ function startDungeon() {
   app.match = null;
   const players = app.mission ? app.world.heroes.length : settings.dgPlayers;
   app.mode = players === 2 ? '1v1' : '1vCPU'; // who plays on what (input slots)
-  const level = app.mission && app.missionInfo && app.missionInfo.level || 'crypt';
-  const game = new DungeonGame({ players, input, level });
+  const info = app.mission && app.missionInfo || {};
+  const level = info.level || 'crypt';
+  // From Mega Mix: you keep your own weapons, ammo and health down there, and
+  // the dungeons under army camps are full of Red Army soldiers.
+  const loadout = app.mission ? app.world.heroes.map((h) => ({ melee: h.melee, ranged: h.ranged || 'sniper', arrows: h.arrows, hp: h.hp, maxHp: h.maxHp, fallback: 'sniper' })) : null;
+  const game = new DungeonGame({ players, input, level, army: !!info.camp, loadout, gear: app.mission ? { melee: WORLD_MELEE, ranged: WORLD_RANGED } : null });
   game.on((e, g) => dungeonUI.onEvent(e, g));
   setDungeon(game);
   dungeonUI.start(game, app.dscene);
   app.resultT = 3;
   goto('dungeon');
   if (game.level.relic) ui.flash(game.level.name.toUpperCase(), `Fight to the end and take the ${game.level.relic.icon} ${game.level.relic.name}!`, 2600, 'fight');
+  else if (game.army) ui.flash('THE BUNKER', `Fight through the soldiers and beat ${game.bossName.replace(/^The /, 'the ')}!`, 2400, 'fight');
   else ui.flash('THE DUNGEON', 'Clear every room and beat the Bone King!', 2400, 'fight');
 }
 
@@ -540,9 +548,17 @@ function armyDemo() {
 // ================================================================== MEGA MIX
 // One big world of islands. Its four landmarks start the real games above as
 // missions; when a mission ends you're back in the world (with a trophy if you won).
+// Cheat commands in Mega Mix (worldcmd.js): / or Enter opens the box
+const commands = new Commands({ getWorld: () => app.world });
+window.addEventListener('keydown', (e) => {
+  if (app.screen !== 'world' || !app.world || app.world.demo || commands.isOpen || e.repeat) return;
+  if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+  const cmdCtrl = e.metaKey && e.ctrlKey;   // Command + Control (Mac), pressed together in either order
+  if (cmdCtrl || e.key === '/' || (e.key === 'Enter' && settings.worldPlayers !== 2)) { e.preventDefault(); commands.open('/'); }
+});
 const worldUI = new WorldUI({
   ui, sound, input,
-  actions: { resume: () => goto('world'), quit: () => { setWorld(null); toMenu('world'); } },
+  actions: { resume: () => goto('world'), commands: () => { goto('world'); commands.open(); }, closeTrade: () => { if (app.screen === 'worldTrade') goto('world'); }, quit: () => { setWorld(null); toMenu('world'); } },
 });
 
 // A mission from a 2-player Mega Mix starts that game with both players on
@@ -554,11 +570,65 @@ function setWorldScene(on) {
   if (on && app.world) app.wscene = new WorldScene(renderer, app.world);
 }
 function setWorld(world) {
+  if (app.world && app.world !== world) saveWorld();   // quitting (or replacing) a game saves it
   app.world = world;
   setWorldScene(!!world);
 }
 
-function startWorld() {
+// ------------------------------------------------------------------ saving
+// Mega Mix saves itself (game/save.js, stored by savestore.js): every
+// SAVE_EVERY seconds while you play, soon after anything big happens, and when
+// you quit or close the window. "Continue Adventure" picks it back up.
+const SAVE_SLOT = 'megamix', SAVE_EVERY = 15;
+const SAVE_SOON = new Set(['chest', 'questStart', 'questDone', 'liberated', 'trophy', 'warWon', 'zoneSecured', 'swapCraft', 'landed', 'getOut', 'trade', 'boatOut', 'build']);
+let worldSave = null;
+loadSave(SAVE_SLOT).then((s) => { worldSave = s; if (app.screen === 'title' && app.menu === 'world') syncTitleItems(); });
+function saveWorld() {
+  const w = app.world;
+  if (!w || w.demo || w.noSave) return;
+  worldSave = snapshot(w);
+  writeSave(SAVE_SLOT, worldSave);
+}
+window.addEventListener('pagehide', saveWorld);
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveWorld(); });
+
+// ------------------------------------------------------------------ dev shortcuts
+// Only when the game is served from this computer or the home network
+// (localhost, 127.x, 192.168.x, 10.x, 172.16-31.x, *.local, or a file). On the
+// public site (GitHub Pages) these are hidden and do nothing, so the code can
+// be pushed along with everything else.
+const LOCAL_DEV = (() => {
+  const h = location.hostname;
+  return location.protocol === 'file:' || h === '' || h === 'localhost' || h === '::1' || h === '[::1]' || h.endsWith('.local')
+    || /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h);
+})();
+
+// Only the computer the game runs on (not the Xbox or anything else on the
+// home network): opened at localhost / 127.x, or as a file.
+const THIS_COMPUTER = (() => {
+  const h = location.hostname;
+  return location.protocol === 'file:' || h === '' || h === 'localhost' || h === '::1' || h === '[::1]' || /^127\./.test(h);
+})();
+// Test mode: infinite everything in Mega Mix, for trying things out. A setting
+// you can only see (and that only works) on this computer. Test games are
+// never saved, so your real adventure stays as it was.
+const testMode = () => THIS_COMPUTER && !!settings.testMode;
+
+// Skip the Mega Mix war: free every Red Army camp at once, which wins the war
+// and starts peacetime (game/citizen.js).
+function devSkipWar() {
+  const w = app.world;
+  if (!LOCAL_DEV || !w || w.demo || w.warWon) return;
+  for (const id of CAMP_IDS) w.liberateCamp(id);
+  w.winWar();
+  ui.flash('🛠️ DEV: WAR SKIPPED', 'All camps freed. Peacetime! (local only)', 2400);
+}
+if (LOCAL_DEV) {
+  // F9 in Mega Mix: skip the war
+  window.addEventListener('keydown', (e) => { if (e.code === 'F9' && app.screen === 'world') { e.preventDefault(); devSkipWar(); } });
+}
+
+function startWorld(opts = {}) {
   sound.unlock();
   ui.clearBanner();
   setAir(null);
@@ -566,17 +636,37 @@ function startWorld() {
   setArmy(null);
   app.match = null;
   app.mode = settings.worldPlayers === 2 ? '1v1' : '1vCPU';   // who plays on what (input slots)
-  const world = new World({ input, mouse: worldUI.mouse, players: settings.worldPlayers, crafts: [settings.worldCraft, settings.worldCraft2] });
+  const world = new World({ input, players: settings.worldPlayers, crafts: [settings.worldCraft, settings.worldCraft2] });
   world.war = new WarZones(world);   // the battles all over the countryside
   world.citizen = new Citizen(world);   // peacetime once the war is won: businesses and jobs
+  // Continue a saved game, or start over (the old save is kept as a backup)
+  if (opts.save) {
+    restore(world, opts.save);
+    // The vehicle picked on the menu wins over the one in the save
+    [settings.worldCraft, settings.worldCraft2].forEach((c, i) => {
+      if (world.jets[i] && world.crafts[i] !== c) { world.crafts[i] = c; world.jets[i] = world.newJet(i); }
+    });
+    world.jet = world.jets[0];
+  }
+  else if (worldSave && !opts.skipWar) writeSave(SAVE_SLOT + '-backup', worldSave);
+  world.noSave = !!opts.skipWar;   // a dev shortcut game never replaces your real save
+  if (testMode()) { world.testMode = true; world.noSave = true; world.topUp(); }
+  app.saveT = 2;
   world.on((e, w) => {
+    if (SAVE_SOON.has(e.type)) app.saveT = Math.min(app.saveT, 1);
     worldUI.onEvent(e, w);
     if (e.type === 'mission') startMission(e.kind, e);
+    if (e.type === 'tradeOpen' && app.screen === 'world') { worldUI.openTrade(e.npc, e.hero); goto('worldTrade'); }
+    if (e.type === 'buildOpen' && app.screen === 'world') { worldUI.openBuild(e.hero); goto('worldTrade'); }
+    if (e.type === 'warpOpen' && app.screen === 'world') { worldUI.openWarp(e.hero, e.from); goto('worldTrade'); }
   });
   setWorld(world);
   worldUI.start(world, app.wscene);
+  if (opts.skipWar) devSkipWar();
   goto('world');
-  ui.flash('🌍 MEGA MIX', 'Win the 4 trophies: 🥊 ✈️ ⚔️ 🎯', 2600, 'fight');
+  if (world.testMode) ui.flash('🧪 TEST MODE', 'Infinite everything · this game won\'t be saved', 2600, 'fight');
+  else if (opts.save) ui.flash('🌍 WELCOME BACK', describe(opts.save), 2600, 'fight');
+  else ui.flash('🌍 MEGA MIX', 'Win the 4 trophies: 🥊 ✈️ ⚔️ 🎯', 2600, 'fight');
 }
 
 // Background for the Mega Mix menu: the camera circles Home Island.
@@ -597,6 +687,11 @@ function endMission(won) {
   const kind = app.mission, info = app.missionInfo || {};
   // What you brought out of a camp's dungeon (its object), if anything
   if (app.dungeon && app.dungeon.result) info.relic = app.dungeon.result.relic;
+  // Everything you carry comes back out with you: weapons, ammo, and gems as gold
+  if (app.dungeon) {
+    info.loadout = app.dungeon.heroes.map((h) => ({ melee: h.melee, ranged: h.ranged, arrows: h.arrows }));
+    info.gems = app.dungeon.gems;
+  }
   app.mission = null;
   app.missionInfo = null;
   ui.clearBanner();
@@ -647,6 +742,8 @@ const WORLD_CRAFT_LABELS = {
   rocket: '🚀 Rocket <small>Very fast, turns wide; needs a long landing</small>',
   heli: '🚁 Helicopter <small>Hovers and lands straight down like the quadcopter, but faster</small>',
   car: '🚗 Car <small>Drives on land only: stick up to go, down to brake / reverse</small>',
+  digger: '🚜 Excavator <small>Slow, on tracks: A scoops a hole down into a tunnel</small>',
+  mech: '🤖 Battle Mech <small>A giant robot you ride: arm cannons, jump jets and a huge stomp</small>',
 };
 const worldCraftItem = (label, key) => ({
   label: () => `${label()}: ${WORLD_CRAFT_LABELS[settings[key]]}`,
@@ -658,18 +755,26 @@ const MENUS = {
   world: {
     heading: '🌍 MEGA MIX',
     items: [
-      { label: 'Start Adventure', action: startWorld },
+      { show: () => !!worldSave, label: () => `▶ Continue Adventure <small>(${describe(worldSave)})</small>`, action: () => startWorld({ save: worldSave }) },
+      { label: () => (worldSave ? 'New Adventure <small>(starts over; your old save is kept as a backup)</small>' : 'Start Adventure'), action: () => startWorld() },
+      // Local only (see LOCAL_DEV): start with the war already won
+      { show: () => LOCAL_DEV, label: '🛠️ Dev: Skip the war → peacetime <small>(only on this computer / home network; F9 in game)</small>', action: () => startWorld({ skipWar: true }) },
       { label: () => (settings.worldPlayers === 2 ? 'Players: 2 (together, split screen)' : 'Players: 1'),
         left: () => { settings.worldPlayers = 3 - settings.worldPlayers; saveSettings(); syncTitleItems(); },
         right: () => { settings.worldPlayers = 3 - settings.worldPlayers; saveSettings(); syncTitleItems(); } },
       worldCraftItem(() => (settings.worldPlayers === 2 ? 'P1 Vehicle' : 'Vehicle'), 'worldCraft'),
       { show: () => settings.worldPlayers === 2, ...worldCraftItem(() => 'P2 Vehicle', 'worldCraft2') },
       { label: 'Starting weapon: 🎯 Sniper Rifle ∞' },
+      // Only on this computer (see THIS_COMPUTER)
+      { show: () => THIS_COMPUTER, label: () => `🧪 Test Mode: ${settings.testMode ? '<b>ON</b> <small>(infinite gold, ammo, health, bombs · not saved)</small>' : 'Off <small>(only on this computer)</small>'}`,
+        action: () => { settings.testMode = !settings.testMode; saveSettings(); syncTitleItems(); },
+        left: () => { settings.testMode = !settings.testMode; saveSettings(); syncTitleItems(); },
+        right: () => { settings.testMode = !settings.testMode; saveSettings(); syncTitleItems(); } },
       backItem,
     ],
   },
   pick: {
-    heading: 'BLOCK BRAWLERS',
+    heading: 'GAME GALAXY',
     items: [
       { label: '🥊 Boxing', action: () => openMenu('boxing') },
       { label: '✈️ Airplanes', action: () => openMenu('air') },
@@ -933,7 +1038,7 @@ function goto(screen) {
     air: 'none', airPause: 'air-pause', airResult: 'air-result', airDesign: 'air-design',
     dungeon: 'none', dungeonPause: 'dg-pause', dungeonResult: 'dg-result',
     army: 'none', armyPause: 'ar-pause', armyResult: 'ar-result',
-    world: 'none', worldPause: 'wd-pause' }[screen]);
+    world: 'none', worldPause: 'wd-pause', worldTrade: 'wd-trade' }[screen]);
   ui.showHud(screen === 'fight' || screen === 'paused');
   airUI.show(screen);
   dungeonUI.show(screen);
@@ -1005,6 +1110,9 @@ function frame(now) {
   // would push the camera away and run physics backwards.
   const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
   last = now;
+  // Mega Mix is first person: the arrows / right stick / mouse look around
+  input.fpLook = app.screen === 'world';
+  if (!input.fpLook && document.pointerLockElement) document.exitPointerLock();
   const s = input.poll(dt);
   if (s.anyPress) sound.unlock();
   // With 2 players set up, show who plays on what (it changes as controllers connect).
@@ -1013,6 +1121,7 @@ function frame(now) {
   const padKey = input.padName + (input.gamepadBlocked ? '#blocked' : '') + (showSlots ? input.slotSummary : '');
   if (padShown !== padKey) { padShown = padKey; ui.setPad(input.padName, input.gamepadBlocked, showSlots ? input.slots.map((x) => x.label) : null); }
   updateFocusOverlay();
+  if (app.world && !app.world.demo && app.screen === 'world' && (app.saveT -= dt) <= 0) { app.saveT = SAVE_EVERY; saveWorld(); }
 
   const m = app.match;
   switch (app.screen) {
@@ -1143,6 +1252,11 @@ function frame(now) {
       if (s.pause) { goto('world'); break; }
       worldUI.pauseMenu.handle(s);
       break;
+    case 'worldTrade':
+      // Trading with a townsperson: the world waits (worldui.js tradeMenu)
+      if (s.pause) { worldUI.closeTrade(); break; }
+      worldUI.tradeMenu.handle(s);
+      break;
   }
 
   if (app.sky) {
@@ -1161,8 +1275,8 @@ function frame(now) {
     return;
   }
   if (app.wscene) {
-    app.wscene.render(app.screen === 'worldPause' ? 0 : dt);
-    if (app.screen === 'world' || app.screen === 'worldPause') worldUI.update(dt);
+    app.wscene.render(app.screen === 'worldPause' || app.screen === 'worldTrade' ? 0 : dt);
+    if (app.screen === 'world' || app.screen === 'worldPause' || app.screen === 'worldTrade') worldUI.update(dt);
     return;
   }
   const mode = app.screen === 'title' || app.screen === 'controls' ? 'orbit' : app.screen === 'create' ? 'side' : app.camMode;

@@ -34,6 +34,17 @@ for (const f of files) {
   const name = f.split('/').pop().replace(/\.fbx$/i, '');
   try {
     const obj = await loader.loadAsync('/' + f.split('/').map(encodeURIComponent).join('/'));
+    // Blender FBX exports (like Quaternius') often load fully transparent
+    // (opacity 0) with an emissive glow the color of the surface: make them
+    // solid and unlit-free, or the models are invisible in the game.
+    obj.traverse((o) => {
+      if (!o.isMesh) return;
+      for (const m of [].concat(o.material)) {
+        m.transparent = false;
+        m.opacity = 1;
+        if (m.emissive) m.emissive.setRGB(0, 0, 0);
+      }
+    });
     const box = new THREE.Box3().setFromObject(obj);
     const size = box.getSize(new THREE.Vector3());
     let meshes = 0;

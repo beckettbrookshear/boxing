@@ -1,0 +1,13 @@
+Photo textures for Mega Mix (render/real.js), all from Poly Haven (polyhaven.com),
+CC0 1.0 (public domain). Resized to 1024 px (normal maps 512 px).
+
+grass        "Leafy Grass"            sand         "Coast Sand 01"
+dirt         "Forest Ground 04"       mud          "Brown Mud 02"
+rock         "Rock Boulder Dry"       mossy_rock   "Mossy Rock"
+bark         "Bark Brown 02"          plaster      "White Plaster Rough 01"
+planks       "Wood Plank Wall"        floor        "Oak Wood Planks"
+roof_tiles   "Clay Roof Tiles"        roof_slate   "Red Slate Roof Tiles 01"
+brick        "Castle Brick 01"
+leaves.png   the leaves of the "Island Tree 02" model (color with its alpha mask)
+
+The leaf crowns, fir needles and hedges are made from these in code.

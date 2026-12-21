@@ -1,4 +1,4 @@
-# Block Brawlers
+# Game Galaxy
 
 Three 3D arcade games in one, built to be played with an **Xbox controller**:
 
@@ -40,6 +40,26 @@ It prints two addresses:
 Inside VS Code the Fullscreen option is hidden because the built-in browser doesn't allow it. If
 the bottom-right corner says the view blocks controllers, open the same address in Chrome or Edge
 to use the controller. A USB cable is the easiest way to connect it on Linux.
+
+### As a Linux app
+
+Game Galaxy installs as a normal app: it shows up in your app menu with its icon and opens in
+its own window (no tabs or address bar). It needs Python 3 and Chrome, Chromium, Edge or Brave
+(Firefox works too, as a normal tab).
+
+- **Just for you (no sudo):** `linux/install.sh`. Add `--link` to run straight from this folder,
+  so your changes show up without installing again. `linux/install.sh --remove` uninstalls it.
+- **A package to share** (Ubuntu, Debian, Mint, Pop!_OS…): `linux/build-deb.sh` builds
+  `dist/block-brawlers_<version>_all.deb`. Install it with
+  `sudo apt install ./dist/block-brawlers_<version>_all.deb`, then run it from the app menu or with
+  `block-brawlers`.
+
+### Mac and Apple TV (personal install)
+
+The `apple/` Xcode project contains a Mac app and a private tvOS app. The Mac app hosts the game
+on your local network with an access code; the Apple TV app connects directly to it. Build and
+install both from Xcode using the steps in [`apple/README.md`](apple/README.md). Nothing is
+published to the App Store or a public game host.
 
 ### GitHub Pages (free hosting, no server)
 
@@ -326,10 +346,9 @@ landmarks to play the other games as missions for trophies.
 Small blue and Red Army skirmishes break out across the land, with larger battles at the named
 war zones. Skirmishes continue to receive reinforcements while players are nearby.
 
-- **On foot:** use the arrow keys or WASD to move relative to the way the camera is facing. Click
-  the game to start mouse-look; double-click to stop looking and use the regular
-  cursor again. Mouse look also aims from sniper towers and steers while flying (P1 in 2-player
-  mode). Press **C** to switch between first- and third-person views.
+- **On foot:** use the arrow keys or WASD to walk. Double-click the game to look around with the
+  mouse; double-click again to get the regular cursor back. Press **C** to switch between first-
+  and third-person views.
 - **Start With:** on the Mega Mix menu, pick the vehicle each player starts with:
   | Vehicle | How it moves |
   |---|---|
@@ -338,6 +357,8 @@ war zones. Skirmishes continue to receive reinforcements while players are nearb
   | 🚀 Rocket | Very fast, turns wide; needs a long landing |
   | 🚁 Helicopter | Hovers and lands straight down like the quadcopter, but faster |
   | 🚗 Car | Land only: stick up to go, down to brake then reverse, left/right to steer, LT/RT / Space to boost; it can fire its gun |
+  | 🚜 Excavator | Slow, on tracks, land only. **A / J** swings its arm and scoops a hole in front of it, with a ladder down into a 3 × 3 room of tunnel (see Dig tunnels). Stopped, **X / L** drives it down into the tunnels right there (or back up to open land above); down there **A** carves out wide tunnels as you drive, and you can get out and climb back in |
+  | 🤖 Battle Mech | A giant robot you ride, on two legs: walks over land, up hills and through forests, and turns on the spot. **A / J** fires the cannons on both arms, **X / L** the heavy weapon (**View / C** picks it), and **RS / U** fires its jump jets: it leaps up and slams down, flattening monsters and Red Army soldiers where it lands |
 - **Your sniper rifle:** every hero starts with a 🎯 Sniper Rifle (X / L to shoot) with unlimited
   ammo. Bows from chests and the rifle you earn use ammo; when it runs out you're back on the
   sniper rifle.
@@ -355,8 +376,22 @@ war zones. Skirmishes continue to receive reinforcements while players are nearb
   In two-keyboard split screen, missiles use **V** for player 1 and **Enter** for player 2
   (with one controller and one keyboard, the keyboard uses **U**).
 
-- **Peacetime (after you win the war):** the three Red Army camps become new cities (Liberty
-  Harbor, Cliffside City, Peace City) and 12 businesses open across all six towns. Your new goal:
+- **The war:** the whole countryside is a battlefield (Red Army patrols and skirmishes
+  everywhere except around Home Field and in towns). Each of the 8 war zones has a **Red Army camp**
+  just behind its front line, with a 💀 dungeon entrance. Killing soldiers doesn't win a zone, because
+  the camp keeps sending more. Go down into the camp's dungeon (ice, lava, maze or crypt) and bring out
+  what the army guards: the camp is freed and its zone is won. Free all 8 camps to win the war.
+  The whole country looks the part: churned brown earth and scorched patches, dead trees, shell
+  craters, tank traps, barbed wire, burnt-out tanks (some still burning and smoking), rubble, and a
+  dusty haze. Home Field and the towns stay green. When you win, the land heals: the grass and
+  leaves come back and the wreckage is cleared.
+- **Peacetime (after you win the war):** three of the camps (Old Farm, Pine Hill, Lakeshore Line)
+  become new cities (Liberty Harbor, Cliffside City, Peace City). All the fighting stops, and every
+  town grows into a real city: blocks of tall buildings (windows light up at night), four avenues
+  with street lights, parked cars and more people. **Go inside the buildings:** walk up to a glass
+  front door and press **Y**. Take the 🛗 elevator in the back from floor to floor (lobby, apartments
+  with a bed you can sleep in, offices, gyms, cafés and arcades) all the way up to the roof for a view
+  of the city; from the roof it goes back down to the lobby, and the door takes you outside and 12 businesses open across all six towns. Your new goal:
   - **Help every business:** owners with a ❗ ask a favor: deliver something to another town,
     collect things scattered around the town, or chase off pests. A yellow beam marks where to go.
   - **Get a job:** after you've helped a business, talk to the owner again to work a paid shift
@@ -365,6 +400,36 @@ war zones. Skirmishes continue to receive reinforcements while players are nearb
   - **Spend your gold** at the 🛒 shop counters: meals (full health), a gym membership
     (+25 max health), and a rifle or rifle ammo at the gunsmith.
   The rules are in `public/js/game/citizen.js`, drawn by `render/citizen.js`.
+
+- **Dev shortcut (testing peacetime):** when the game runs from this computer or your home network
+  (localhost, 192.168.x and so on), the Mega Mix menu has **🛠️ Dev: Skip the war → peacetime**, and
+  **F9** in game frees every camp at once. On the public GitHub Pages site both are hidden and do
+  nothing (`LOCAL_DEV` in `public/js/main.js`).
+
+- **🪏 Dig tunnels:** pick up the shovel leaning by your front door (one shovel for the whole
+  team). Stand still on open flat land and press **Y** to dig down. Underground you can only walk
+  where you've dug: **A** digs the wall you're facing (two hits a block), and new blocks sometimes
+  turn up buried coins, coal, iron, gold or gems. On a ladder, **Y** climbs out; anywhere else,
+  **Y** digs a new way up to the surface. You can't dig under water, and nothing can hurt you
+  down there. **🌀 Warp:** every ladder is a warp point. Standing at one underground (or next to its
+  hole up top), **X / L** whisks you to your next tunnel exit (in the order you dug them), however far away, so dig
+  holes all over the map for fast travel. Your tunnels and the shovel are kept in your saved game (`game/tunnels.js`, drawn
+  by `render/tunnels.js`). Dev page: `dev/world.html?dig=1` starts you in a small tunnel network.
+- **⚒️ Jackhammer:** it stands on the other side of your front door from the shovel. Walk into it
+  to pick it up, then hold **A** underground: it rattles through two blocks at once in under a
+  fifth of a second (the shovel takes two slow hits for one), and drills down (**X**) faster too. **B** swaps between the
+  jackhammer and the shovel. It can dig a tunnel down from the surface just like the shovel.
+- **💣 Dynamite underground:** the Blasting Charge works in your tunnels too: press **View / C**
+  down there and it's in the build menu. Five seconds after you set it, it blows out a big round
+  room around it, throws up ore, and knocks you back down the tunnel (it never hurts you).
+- **⛏️ Your underground home:** your tunnels work like your house. Press **View / C** anywhere
+  underground to build: furniture, a 🛏️ bed (**Y** next to it sleeps through the night, or rests by
+  day), and workshops and machines too (forge, oven, loom, auto-miner...). Not animals or fields:
+  they need the sun. Things have to fit inside the tunnel and keep the ladders clear. You can build
+  beds in your house as well.
+- **💡 Tunnel lights:** every tunnel lights itself: a lamp on the wall every other block, lanterns
+  hanging in big rooms and daylight down each ladder, with warm pools of light and shadow between
+  them. A 💡 lamp you build down there lights it up too, and car and excavator headlights shine on top.
 
 The world's rules are in `public/js/game/world.js` (vehicles: `CRAFT`), drawn by `render/world.js`.
 

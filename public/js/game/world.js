@@ -19,6 +19,13 @@
 //            RS / U missile (split keyboard: V / Enter)
 //            Y / I engines off / on; once landed and stopped, Y / I gets out
 
+import { setupTraders } from './trade.js';
+import { Ranch, BUILDS as RANCH_BUILDS, deepOre, GOODS as RANCH_GOODS } from './ranch.js';
+import { Mines } from './mine.js';
+import { Tunnels, UNDER, SCOOP_T } from './tunnels.js';
+import { Boats } from './boats.js';
+import { Heist } from './heist.js';
+import { updateHunger, regenMul, feed, PICKUP_FILL, SLEEP_COST, HUNGER_MAX } from './hunger.js';
 import { MOBS as DUNGEON_MOBS, MELEE as DUNGEON_MELEE, RANGED as DUNGEON_RANGED } from './dungeon.js';
 
 export const LAND_Y = 2;
@@ -26,12 +33,23 @@ export const LAND_Y = 2;
 // CONTINENT_R) with lakes on it and a couple of real islands. The named areas
 // (towns, landmarks, camps) are far apart: the jet is the fast way around.
 export const CONTINENT_R = 1450;
-export const WORLD_R = 1650;          // fly past this and the jet turns back
+export const WORLD_R = 2000;          // fly past this and the jet turns back
+// The coast wobbles a little so the continent isn't a perfect circle.
+export const coastR = (x, z) => CONTINENT_R + Math.sin(Math.atan2(z, x) * 5) * 60 + Math.sin(Math.atan2(z, x) * 11 + 1) * 25;
 
 // ------------------------------------------------------------------ the map
 // Areas: named places on the land. Hills are solid. `island: true` areas are
 // real islands (in a lake or the sea). Runways are kept clear of trees.
 // (Called ISLANDS for history: the other files use that name.)
+// The war zones' spots (keep in step with game/warzones.js ZONES_DEF); each
+// one's Red Army camp sits CAMP_BACK meters behind it, on the far side from home.
+const CAMP_SPOTS = [
+  ['windmill', 'Windmill Ridge', 250, -350], ['muddy', 'Muddy Fields', -300, -150],
+  ['bridge', 'Broken Bridge', 600, 400], ['crater', 'Crater Valley', -600, 650],
+  ['farm', 'Old Farm', -950, -750], ['pinehill', 'Pine Hill', 1000, -700],
+  ['road', 'Dusty Road', -400, 1000], ['shore', 'Lakeshore Line', 400, 1150],
+];
+const CAMP_BACK = 34, CAMP_R = 30;
 const area = (id, name, x, z, r, extra = {}) => ({
   id, name, x, z, r, ...extra,
   hills: (extra.hills || []).map(([dx, dz, hr, hh]) => ({ x: x + dx, z: z + dz, r: hr, h: hh })),
@@ -50,10 +68,33 @@ export const ISLANDS = [
   area('oakvale', 'Oakvale', 520, 160, 46, { town: true }),
   area('seaside', 'Lakeside', -560, -460, 46, { town: true }),
   area('highfield', 'Highfield', 300, -760, 48, { town: true, hills: [[30, -32, 9, 12]] }),
-  // The Red Army's camps: free all three to win the war
-  area('redpoint', 'Red Point Camp', -1150, -350, 50, { camp: true }),
-  area('ironcliff', 'Iron Cliff Camp', 1150, -50, 50, { camp: true, hills: [[28, -32, 10, 16]] }),
-  area('redbase', 'Red Army Base', 100, 1200, 60, { camp: true }),
+  // Mines (game/mine.js): a rocky mountain with a tunnel into it, and a
+  // quarry in front full of ore rocks. The farther from home, the better the
+  // ore; `deep` is what's in the tunnel.
+  ...[
+    ['pebblepit', 'Pebble Pit Mine', 160, 160, ['coal', 'coal', 'iron'], 'iron'],
+    ['ironstone', 'Ironstone Mine', -440, 100, ['iron', 'iron', 'coal', 'coal', 'gold'], 'gold'],
+    ['goldrush', 'Goldrush Mine', 500, 740, ['gold', 'iron', 'iron', 'coal'], 'gem'],
+    ['crystal', 'Crystal Caves', 840, -860, ['gem', 'gold', 'gold', 'iron'], 'gem'],
+  ].map(([id, name, x, z, ores, deep]) => area(id, name, x, z, 40, { mine: { ores, deep }, hills: [[0, -24, 14, 20]] })),
+  // The Red Army's camps: one behind the front line of every war zone
+  // (game/warzones.js ZONES_DEF: same ids and spots). Go down into each camp's
+  // dungeon and bring out what it guards; free them all to win the war.
+  ...CAMP_SPOTS.map(([id, name, x, z]) => {
+    const a = Math.atan2(z, x);                // the Red Army's side faces away from Home Field
+    return area(id, `${name} Camp`, x + Math.cos(a) * CAMP_BACK, z + Math.sin(a) * CAMP_BACK, CAMP_R, { camp: true });
+  }),
+  // Offshore islands: out in the open sea past the coast (fly there)
+  ...[
+    ['cove', 'Pirate Cove', 192, 50, 150, { hills: [[-22, -18, 12, 14]] }],
+    ['gull', 'Gull Rock', 302, 34, 130, { hills: [[6, -4, 14, 24]] }],
+    ['palm', 'Palm Key', 28, 42, 160],
+    ['wreck', 'Shipwreck Isle', 112, 44, 140, { hills: [[20, 18, 10, 10]] }],
+    ['lonely', 'Lonely Isle', 248, 28, 190],
+  ].map(([id, name, deg, r, gap, extra = {}]) => {
+    const a = deg * Math.PI / 180, d = coastR(Math.cos(a), Math.sin(a)) + gap + r;
+    return area(id, name, Math.round(Math.cos(a) * d), Math.round(Math.sin(a) * d), r, { island: true, offshore: true, ...extra });
+  }),
 ];
 // Lakes (water you can't walk on: fly over them, or land on their islands)
 export const LAKES = [
@@ -63,11 +104,190 @@ export const LAKES = [
   { name: 'South Lake', x: 700, z: 950, r: 160 },
   { name: 'Duck Pond', x: -350, z: -500, r: 90 },
 ];
+
+// The Wildwoods: forests so thick you can't walk or drive in. Their treetops
+// are CANOPY meters up (fly over them). Only the helicopter can come down into
+// the clearing in the middle of each, where a treasure chest waits.
+export const CANOPY = 11;
+export const WILDWOODS = [
+  { id: 'darkwood', name: 'Darkwood', x: -1120, z: -260, r: 95 },
+  { id: 'thornwood', name: 'Thornwood', x: 1160, z: 120, r: 100 },
+  { id: 'wolfwood', name: 'Wolfwood', x: -170, z: -790, r: 85 },
+  { id: 'owlwood', name: 'Owlwood', x: 40, z: 1010, r: 85 },
+  { id: 'bramblewood', name: 'Bramblewood', x: 690, z: -1060, r: 90 },
+].map((f, i) => ({ ...f, clearing: 13, ph: i * 1.7 + 0.4 }));
+// The forest's edge wobbles (not a perfect circle)
+export const wildwoodEdge = (f, x, z) => { const a = Math.atan2(z - f.z, x - f.x); return f.r * (1 + 0.14 * Math.sin(3 * a + f.ph) + 0.07 * Math.sin(7 * a + f.ph * 2)); };
+export const wildwoodAt = (x, z) => WILDWOODS.find((f) => Math.abs(x - f.x) < f.r * 1.25 && Math.abs(z - f.z) < f.r * 1.25 && Math.hypot(x - f.x, z - f.z) < wildwoodEdge(f, x, z)) || null;
+
+// Rivers: water you can't walk or drive across except on a bridge. Each runs
+// from a lake out to the sea. `bridges`: how far along (0..1) each one is.
+const RIVER_DEF = [
+  { id: 'silver', name: 'Silver River', w: 16, bridges: [0.2, 0.47, 0.8], pts: [[470, -170], [600, -140], [760, -120], [950, -160], [1150, -220], [1350, -200], [1600, -170]] },
+  { id: 'reed', name: 'Reed River', w: 14, bridges: [0.2, 0.55, 0.85], pts: [[-260, 470], [-250, 640], [-215, 800], [-230, 960], [-195, 1150], [-170, 1350], [-160, 1600]] },
+  { id: 'long', name: 'Long River', w: 18, bridges: [0.22, 0.6], pts: [[-960, 400], [-1020, 560], [-1060, 720], [-1010, 900], [-960, 1060], [-900, 1250]] },
+  // Streams and rivers all over the countryside (each runs out to the sea)
+  { id: 'willow', name: 'Willow River', w: 12, bridges: [0.07, 0.21, 0.36, 0.5, 0.64, 0.79, 0.93], pts: [[-708, 229], [-756, 274], [-807, 315], [-872, 325], [-936, 309], [-1000, 294], [-1062, 273], [-1127, 260], [-1191, 273], [-1256, 274], [-1320, 258], [-1384, 271], [-1449, 275], [-1513, 259]] },
+  { id: 'fox', name: 'Fox River', w: 12, bridges: [0.05, 0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85, 0.95], pts: [[-317, 117], [-374, 150], [-431, 183], [-486, 219], [-541, 255], [-600, 284], [-665, 295], [-730, 297], [-795, 294], [-857, 316], [-915, 347], [-966, 388], [-1025, 417], [-1090, 413], [-1156, 409], [-1221, 416], [-1287, 420], [-1351, 433], [-1417, 441], [-1480, 460]] },
+  { id: 'pebble', name: 'Pebble Brook', w: 10, bridges: [0.25, 0.75], pts: [[552, 977], [586, 1034], [630, 1082], [668, 1135], [704, 1191], [717, 1233]] },
+  { id: 'swan', name: 'Swan River', w: 12, bridges: [0.08, 0.25, 0.42, 0.58, 0.75, 0.92], pts: [[323, 693], [331, 758], [338, 823], [350, 888], [364, 952], [403, 1005], [442, 1058], [477, 1112], [495, 1176], [498, 1242], [512, 1306], [518, 1371], [521, 1393]] },
+  { id: 'east', name: 'East River', w: 12, bridges: [0.07, 0.21, 0.36, 0.5, 0.64, 0.79, 0.93], pts: [[468, -248], [533, -252], [598, -242], [663, -234], [729, -242], [793, -255], [857, -271], [918, -293], [971, -332], [1035, -346], [1100, -353], [1165, -363], [1229, -378], [1286, -411], [1336, -454]] },
+  { id: 'otter', name: 'Otter Creek', w: 12, bridges: [0.1, 0.3, 0.5, 0.7, 0.9], pts: [[-400, 633], [-401, 699], [-418, 762], [-443, 823], [-471, 882], [-500, 941], [-509, 1006], [-522, 1071], [-529, 1136], [-552, 1197], [-578, 1258], [-605, 1292]] },
+  { id: 'mill', name: 'Mill Stream', w: 10, bridges: [0.17, 0.5, 0.83], pts: [[615, 826], [670, 862], [727, 895], [777, 938], [820, 988], [841, 1050], [855, 1092]] },
+  { id: 'cold', name: 'Cold River', w: 10, bridges: [0.12, 0.38, 0.62, 0.88], pts: [[-942, 74], [-1003, 51], [-1067, 35], [-1130, 17], [-1194, 2], [-1252, -27], [-1309, -60], [-1350, -112], [-1384, -169], [-1417, -197]] },
+  { id: 'frog', name: 'Frog Creek', w: 10, bridges: [0.17, 0.5, 0.83], pts: [[-1058, 133], [-1120, 112], [-1180, 86], [-1240, 58], [-1300, 31], [-1363, 13], [-1427, 0], [-1449, -3]] },
+  { id: 'dragon', name: 'Dragon River', w: 12, bridges: [0.06, 0.19, 0.31, 0.44, 0.56, 0.69, 0.81, 0.94], pts: [[-321, -425], [-367, -472], [-428, -498], [-486, -528], [-544, -559], [-601, -593], [-658, -626], [-718, -653], [-765, -698], [-802, -753], [-842, -805], [-885, -855], [-925, -907], [-960, -963], [-993, -1020], [-1044, -1061], [-1079, -1088]] },
+  { id: 'honey', name: 'Honey River', w: 12, bridges: [0.1, 0.3, 0.5, 0.7, 0.9], pts: [[480, 546], [534, 584], [590, 619], [635, 666], [683, 711], [724, 762], [769, 810], [811, 861], [854, 910], [891, 965], [931, 1017], [964, 1046]] },
+  { id: 'minnow', name: 'Minnow Brook', w: 10, bridges: [0.12, 0.38, 0.62, 0.88], pts: [[167, 1071], [143, 1132], [142, 1197], [168, 1257], [185, 1321], [213, 1380], [253, 1432], [288, 1487]] },
+  { id: 'north', name: 'North River', w: 10, bridges: [0.17, 0.5, 0.83], pts: [[427, -1000], [452, -1061], [471, -1124], [490, -1187], [491, -1253], [495, -1319], [495, -1384], [497, -1406]] },
+  { id: 'sunset', name: 'Sunset River', w: 10, bridges: [0.12, 0.38, 0.62, 0.88], pts: [[-1039, 282], [-1089, 324], [-1149, 352], [-1214, 352], [-1280, 347], [-1344, 361], [-1409, 358], [-1475, 355], [-1519, 357]] },
+  { id: 'crow', name: 'Crow Creek', w: 12, bridges: [0.1, 0.3, 0.5, 0.7, 0.9], pts: [[-720, -520], [-781, -543], [-846, -557], [-911, -548], [-975, -539], [-1040, -552], [-1105, -561], [-1169, -578], [-1234, -585], [-1298, -597], [-1317, -607]] },
+  { id: 'little', name: 'Little River', w: 10, bridges: [0.12, 0.38, 0.62, 0.88], pts: [[223, 932], [233, 997], [245, 1062], [275, 1121], [304, 1180], [309, 1245], [312, 1310], [322, 1375], [341, 1438], [344, 1460]] },
+];
+export const RIVERS = RIVER_DEF.map((rv, i) => {
+  // One that starts in a lake flows out from where it leaves the lake (not across it)
+  let from = 0;
+  rv.pts.forEach(([x, z], k) => { if (LAKES.some((l) => Math.hypot(x - l.x, z - l.z) < l.r - 15)) from = k; });
+  rv = { ...rv, pts: rv.pts.slice(from) };
+  // Fill in points every ~15 m with a gentle wiggle, and stop at the coast
+  const pts = [];
+  let s = 0;
+  for (let k = 0; k < rv.pts.length - 1; k++) {
+    const [ax, az] = rv.pts[k], [bx, bz] = rv.pts[k + 1], len = Math.hypot(bx - ax, bz - az), n = Math.ceil(len / 15);
+    const px = -(bz - az) / len, pz = (bx - ax) / len;
+    for (let j = 0; j < n; j++) {
+      const u = j / n, wig = Math.sin((s + u * len) * 0.018 + i * 2) * 9 * Math.min(1, s / 40 + u * len / 40);
+      pts.push({ x: ax + (bx - ax) * u + px * wig, z: az + (bz - az) * u + pz * wig });
+    }
+    s += len;
+  }
+  const last = rv.pts[rv.pts.length - 1];
+  pts.push({ x: last[0], z: last[1] });
+  let cut = pts.findIndex((p) => Math.hypot(p.x, p.z) > coastR(p.x, p.z));
+  if (cut > 0) {
+    // Finish exactly on the coastline
+    const a = pts[cut - 1], b = pts[cut];
+    let lo = 0, hi = 1;
+    for (let k = 0; k < 20; k++) { const m = (lo + hi) / 2, x = a.x + (b.x - a.x) * m, z = a.z + (b.z - a.z) * m; if (Math.hypot(x, z) > coastR(x, z)) hi = m; else lo = m; }
+    pts.length = cut;
+    pts.push({ x: a.x + (b.x - a.x) * lo, z: a.z + (b.z - a.z) * lo });
+  }
+  const segs = [];
+  let total = 0;
+  for (let k = 0; k < pts.length - 1; k++) {
+    const a = pts[k], b = pts[k + 1], len = Math.hypot(b.x - a.x, b.z - a.z);
+    segs.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z, len, s: total });
+    total += len;
+  }
+  const bridges = rv.bridges.map((t) => {
+    const sg = segs.find((g) => g.s + g.len >= t * total) || segs[segs.length - 1], u = (t * total - sg.s) / sg.len;
+    const tx = (sg.bx - sg.ax) / sg.len, tz = (sg.bz - sg.az) / sg.len;
+    return { x: sg.ax + (sg.bx - sg.ax) * u, z: sg.az + (sg.bz - sg.az) * u, tx, tz, len: rv.w + 10, w: 6 };
+  });
+  const xs = pts.map((p) => p.x), zs = pts.map((p) => p.z), pad = rv.w;
+  return { ...rv, pts, segs, length: total, bridges, box: [Math.min(...xs) - pad, Math.max(...xs) + pad, Math.min(...zs) - pad, Math.max(...zs) + pad] };
+});
+// The river under a point (within `pad` meters of its banks), or null
+export function riverAt(x, z, pad = 0) {
+  for (const rv of RIVERS) {
+    const [x0, x1, z0, z1] = rv.box;
+    if (x < x0 - pad || x > x1 + pad || z < z0 - pad || z > z1 + pad) continue;
+    const lim = rv.w / 2 + pad;
+    for (const g of rv.segs) {
+      if (Math.abs(x - g.ax) > g.len + lim && Math.abs(z - g.az) > g.len + lim) continue;
+      const dx = g.bx - g.ax, dz = g.bz - g.az, u = clamp(((x - g.ax) * dx + (z - g.az) * dz) / (g.len * g.len), 0, 1);
+      if (Math.hypot(x - g.ax - dx * u, z - g.az - dz * u) < lim) return rv;
+    }
+  }
+  return null;
+}
+// Maze forests: big stretches of thick forest with winding paths through
+// them, laid out as a maze on a grid of MAZE_B-meter blocks. A block is a
+// wall of trees and undergrowth ('forest', like a Wildwood: you can't walk
+// in, only fly over) or a path ('land'). A few ways in on every side, and a
+// treasure chest at the spot deepest in. Fixed layout (seeded).
+export const MAZE_B = 10;
+const MAZE_DEF = [
+  ['tangle', 'The Tangle', 640, -680, 225], ['twistwood', 'Twistwood', 200, -1080, 220],
+  ['lostwoods', 'The Lost Woods', -740, -180, 220], ['hollow', 'Hollow Woods', -460, -1080, 195],
+  ['fernmaze', 'Fern Maze', 820, 200, 180], ['whisper', 'Whisper Woods', 20, -520, 180],
+  ['puzzlepines', 'Puzzle Pines', 320, 420, 175], ['goblin', 'Goblin Grove', -680, 940, 170],
+];
+export const MAZES = MAZE_DEF.map(([id, name, cx, cz, r], mi) => {
+  const rnd = seeded(7000 + mi * 131), B = MAZE_B, ph = mi * 2.3 + 0.7;
+  const edge = (x, z) => { const a = Math.atan2(z - cz, x - cx); return r * (1 + 0.1 * Math.sin(3 * a + ph) + 0.05 * Math.sin(7 * a + ph * 2)); };
+  const N = (Math.ceil(r * 1.2 / B) * 2) | 1, half = (N - 1) / 2, x0 = cx - half * B, z0 = cz - half * B;
+  const at = (i, j) => i * N + j;
+  const inside = (i, j) => i >= 0 && j >= 0 && i < N && j < N && Math.hypot(x0 + i * B - cx, z0 + j * B - cz) < edge(x0 + i * B, z0 + j * B);
+  // cells: 0 = not part of the forest, 1 = wall, 2 = path
+  const cells = new Uint8Array(N * N);
+  for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) if (inside(i, j)) cells[at(i, j)] = 1;
+  // Rooms sit on odd blocks with forest all round them
+  const isRoom = (i, j) => (i & 1) && (j & 1) && [-1, 0, 1].every((a) => [-1, 0, 1].every((b) => inside(i + a, j + b)));
+  const rooms = [];
+  for (let i = 1; i < N; i += 2) for (let j = 1; j < N; j += 2) if (isRoom(i, j)) rooms.push([i, j]);
+  // Carve a maze (depth first, from the middle)
+  const start = rooms.reduce((b, p) => (Math.hypot(p[0] - half, p[1] - half) < Math.hypot(b[0] - half, b[1] - half) ? p : b));
+  const seen = new Set([at(...start)]), stack = [start];
+  cells[at(...start)] = 2;
+  const DIRS = [[2, 0], [-2, 0], [0, 2], [0, -2]];
+  while (stack.length) {
+    const [i, j] = stack[stack.length - 1];
+    const next = DIRS.map(([a, b]) => [i + a, j + b]).filter(([p, q]) => isRoom(p, q) && !seen.has(at(p, q)));
+    if (!next.length) { stack.pop(); continue; }
+    const [p, q] = next[Math.floor(rnd() * next.length)];
+    cells[at((i + p) / 2, (j + q) / 2)] = 2; cells[at(p, q)] = 2;
+    seen.add(at(p, q)); stack.push([p, q]);
+  }
+  // A few loops, so there's more than one way round
+  for (const [i, j] of rooms) for (const [a, b] of [[2, 0], [0, 2]]) {
+    if (isRoom(i + a, j + b) && cells[at(i + a / 2, j + b / 2)] === 1 && rnd() < 0.07) cells[at(i + a / 2, j + b / 2)] = 2;
+  }
+  // Ways in: from the room furthest out in each of six directions, straight out to the edge
+  const doors = [];
+  for (let k = 0; k < 6; k++) {
+    const a = (k / 6) * Math.PI * 2 + rnd() * 0.5, dx = Math.cos(a), dz = Math.sin(a);
+    const [ri, rj] = rooms.reduce((b, p) => ((p[0] - half) * dx + (p[1] - half) * dz > (b[0] - half) * dx + (b[1] - half) * dz ? p : b));
+    const [si, sj] = Math.abs(dx) > Math.abs(dz) ? [Math.sign(dx), 0] : [0, Math.sign(dz)];
+    let i = ri, j = rj;
+    while (inside(i, j)) { cells[at(i, j)] = 2; i += si; j += sj; }
+    doors.push([i - si, j - sj]);
+  }
+  // The treasure: in the room furthest (walking) from every way in
+  const dist = new Int32Array(N * N).fill(-1), q = [];
+  for (const d of doors) { dist[at(...d)] = 0; q.push(d); }
+  for (let h = 0; h < q.length; h++) {
+    const [i, j] = q[h];
+    for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const p = i + a, s = j + b;
+      if (p < 0 || s < 0 || p >= N || s >= N || cells[at(p, s)] !== 2 || dist[at(p, s)] >= 0) continue;
+      dist[at(p, s)] = dist[at(i, j)] + 1; q.push([p, s]);
+    }
+  }
+  const deep = rooms.reduce((b, p) => (dist[at(...p)] > dist[at(...b)] ? p : b));
+  return { id, name, x: cx, z: cz, r, N, B, x0, z0, cells, edge, treasure: { x: x0 + deep[0] * B, z: z0 + deep[1] * B } };
+});
+// A maze forest's block at a point: { maze, path } (path false = a wall of trees), or null
+export function mazeAt(x, z) {
+  for (const m of MAZES) {
+    if (Math.abs(x - m.x) > m.r * 1.2 || Math.abs(z - m.z) > m.r * 1.2) continue;
+    const i = Math.round((x - m.x0) / m.B), j = Math.round((z - m.z0) / m.B);
+    if (i < 0 || j < 0 || i >= m.N || j >= m.N) continue;
+    const c = m.cells[i * m.N + j];
+    if (c) return { maze: m, path: c === 2 };
+  }
+  return null;
+}
+// The bridge (on river rv) under a point, or null
+const bridgeAt = (rv, x, z) => rv.bridges.find((b) => {
+  const dx = x - b.x, dz = z - b.z;
+  return Math.abs(dx * b.tx + dz * b.tz) < b.w / 2 && Math.abs(dx * -b.tz + dz * b.tx) < b.len / 2;
+}) || null;
 export const CAMP_IDS = ISLANDS.filter((i) => i.camp).map((i) => i.id);
 // To beat a camp's army you must go down into the dungeon under it and take
 // what they're guarding (game/dungeon.js LEVELS). Its door is on the camp's
 // south side. Killing the soldiers isn't enough: they keep coming back.
-export const CAMP_DUNGEONS = { redpoint: 'ice', ironcliff: 'lava', redbase: 'maze' };
+export const CAMP_DUNGEONS = Object.fromEntries(CAMP_IDS.map((id, i) => [id, ['ice', 'lava', 'maze', 'crypt'][i % 4]]));
 export const campDoor = (id) => { const is = ISLANDS.find((i) => i.id === id); return { x: is.x, z: is.z + is.r * 0.45 }; };
 
 // Your home: a little house on Home Field. You start inside; walk out the door
@@ -124,6 +344,10 @@ const CHESTS = [
   { x: -122, z: -1122, gear: 'crossbow' },  // The Front Line
   { x: 800, z: -358, gear: 'hammer' },      // Champion Park
   { x: 2, z: 18, gear: 'arrows' },          // just outside your home
+  // Treasure in each Wildwood's clearing (helicopter only) and on the offshore islands
+  ...WILDWOODS.map((f) => ({ x: f.x + 3, z: f.z + 4, gold: 80 })),
+  ...MAZES.map((m) => ({ x: m.treasure.x, z: m.treasure.z, gold: 100 })),
+  ...ISLANDS.filter((i) => i.offshore).map((i) => ({ x: i.x + 4, z: i.z + i.r * 0.35, gold: 50 })),
 ];
 
 // Monsters and soldiers that live in each area (they come back a while
@@ -136,10 +360,10 @@ const NESTS = [
   { island: 'arena', kinds: ['zombie', 'zombie', 'soldier'] },
   { island: 'airbase', kinds: ['soldier', 'soldier', 'spider'] },
   { island: 'turtle', kinds: ['skeleton', 'zombie'] },
-  // Red Army camps (they stay free once you've beaten everyone there)
-  { island: 'redpoint', kinds: ['soldier', 'soldier', 'soldier', 'soldier', 'soldier', 'duelist'], camp: true },
-  { island: 'ironcliff', kinds: ['soldier', 'soldier', 'soldier', 'soldier', 'soldier', 'soldier', 'duelist'], camp: true },
-  { island: 'redbase', kinds: ['soldier', 'soldier', 'soldier', 'soldier', 'soldier', 'soldier', 'soldier', 'duelist', 'duelist'], camp: true },
+  { island: 'cove', kinds: ['skeleton', 'skeleton', 'skeleton', 'duelist'] },
+  { island: 'wreck', kinds: ['zombie', 'zombie', 'zombie', 'skeleton'] },
+  // Red Army camp guards (they stay gone once the camp is freed)
+  ...CAMP_SPOTS.map(([id], i) => ({ island: id, kinds: ['soldier', 'soldier', 'soldier', 'soldier', ...(i % 2 ? ['duelist'] : ['soldier'])], camp: true })),
 ];
 
 // Monster stats come from the Dungeon game; soldiers are new here.
@@ -171,14 +395,14 @@ export const QUESTS = [
     ask: 'I dropped my Lucky Lantern on Bone Beach, the island in Big Lake far to the west. Can you fly there and find it?', done: 'My lantern! Here, take this gold, and a little extra courage.', reward: { gold: 40, maxHp: 20 } },
   { id: 'sea1', town: 'seaside', giver: 'Captain Finn', type: 'duel', foe: 'Blackblade',
     ask: 'A bandit called Blackblade won\'t let anyone near our docks. Beat him in a sword fight!', done: 'Blackblade is beaten! Take my bow. You\'ll need it.', reward: { gear: 'bow', gold: 30 } },
-  { id: 'sea2', town: 'seaside', type: 'liberate', camp: 'redpoint',
-    ask: 'The Red Army camp at Red Point, out west by the coast, sinks our fishing boats. Free it!', done: 'Our boats are safe again! Thank you, hero.', reward: { gold: 60, maxHp: 30 } },
+  { id: 'sea2', town: 'seaside', type: 'liberate', camp: 'muddy',
+    ask: 'The Red Army camp behind Muddy Fields, east of here, keeps raiding our boats. Go down into its dungeon and free it!', done: 'Our boats are safe again! Thank you, hero.', reward: { gold: 60, maxHp: 30 } },
   { id: 'high1', town: 'highfield', giver: 'General Ada', type: 'raid', count: 6,
     ask: 'The Red Army is attacking Highfield! Help us hold the town!', done: 'We held the town! Take this axe, soldier.', reward: { gear: 'axe', gold: 40 } },
-  { id: 'high2', town: 'highfield', type: 'liberate', camp: 'ironcliff',
-    ask: 'Their big guns are at Iron Cliff, far to the east. Free that camp and this rifle is yours.', done: 'Iron Cliff is ours! Here\'s the rifle. You\'ve earned it.', reward: { gear: 'rifle', gold: 60 } },
-  { id: 'high3', town: 'highfield', type: 'liberate', camp: 'redbase',
-    ask: 'Only the Red Army Base in the far south is left. Take it and the war is over!', done: 'The war is over! The whole world thanks you, hero!', reward: { gold: 150 } },
+  { id: 'high2', town: 'highfield', type: 'liberate', camp: 'windmill',
+    ask: 'Their big guns are at the camp behind Windmill Ridge, south of here. Free that camp and this rifle is yours.', done: 'Windmill Ridge is ours! Here\'s the rifle. You\'ve earned it.', reward: { gear: 'rifle', gold: 60 } },
+  { id: 'high3', town: 'highfield', type: 'liberate', camp: 'shore',
+    ask: 'Their biggest camp is behind the Lakeshore Line, far to the south. Every camp has a dungeon under it: free them all and the war is over!', done: 'The war is over! The whole world thanks you, hero!', reward: { gold: 150 } },
 ];
 // What townspeople say when you talk to them
 const CHATTER = [
@@ -191,6 +415,10 @@ const CHATTER = [
   'Hold A to keep swinging. Roll with B to dodge!',
   'The champion at Champion Park has never lost a boxing match.',
   'Bone Beach is an island in Big Lake. You can\'t walk there!',
+  'Nobody can walk into the Wildwoods, the trees are too thick. Only a helicopter can drop into the clearings. They say there\'s treasure there!',
+  'Rivers are too deep to wade. Look for a bridge!',
+  'I got lost in The Tangle for two whole days! There\'s treasure in the middle of every maze forest, if you can find it.',
+  'Far out past the coast there are islands. Pirates used to hide their gold on them.',
 ];
 const CHALLENGERS = ['Sir Rusty', 'Iron Kate', 'Slick Vito', 'Mad Maxine', 'Old Tom', 'Duke Dagger', 'Red Rosa', 'Grim Gus'];
 const VILLAGER_NAMES = ['Ana', 'Bo', 'Cy', 'Dot', 'Eli', 'Fay', 'Gil', 'Hal', 'Ivy', 'Jo', 'Kit', 'Lu', 'Max', 'Nia', 'Oz'];
@@ -202,6 +430,9 @@ export const MELEE = {
 export const GEAR = { ...MELEE, ...RANGED };
 
 const HERO_SPEED = 5.2, HERO_R = 0.38, HERO_HP = 100;
+// First person: how fast the right stick / arrow keys turn (radians a second)
+// and look up and down, and how far a pixel of mouse movement turns.
+const LOOK_YAW = 2.8, LOOK_PITCH = 1.7, MOUSE_LOOK = 0.0024, PITCH_MAX = 1.25;
 const ROLL_TIME = 0.35, ROLL_SPEED = 11, ROLL_CD = 0.8;
 const REGEN_DELAY = 5, REGEN = 5;          // health back per second when out of a fight
 const RESPAWN_TIME = 3, MOB_RESPAWN = 45;
@@ -231,16 +462,27 @@ const USE_R = 3.2;                          // how close to a door or the jet to
 //         straight up and down, and it lands straight down on any flat ground.
 //   heli: a Helicopter: flies like the quadcopter (hover), but faster.
 //   car: drives on land only: stick up to go, down to brake / reverse.
-export const CRAFT_IDS = ['jet', 'quad', 'rocket', 'heli', 'car'];
+//   digger: an Excavator: drives like a slow car on tracks; A swings its arm
+//           and scoops a hole down into your tunnels (game/tunnels.js scoop).
+//   mech: a Battle Mech: a giant robot you ride in. It walks on two legs
+//         (turns on the spot, climbs hills and walks through forests), fires
+//         cannons from both arms (A), heavy weapons (X), and RS / U fires its
+//         jump jets: it leaps up and slams down, flattening anything near
+//         where it lands (mechWalk).
+export const CRAFT_IDS = ['jet', 'quad', 'rocket', 'heli', 'car', 'digger', 'mech'];
 export const CRAFT = {
   jet: { label: 'Fighter Jet', cruise: 38, boost: 62, turn: 1.3, pitch: 1.1, bank: 0.85, gear: 1.0 },
   quad: { label: 'Quadcopter', cruise: 24, boost: 40, turn: 2.6, pitch: 2.2, bank: 0.35, gear: 0.75, hover: true, climb: 18 },
   rocket: { label: 'Rocket', cruise: 56, boost: 90, turn: 0.85, pitch: 0.8, bank: 0.5, gear: 1.0 },
   heli: { label: 'Helicopter', cruise: 34, boost: 52, turn: 2.0, pitch: 1.8, bank: 0.45, gear: 1.15, hover: true, climb: 16 },
   car: { label: 'Car', cruise: 18, boost: 30, turn: 2.2, gear: 0.55, ground: true },
+  digger: { label: 'Excavator', cruise: 7, boost: 11, turn: 1.3, gear: 0.5, ground: true, digger: true },
+  mech: { label: 'Battle Mech', cruise: 8, boost: 14, turn: 1.7, gear: 2.7, ground: true, mech: true },
 };
+// The mech's jump jets: how hard it leaps, the slam where it lands, and the wait between jumps
+const MECH_JUMP = 15, MECH_SLAM_R = 8, MECH_SLAM_DMG = 75, MECH_JUMP_CD = 2.5;
 // What "get in" says for each kind
-const BOARD_VERB = { jet: 'Fly the jet', quad: 'Fly the quadcopter', rocket: 'Fly the rocket', heli: 'Fly the helicopter', car: 'Drive the car' };
+const BOARD_VERB = { jet: 'Fly the jet', quad: 'Fly the quadcopter', rocket: 'Fly the rocket', heli: 'Fly the helicopter', car: 'Drive the car', digger: 'Drive the excavator', mech: 'Climb into the mech' };
 const ROCKET_DECK_HEIGHT = 2.2, ROCKET_ROOM_X = 1.75, ROCKET_ROOM_Z = 2.35;
 const FLOOR = 8, CEILING = 160;
 const SPOOL_UP = 0.6, SPOOL_DOWN = 1.6, GRAVITY = 9.8, LAND_MAX_SINK = 11;
@@ -250,6 +492,24 @@ const BULLET_SPEED = 160, GUN_CD = 0.09;
 const BOMBS = 8, BOMB_CD = 0.6, BOMB_G = 22, BOMB_R = 7, BOMB_DMG = 90;
 const MISSILE_SPEED = 78, MISSILE_TURN = 1.9, MISSILE_LIFE = 6, MISSILE_CD = 5, MISSILE_DMG = 34;
 const SNIPE_CD = 0.9, SNIPE_DMG = 90, SNIPE_RANGE = 420;
+// Heavy weapons (artillery): View / C picks one, X fires it. ammo: how many
+// it carries (reloads on the ground, every `reload` s); cd: time between
+// shots; air: only from the air (dropped); r / dmg: the blast.
+//   bomb:    the plain bomb, dropped straight down
+//   rockets: a pod of unguided rockets, a salvo of 4 straight ahead
+//   cannon:  an artillery shell on a long arc: huge blast, far away
+//   cluster: a bomb that bursts open and rains bomblets over a wide area
+//   mortar:  fires 3 shells high up that come down around where you aim
+export const ARTY = {
+  bomb:    { name: 'Bombs', icon: '💣', ammo: BOMBS, cd: BOMB_CD, reload: 1.2, air: true, r: BOMB_R, dmg: BOMB_DMG },
+  rockets: { name: 'Rocket Pods', icon: '🎆', ammo: 24, cd: 0.7, reload: 0.4, r: 4.5, dmg: 55, salvo: 4, speed: 95 },
+  cannon:  { name: 'Artillery Cannon', icon: '💥', ammo: 6, cd: 1.6, reload: 2, r: 10, dmg: 160, speed: 85, lift: 0.22 },
+  cluster: { name: 'Cluster Bombs', icon: '☄️', ammo: 3, cd: 1.5, reload: 3, air: true, r: 4, dmg: 60, bits: 12 },
+  mortar:  { name: 'Mortar', icon: '🎯', ammo: 9, cd: 2.2, reload: 1.5, r: 6, dmg: 90, salvo: 3, range: 70 },
+};
+export const ARTY_IDS = Object.keys(ARTY);
+// What a vehicle can fire: ground vehicles can't drop bombs
+export const artyFor = (craft) => ARTY_IDS.filter((k) => !(ARTY[k].air && CRAFT[craft] && CRAFT[craft].ground));
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -263,20 +523,56 @@ function seeded(seed) {
   return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 
-function onRunway(rw, x, z, pad = 0) {
+export function onRunway(rw, x, z, pad = 0) {
   const dx = x - rw.x, dz = z - rw.z;
   const along = dx * Math.sin(rw.yaw) + dz * Math.cos(rw.yaw), across = dx * Math.cos(rw.yaw) - dz * Math.sin(rw.yaw);
   return Math.abs(along) < rw.len / 2 + pad && Math.abs(across) < rw.w / 2 + pad;
 }
 
-// The coast wobbles a little so the continent isn't a perfect circle.
-export const coastR = (x, z) => CONTINENT_R + Math.sin(Math.atan2(z, x) * 5) * 60 + Math.sin(Math.atan2(z, x) * 11 + 1) * 25;
 const inLake = (x, z) => LAKES.some((l) => Math.hypot(x - l.x, z - l.z) < l.r);
 const areaAt = (x, z) => ISLANDS.find((is) => Math.abs(x - is.x) < is.r && Math.abs(z - is.z) < is.r && Math.hypot(x - is.x, z - is.z) < is.r) || null;
 
-// What's under a point: { h, kind: 'sea' | 'land' | 'hill', island: the named
-// area you're in (or null out in the countryside) }. Lakes count as 'sea'.
+// What's under a point: { h, kind: 'sea' | 'land' | 'hill' | 'forest', island:
+// the named area you're in (or null out in the countryside) }. Lakes and
+// rivers count as 'sea' (with `river` set); a bridge is 'land' with `bridge`.
+// 'forest' is a Wildwood's treetops (h is the top); its clearing is 'land'
+// with `clearing: true`. Both carry `forest`.
+// Rooftops you can land on (city buildings in peacetime, game/citizen.js sets
+// `at`). Returns { h, kind: 'roof', island, tower } over a building, or null.
+export const ROOFS = { at: null };
+// Open pits the excavator dug (game/tunnels.js): the ground is lower there
+export const PITS = { at: null };
+
+// Craters the Sundial blew (game: startDoom). Inside, the ground drops away
+// into a bowl CRATER_D deep, steep at the edge; just outside is a raised rim
+// of thrown-up earth. Everything that stood inside is gone (render/world.js
+// makes it vanish; blocked() lets you through). Saved with the game; /rebuild
+// (worldcmd.js) fills them in again.
+export const CRATER_R = 1000, CRATER_D = 100, CRATER_RIM = 1.1, CRATER_LIP = 8;
+export const CRATERS = { list: [] };   // { x, z, r, d, fills: [[x, z, r], ...] } (fills: patches /sphere filled back in)
+export const FILLS_MAX = 16;          // filled-in patches, all craters together (render/world.js has room for this many)
+const inFill = (c, x, z) => !!c.fills && c.fills.some((f) => (x - f[0]) ** 2 + (z - f[1]) ** 2 < f[2] * f[2]);
+// How far the ground is below normal at (x, z): + down in a crater, - up on its rim
+export function craterDepth(x, z) {
+  let best = 0;
+  for (const c of CRATERS.list) {
+    const dx = x - c.x, dz = z - c.z, R = c.r * CRATER_RIM;
+    if (Math.abs(dx) > R || Math.abs(dz) > R || inFill(c, x, z)) continue;
+    const d = Math.hypot(dx, dz);
+    if (d < c.r) { const k = (d / c.r) ** 2; best = Math.max(best, c.d * Math.sqrt(1 - k * k)); }
+    else if (d < R && best <= 0) best = Math.min(best, -CRATER_LIP * (1 - Math.abs(d - c.r * 1.04) / (c.r * 0.08)) ** 2);
+  }
+  return best;
+}
+
 export function groundAt(x, z) {
+  if (CRATERS.list.length) {
+    const cd = craterDepth(x, z);
+    if (cd > 0.2) { const p = PITS.at && PITS.at(x, z); return { h: Math.min(LAND_Y - cd, p ? p.h : LAND_Y), kind: 'land', island: null, crater: true }; }
+    if (cd < 0) return { h: LAND_Y - cd, kind: 'land', island: areaAt(x, z), rim: true };
+  }
+  if (ROOFS.at) { const r = ROOFS.at(x, z); if (r) return r; }
+  if (PITS.at) { const p = PITS.at(x, z); if (p) return p; }
   const is = areaAt(x, z);
   if (is) {
     for (const h of is.hills) {
@@ -286,6 +582,15 @@ export function groundAt(x, z) {
     if (is.island) return { h: LAND_Y, kind: 'land', island: is };
   }
   if (Math.hypot(x, z) > coastR(x, z) || inLake(x, z)) return { h: 0, kind: 'sea', island: null };
+  const rv = riverAt(x, z);
+  if (rv) {
+    const b = bridgeAt(rv, x, z);
+    return b ? { h: LAND_Y, kind: 'land', island: is, bridge: b, river: rv } : { h: 0, kind: 'sea', island: null, river: rv };
+  }
+  const mz = mazeAt(x, z);
+  if (mz) return mz.path ? { h: LAND_Y, kind: 'land', island: is, maze: mz.maze } : { h: LAND_Y + CANOPY, kind: 'forest', island: null, maze: mz.maze };
+  const f = wildwoodAt(x, z);
+  if (f) return Math.hypot(x - f.x, z - f.z) < f.clearing ? { h: LAND_Y, kind: 'land', island: is, forest: f, clearing: true } : { h: LAND_Y + CANOPY, kind: 'forest', island: null, forest: f };
   return { h: LAND_Y, kind: 'land', island: is };
 }
 
@@ -295,12 +600,14 @@ export const TREES = (() => {
   const rnd = seeded(99), list = [];
   const ok = (x, z) => {
     if (groundAt(x, z).kind !== 'land') return false;
-    if (Math.hypot(x, z) > coastR(x, z) - 20) return false;
+    if (Math.hypot(x, z) > coastR(x, z) - 20 && !(areaAt(x, z) || {}).offshore) return false;
     if (LAKES.some((l) => Math.hypot(x - l.x, z - l.z) < l.r + 6)) return false;
+    if (riverAt(x, z, 4) || wildwoodAt(x, z) || mazeAt(x, z)) return false;
     for (const is of ISLANDS) {
       const d = Math.hypot(x - is.x, z - is.z);
       if (is.runway && onRunway(is.runway, x, z, 10)) return false;
       if ((is.town || is.camp) && d < is.r * 0.85) return false;
+      if (is.mine && d < is.r) return false;
       if (is.hills.some((h) => Math.hypot(h.x - x, h.z - z) < h.r + 1)) return false;
     }
     if (LANDMARKS.some((l) => Math.hypot(l.x - x, l.z - z) < l.solid + 8)) return false;
@@ -327,7 +634,26 @@ export const TREES = (() => {
   for (const is of ISLANDS) {
     for (let i = 0; i < is.r * 0.25; i++) {
       const a = rnd() * Math.PI * 2, d = is.r * (0.55 + rnd() * 0.4), x = is.x + Math.cos(a) * d, z = is.z + Math.sin(a) * d;
-      if (ok(x, z) && groundAt(x, z).island === is) list.push({ x, z, r: 0.6, h: 3 + rnd() * 2.5, kind: rnd() < 0.3 ? 'pine' : 'oak' });
+      if (ok(x, z) && groundAt(x, z).island === is) list.push({ x, z, r: 0.6, h: 3 + rnd() * 2.5, kind: is.offshore && rnd() < 0.5 ? 'pine' : rnd() < 0.3 ? 'pine' : 'oak' });
+    }
+  }
+  // The Wildwoods: big trees packed tight. (`wild`: not walls of their own,
+  // the whole forest is closed; they never die in the war.)
+  for (const f of WILDWOODS) {
+    for (let gx = -f.r * 1.3; gx <= f.r * 1.3; gx += 6) {
+      for (let gz = -f.r * 1.3; gz <= f.r * 1.3; gz += 6) {
+        const x = f.x + gx + (rnd() - 0.5) * 4, z = f.z + gz + (rnd() - 0.5) * 4, d = Math.hypot(x - f.x, z - f.z);
+        if (d < f.clearing + 3 || d > wildwoodEdge(f, x, z) - 1.5 || groundAt(x, z).kind !== 'forest') continue;
+        list.push({ x, z, r: 0.6, h: 7 + rnd() * 4, s: 1.4 + rnd() * 0.5, kind: rnd() < 0.5 ? 'pine' : 'oak', wild: true });
+      }
+    }
+  }
+  // The maze forests: one big tree in every wall block
+  for (const m of MAZES) {
+    for (let i = 0; i < m.N; i++) for (let j = 0; j < m.N; j++) {
+      if (m.cells[i * m.N + j] !== 1) continue;
+      const x = m.x0 + i * m.B + (rnd() - 0.5) * 3, z = m.z0 + j * m.B + (rnd() - 0.5) * 3;
+      list.push({ x, z, r: 0.6, h: 7 + rnd() * 4, s: 1.5 + rnd() * 0.5, kind: rnd() < 0.5 ? 'pine' : 'oak', wild: true });
     }
   }
   return list;
@@ -336,10 +662,13 @@ export const TREES = (() => {
 export class World {
   // players: 1, or 2 (split screen: each hero has their own controls and jet).
   // crafts: what each player starts with, 'jet' or 'quad'.
-  constructor({ input = null, mouse = null, demo = false, players = 1, crafts = ['jet', 'jet'] } = {}) {
+  constructor({ input = null, demo = false, players = 1, crafts = ['jet', 'jet'] } = {}) {
+    // A new game starts at war: undo the last game's peacetime (game/citizen.js
+    // turns some camps into cities by renaming them in the shared ISLANDS list).
+    for (const is of ISLANDS) if (is.city) { is.name = is.oldName || is.name; is.town = false; is.city = false; }
+    ROOFS.at = null;
     this.crafts = crafts.map((c) => (CRAFT[c] ? c : 'jet'));
     this.input = input;
-    this.mouse = mouse;
     this.demo = demo;
     this.listeners = [];
     this.time = 0;
@@ -352,6 +681,9 @@ export class World {
     this.shots = [];
     this.bullets = [];
     this.bombs = [];
+    this.sundials = [];     // sundial time bombs (/bomb in worldcmd.js; updateSundials)
+    this.doom = null;       // the Sundial's shockwave going round the world (updateDoom)
+    if (!demo) CRATERS.list = [];   // a new world: no craters (save.js puts saved ones back)
     this.missiles = [];
     this.war = null;        // the war zones (game/warzones.js), added by whoever starts the game
     this.citizen = null;    // peacetime businesses and jobs (game/citizen.js), added the same way
@@ -360,18 +692,26 @@ export class World {
     this.chests = CHESTS.map((c) => ({ ...c, id: this.nextId++, open: false }));
     // Walls you can't walk through: trees, landmarks, hills
     this.solids = [
-      ...TREES.map((t) => ({ x: t.x, z: t.z, r: t.r })),
+      ...TREES.filter((t) => !t.wild).map((t) => ({ x: t.x, z: t.z, r: t.r })),
       ...LANDMARKS.map((l) => ({ x: l.x, z: l.z, r: l.solid })),
       ...ISLANDS.flatMap((is) => is.hills.map((h) => ({ x: h.x, z: h.z, r: h.r * 0.92 }))),
       ...HOUSES.map((h) => ({ x: h.x, z: h.z, r: 2.7 })),
       ...WELLS.map((w) => ({ x: w.x, z: w.z, r: 1.3 })),
       ...HOME_WALLS.map((b) => ({ ...b, box: true, r: Math.hypot(b.w, b.d) / 2 })),
     ];
+    // Your land around your home: what you build and the animals you buy (game/ranch.js)
+    this.ranch = new Ranch(this);
+    this.boats = new Boats(this);   // boats you bought (game/boats.js)
+    // Mines: ore rocks to break (game/mine.js)
+    this.mines = new Mines(this);
+    // Tunnels you dig with the shovel (game/tunnels.js)
+    this.tunnels = new Tunnels(this);
     // The war: which camps are free, the quests, and the people in the towns
     this.liberated = {};
     this.quests = QUESTS.map((q) => ({ ...q, status: 'available' }));
     this.npcs = [];
     this.buildTownsfolk();
+    this.heist = new Heist(this);   // grocery stores and banks in town (game/heist.js)
     this.challengeT = rand(60, 90);
     this.challengesWon = 0;
     this.warWon = false;
@@ -391,8 +731,8 @@ export class World {
         hp: HERO_HP, maxHp: HERO_HP, alive: true, deadT: 0,
         melee: 'fists', ranged: 'sniper', arrows: 0,
         attackCD: 0, swingT: 0, combo: 0, shootCD: 0, shootT: 0,
-        rollT: 0, rollCD: 0, rollDir: 0, hurtT: 0, safeT: 0, calmT: 99,
-        moving: false, walk: 0, kills: 0, dmgDealt: 0, inJet: false, inRocket: false, cameraMode: 'third', rocketDeck: 0, rocketX: 0, rocketZ: 0, use: null,
+        rollT: 0, rollCD: 0, rollDir: 0, hurtT: 0, safeT: 0, calmT: 99, hunger: HUNGER_MAX,
+        moving: false, walk: 0, kills: 0, dmgDealt: 0, inJet: false, inRocket: false, cameraMode: 'first', pitch: 0, aim: 0, rocketDeck: 0, rocketX: 0, rocketZ: 0, use: null,
       });
       this.jets.push(this.newJet(i));
     }
@@ -429,7 +769,7 @@ export class World {
   nearestHero(x, z) {
     let best = this.heroes[0], bd = Infinity;
     for (const h of this.heroes) {
-      if (!h.alive || h.inJet) continue;
+      if (!h.alive || h.inJet || h.under) continue;
       const d = Math.hypot(h.x - x, h.z - z);
       if (d < bd) { bd = d; best = h; }
     }
@@ -452,7 +792,7 @@ export class World {
 
   // Red Army planes shoot at vehicles: enough hits and you go down.
   damageJet(j, dmg, hero) {
-    if (!j.alive || j.landed) return;
+    if (!j.alive || j.landed || (hero && hero.god)) return;
     j.hp -= dmg;
     this.emit('jetHit', { hero, dmg });
     if (j.hp <= 0) { const keep = [this.hero, this.jet]; this.hero = hero; this.jet = j; this.crashJet('shot'); [this.hero, this.jet] = keep; }
@@ -487,11 +827,22 @@ export class World {
       state: 'idle', stateT: rand(0, 2), cd: rand(0.5, 1.5), hurtT: 0, vx: 0, vz: 0,
       walk: 0, moving: false, wanderT: rand(1, 4), wanderA: Math.random() * 6.28,
     };
+    if (CRATERS.list.length && craterDepth(x, z) > 0) { m.alive = false; m.gone = true; }   // nothing lives in a crater
     this.mobs.push(m);
     return m;
   }
 
+  // How far below normal the ground is where you stand: a pit the excavator
+  // dug, or a crater (negative up on a crater's rim)
+  dipAt(x, z) {
+    const p = this.tunnels.pitDepthAt(x, z);
+    if (!CRATERS.list.length) return p;
+    const c = craterDepth(x, z);
+    return p > 0 ? Math.max(p, c) : c;
+  }
+
   blocked(x, z, r) {
+    if (CRATERS.list.length && craterDepth(x, z) > 1) return false;   // nothing stands in a crater
     return this.solids.some((s) => (s.box ? Math.abs(x - s.x) < s.w / 2 + r && Math.abs(z - s.z) < s.d / 2 + r : Math.hypot(s.x - x, s.z - z) < s.r + r));
   }
 
@@ -506,6 +857,7 @@ export class World {
         this.npcs.push(this.newNpc(is.x + Math.cos(a) * d, is.z + Math.sin(a) * d, is.id, VILLAGER_NAMES[(k + i * 3) % VILLAGER_NAMES.length], false, k++));
       }
     }
+    setupTraders(this.npcs);   // everyone but the quest givers trades (game/trade.js)
   }
 
   newNpc(x, z, town, name, giver, k) {
@@ -520,6 +872,7 @@ export class World {
 
   updateNpcs(dt) {
     for (const n of this.npcs) {
+      if (n.heist) continue;   // shopkeepers, tellers and guards (game/heist.js)
       const h = this.nearestHero(n.x, n.z);
       n.wanderT -= dt;
       let move = 0, dir = n.wanderA;
@@ -546,6 +899,9 @@ export class World {
 
   talk(n) {
     if (n.biz && this.citizen) { this.citizen.talk(n); return; }   // a business owner (peacetime)
+    if (n.heist && this.heist) { this.heist.talk(n); return; }     // shopkeeper, bank teller or guard
+    // Townspeople trade: open the trade window (main.js pauses the world for it)
+    if (n.trade && !n.giver) { n.face = Math.atan2(this.hero.z - n.z, this.hero.x - n.x); this.emit('tradeOpen', { npc: n, hero: this.hero }); return; }
     const say = (text) => this.emit('talk', { name: n.name, text, giver: n.giver });
     if (!n.giver) {
       const town = ISLANDS.find((i) => i.id === n.town);
@@ -602,7 +958,7 @@ export class World {
     }
     const giver = this.npcs.find((n) => n.giver && n.town === q.town);
     this.emit('questDone', { quest: q, name: giver ? giver.name : '', text: q.done, reward: r });
-    if (q.id === 'high3' || CAMP_IDS.every((c) => this.liberated[c])) this.winWar();
+    if (CAMP_IDS.every((c) => this.liberated[c])) this.winWar();
   }
 
   winWar() {
@@ -641,16 +997,28 @@ export class World {
     }
   }
 
-  // Keep a walker on land and out of trees, hills and buildings.
+  // Keep a walker on land and out of trees, hills and buildings. A long move
+  // (a roll, a fast hero) goes in short steps so it can't jump into a wall.
   walkTo(e, nx, nz) {
+    const dx = nx - e.x, dz = nz - e.z, n = Math.ceil(Math.hypot(dx, dz) / 0.2);
+    if (n <= 1) { this.walkStep(e, nx, nz); return; }
+    for (let i = 0; i < n; i++) this.walkStep(e, e.x + dx / n, e.z + dz / n);
+  }
+  walkStep(e, nx, nz) {
     const ok = (x, z) => groundAt(x, z).kind === 'land';
     const ox = e.x, oz = e.z;
     if (ok(nx, nz)) { e.x = nx; e.z = nz; } else if (ok(nx, e.z)) e.x = nx; else if (ok(e.x, nz)) e.z = nz;
     for (const s of this.solids) {
       if (s.box) {
-        // A wall: push out along the shorter way
+        // A wall: push back out the side you came from (so a thin wall can't
+        // push you through to the far side), else the shorter way
         const px = s.w / 2 + e.r - Math.abs(e.x - s.x), pz = s.d / 2 + e.r - Math.abs(e.z - s.z);
-        if (px > 0 && pz > 0) { if (px < pz) e.x += Math.sign(e.x - s.x || 1) * px; else e.z += Math.sign(e.z - s.z || 1) * pz; }
+        if (px > 0 && pz > 0) {
+          const outX = Math.abs(ox - s.x) >= s.w / 2 + e.r - 0.01, outZ = Math.abs(oz - s.z) >= s.d / 2 + e.r - 0.01;
+          const alongX = outX !== outZ ? outX : px < pz;
+          if (alongX) e.x = s.x + Math.sign((outX ? ox : e.x) - s.x || 1) * (s.w / 2 + e.r);
+          else e.z = s.z + Math.sign((outZ ? oz : e.z) - s.z || 1) * (s.d / 2 + e.r);
+        }
         continue;
       }
       if (Math.abs(s.x - e.x) > s.r + e.r || Math.abs(s.z - e.z) > s.r + e.r) continue;
@@ -665,14 +1033,18 @@ export class World {
     if (dt <= 0) return;
     dt = Math.min(dt, 0.05);
     this.time += dt;
+    if (this.testMode) this.topUp();
     // Each player in turn, with this.hero / this.jet pointing at theirs
     this.heroes.forEach((hero, i) => {
       this.hero = hero;
       this.jet = this.jets[i];
       const s = this.demo ? {} : this.controls(hero);
-      if (s.camToggle) hero.cameraMode = hero.cameraMode === 'first' ? 'third' : 'first';
-      if (hero.inRocket) this.updateRocketInterior(s, dt);
+      if (!this.demo) updateHunger(this, hero, s, dt);   // the food meter (game/hunger.js)
+      if (hero.inBuilding && this.citizen) this.citizen.updateInterior(hero, s, dt);   // inside a city building (game/citizen.js)
+      else if (hero.under) this.tunnels.updateUnder(hero, s, dt);   // in your tunnels (game/tunnels.js)
+      else if (hero.inRocket) this.updateRocketInterior(s, dt);
       else if (hero.inJet) this.flyJet(s, dt);
+      else if (hero.inBoat) this.boats.sail(hero, s, dt);
       else this.updateHero(s, dt);
       if (!hero.inJet && !hero.inRocket && this.jet.alive) this.parkedJet(dt);
       if (!this.jet.alive) {
@@ -688,24 +1060,64 @@ export class World {
     this.updateNests(dt);
     this.updateNpcs(dt);
     if (this.citizen) this.citizen.update(dt);   // peacetime: businesses and jobs (game/citizen.js)
+    if (this.heist) this.heist.update(dt);   // grocery stores and banks (game/heist.js)
     this.updateQuests();
     this.updateChallengers(dt);
     this.updateShots(dt);
     this.updateBullets(dt);
     this.updateItems(dt);
     this.updateBombs(dt);
+    this.updateSundials(dt);
+    this.updateDoom(dt);
     this.updateMissiles(dt);
     if (this.war) this.war.update(dt);
+    this.ranch.update(dt);
+    this.mines.update(dt);
+  }
+
+  // First person: the right stick, arrow keys or mouse turn you and tilt your
+  // view up and down. (2-player keyboard halves have no spare keys: their
+  // left / right keys turn instead, like a tank.)
+  lookAround(h, s, dt) {
+    let lx = s.lookX || 0;
+    if (s.tank) lx += s.moveX || 0;
+    h.face = wrap(h.face + lx * LOOK_YAW * dt + (s.mouseDX || 0) * MOUSE_LOOK);
+    h.pitch = clamp((h.pitch || 0) + (s.lookY || 0) * LOOK_PITCH * dt - (s.mouseDY || 0) * MOUSE_LOOK, -PITCH_MAX, PITCH_MAX);
+  }
+
+  // The left stick / WASD walk relative to where you're looking: up is
+  // forward, sideways strafes. Returns a world-space { x, z } (length <= 1).
+  walkDir(h, s) {
+    const fwd = s.moveY || 0, side = s.tank ? 0 : (s.moveX || 0);
+    const c = Math.cos(h.face), sn = Math.sin(h.face);
+    let x = c * fwd - sn * side, z = sn * fwd + c * side;
+    const m = Math.hypot(x, z);
+    if (m > 1) { x /= m; z /= m; }
+    return { x, z };
+  }
+
+  // Test mode (main.js, only on the computer the game runs on): never run out
+  // of anything. Gold, arrows and ammo, health, bombs and missiles, boost,
+  // and the jet's armor are all kept full.
+  topUp() {
+    this.gold = Math.max(this.gold, 99999);
+    for (const h of this.heroes) {
+      h.arrows = Math.max(h.arrows, 999);
+      if (h.alive) { h.hp = h.maxHp; h.hunger = HUNGER_MAX; h.safeT = Math.max(h.safeT, 0.2); }   // nothing can hurt you (or make you hungry)
+    }
+    for (const j of this.jets) {
+      if (!j || !j.alive) continue;
+      j.bombs = Math.max(j.bombs ?? 0, 8);
+      if (j.ammo) for (const k of ARTY_IDS) j.ammo[k] = Math.max(j.ammo[k] ?? 0, ARTY[k].ammo);
+      j.missileCD = Math.min(j.missileCD, 0.3);
+      j.boost = 1;
+      j.hp = 100;
+    }
   }
 
   controls(h) {
     if (!this.input) return {};
-    const state = h.slot == null ? this.input.state : this.input.players[h.slot] || {};
-    if (!this.mouse || h.index !== 0 || !this.mouse.locked) return state;
-    const mouseDX = this.mouse.dx;
-    const mouseDY = this.mouse.dy;
-    this.mouse.dx = this.mouse.dy = 0;
-    return { ...state, mouseLook: true, mouseDX, mouseDY };
+    return h.slot == null ? this.input.state : this.input.players[h.slot] || {};
   }
 
   // ---------------------------------------------------------------- on foot
@@ -719,12 +1131,12 @@ export class World {
       return;
     }
     h.calmT += dt;
-    if (h.calmT > REGEN_DELAY && h.hp < h.maxHp) h.hp = Math.min(h.maxHp, h.hp + REGEN * dt);
+    if (h.calmT > REGEN_DELAY && h.hp < h.maxHp) h.hp = Math.min(h.maxHp, h.hp + REGEN * regenMul(this, h) * dt);   // not when you're hungry
     // Up a sniper tower: the scope is open, the stick aims, A shoots, Y / B climbs down
     if (h.tower) {
       h.snipeCD = (h.snipeCD || 0) - dt;
-      h.scope.yaw = wrap(h.scope.yaw - (s.moveX || 0) * 0.8 * dt - (s.mouseDX || 0) * 0.0025);
-      h.scope.pitch = clamp(h.scope.pitch + (s.moveY || 0) * 0.6 * dt - (s.mouseDY || 0) * 0.0025, -1.2, 0.3);
+      h.scope.yaw = wrap(h.scope.yaw - ((s.moveX || 0) + (s.lookX || 0)) * 0.8 * dt - (s.mouseDX || 0) * MOUSE_LOOK * 0.3);
+      h.scope.pitch = clamp(h.scope.pitch + ((s.moveY || 0) + (s.lookY || 0)) * 0.6 * dt - (s.mouseDY || 0) * MOUSE_LOOK * 0.3, -1.2, 0.3);
       h.moving = false;
       if ((s.jab || s.fireHeld) && h.snipeCD <= 0) {
         h.snipeCD = SNIPE_CD;
@@ -734,26 +1146,27 @@ export class World {
       if (s.upper || s.cross) this.climbDown(h);
       return;
     }
+    // Riding the deep drill's lift (game/ranch.js bigdrill)
+    if (h.lift) { this.updateLift(h, s, dt); return; }
+    // Down into (and back up out of) a pit the excavator dug
+    if (!h.under && !h.inRocket && !h.inBoat) { const e = h.elev || 0; h.elev = e + (-this.dipAt(h.x, h.z) - e) * Math.min(1, 10 * dt); }
     h.attackCD -= dt; h.shootCD -= dt; h.rollCD -= dt;
     h.swingT = Math.max(0, h.swingT - dt);
     h.shootT = Math.max(0, h.shootT - dt);
 
-    if (s.mouseLook) {
-      h.face = wrap(h.face + (s.mouseDX || 0) * 0.0025);
-      h.lookPitch = clamp((h.lookPitch || 0) - (s.mouseDY || 0) * 0.0025, -1.2, 0.65);
-    }
-    const forwardX = Math.cos(h.face), forwardZ = Math.sin(h.face);
-    let mx = forwardX * (s.moveY || 0) - forwardZ * (s.moveX || 0);
-    let mz = forwardZ * (s.moveY || 0) + forwardX * (s.moveX || 0);
+    this.lookAround(h, s, dt);
+    const wd = this.walkDir(h, s);
+    let mx = wd.x, mz = wd.z;
     const mag = Math.hypot(mx, mz);
-    if (mag > 0.15 && !s.mouseLook) h.face = Math.atan2(mz, mx);
-    if (s.cross && h.rollCD <= 0 && h.rollT <= 0) {
+    // Building on your land: A places, B stops (instead of attacking and rolling)
+    const building = this.ranch.handle(h, s);
+    if (!building && s.cross && h.rollCD <= 0 && h.rollT <= 0) {
+      // Dodge roll the way you're walking (forward if you're standing still)
       h.rollT = ROLL_TIME; h.rollCD = ROLL_CD;
       h.rollDir = mag > 0.15 ? Math.atan2(mz, mx) : h.face;
-      h.face = h.rollDir;
       this.emit('roll', { hero: h });
     }
-    let speed = HERO_SPEED;
+    let speed = HERO_SPEED * (h.speedMul || 1) * (h.slowMul || 1);   // /speed (worldcmd.js); sneaking, heavy money bags (game/heist.js)
     if (h.swingT > 0) speed *= 0.5;
     if (h.rollT > 0) { h.rollT -= dt; mx = Math.cos(h.rollDir); mz = Math.sin(h.rollDir); speed = ROLL_SPEED; } else if (mag > 1) { mx /= mag; mz /= mag; }
     const ox = h.x, oz = h.z;
@@ -762,16 +1175,19 @@ export class World {
     h.moving = moved > 0.01;
     h.walk += moved * 2.2;
 
-    if (h.rollT <= 0) {
+    if (h.rollT <= 0 && !building) {
       if ((s.fireHeld || s.jab) && h.attackCD <= 0) this.swing(h);
-      if (s.hook && h.shootCD <= 0) this.shoot(h);
+      // X by a tunnel hole warps (game/tunnels.js) instead of shooting
+      if (s.hook && h.use && h.use.warp) this.tunnels.chooseWarp(h, h.use.warp.from);   // pick where to (worldui.js openWarp)
+      else if (s.hook && h.shootCD <= 0) this.shoot(h);
     }
 
     // What Y would do here: get in the jet, or enter a landmark
-    h.use = null;
+    // Lowest priority: the shovel by your door, and digging down (game/tunnels.js)
+    h.use = this.tunnels.surfaceUse(h);
     const j = this.jet;
     const verb = BOARD_VERB[j.craft] || 'Fly the jet';
-    if (j.alive && j.landed && Math.abs(j.speed) < 3 && Math.hypot(j.x - h.x, j.z - h.z) < USE_R + 1.5) {
+    if (j.alive && j.landed && !j.under && Math.abs(j.speed) < 3 && Math.hypot(j.x - h.x, j.z - h.z) < USE_R + 1.5) {
       const parkedRocket = j.craft === 'rocket' && Math.abs(j.speed) < 0.75;
       h.use = { kind: parkedRocket ? 'rocketInterior' : 'jet', x: j.x, z: j.z,
         label: parkedRocket ? 'Explore the two-deck rocket' : this.heroes.length > 1 ? `${verb} (${h.name})` : verb };
@@ -787,33 +1203,49 @@ export class World {
     }
     let nearest = null, nd = 2.6;
     for (const n of this.npcs) { const d = Math.hypot(n.x - h.x, n.z - h.z); if (d < nd) { nd = d; nearest = n; } }
-    if (nearest) h.use = { kind: 'talk', npc: nearest, x: nearest.x, z: nearest.z, label: `Talk to ${nearest.name}` };
+    if (nearest) h.use = { kind: 'talk', npc: nearest, x: nearest.x, z: nearest.z, label: nearest.trade && !nearest.giver ? `🤝 Trade with ${nearest.name}` : `Talk to ${nearest.name}` };
     // War-zone sniper towers
     if (this.war) {
       const t = this.war.towerNear(h.x, h.z);
       if (t) h.use = { kind: 'tower', tower: t, x: t.x, z: t.z, label: '🎯 Climb the sniper tower' };
     }
     // Your bed at home
-    if (Math.hypot(HOME_BED.x - h.x, HOME_BED.z - h.z) < 1.7) {
-      h.use = { kind: 'sleep', x: HOME_BED.x, z: HOME_BED.z, label: this.isNight || this.sunHeight < 0.12 ? '🛏️ Sleep until morning' : '🛏️ Rest in bed' };
+    // (or one you built: game/ranch.js)
+    const builtBed = this.ranch.things.find((t) => !t.under && t.type === 'bed' && Math.max(0, Math.abs(h.x - t.x) - t.w / 2) + Math.max(0, Math.abs(h.z - t.z) - t.d / 2) < 1.1);
+    if (Math.hypot(HOME_BED.x - h.x, HOME_BED.z - h.z) < 1.7 || builtBed) {
+      const b = builtBed || HOME_BED;
+      h.use = { kind: 'sleep', x: b.x, z: b.z, label: this.isNight || this.sunHeight < 0.12 ? '🛏️ Sleep until morning' : '🛏️ Rest in bed' };
     }
     // Peacetime shop counters (game/citizen.js)
     if (this.citizen) this.citizen.use(h);
+    const boat = this.boats.useNear(h);
+    if (boat) h.use = boat;
+    // The deep drill's lift: down the shaft it bored
+    const rig = this.ranch.things.find((t) => RANCH_BUILDS[t.type].deep && !t.under && (t.depth || 0) > 4 && Math.max(Math.abs(h.x - t.x), Math.abs(h.z - t.z)) < t.w / 2 + 1.4);
+    if (rig) h.use = { kind: 'lift', rig, x: rig.x, z: rig.z, label: `🛗 Ride the lift down the shaft (${Math.round(rig.depth)} m deep)` };
     // The dungeon under each Red Army camp
     for (const id of CAMP_IDS) {
       const d = campDoor(id);
       if (this.liberated[id] || Math.hypot(d.x - h.x, d.z - h.z) > USE_R) continue;
       h.use = { kind: 'campDungeon', camp: id, level: CAMP_DUNGEONS[id], x: d.x, z: d.z, label: '💀 Go down into the dungeon: take what this army guards to defeat it' };
     }
+    // Grocery shelves, the checkout, and money bags in a bank vault (game/heist.js)
+    const heistUse = this.heist && this.heist.use(h);
+    // (by your tunnel's hole in a vault: whichever is closer, the bag or the ladder)
+    if (heistUse && !(h.use && h.use.kind === 'tunnelDown' && Math.hypot(h.use.x - h.x, h.use.z - h.z) < Math.hypot(heistUse.x - h.x, heistUse.z - h.z))) h.use = heistUse;
     if (s.upper && h.use) {
       if (h.use.kind === 'sleep') this.sleep(h);
       else if (h.use.kind === 'citizen') this.citizen.act(h, h.use);
+      else if (h.use.kind === 'heist') this.heist.act(h, h.use);
       else if (h.use.kind === 'campDungeon') this.emit('mission', { kind: 'dungeon', level: h.use.level, camp: h.use.camp });
       else if (h.use.kind === 'tower') this.climbUp(h, h.use.tower);
+      else if (h.use.kind === 'lift') this.rideLift(h, h.use.rig);
       else if (h.use.kind === 'talk') this.talk(h.use.npc);
       else if (h.use.kind === 'rocketInterior') this.enterRocketInterior();
       else if (h.use.kind === 'jet') this.board();
+      else if (h.use.kind === 'boat') this.boats.board(h, h.use.boat);
       else if (h.use.kind === 'garage') this.swapCraft(gi);
+      else if (h.use.kind === 'digDown' || h.use.kind === 'tunnelDown') this.tunnels.act(h, h.use);
       else this.emit('mission', { kind: h.use.landmark.kind, landmark: h.use.landmark });
     }
 
@@ -821,8 +1253,9 @@ export class World {
     for (const c of this.chests) {
       if (c.open || Math.hypot(c.x - h.x, c.z - h.z) > 1.5) continue;
       c.open = true;
-      this.giveGear(h, c.gear);
-      this.emit('chest', { chest: c, hero: h, gear: c.gear });
+      if (c.gear) this.giveGear(h, c.gear);
+      if (c.gold) this.gold += c.gold;
+      this.emit('chest', { chest: c, hero: h, gear: c.gear, gold: c.gold });
     }
   }
 
@@ -833,7 +1266,8 @@ export class World {
 
   respawnHero() {
     const h = this.hero;
-    Object.assign(h, { tower: null, scope: null, elev: 0, x: SPAWN.x + h.index * 2, z: SPAWN.z + h.index, alive: true, hp: h.maxHp, deadT: 0, safeT: 2, rollT: 0, inJet: false, inRocket: false });
+    if (h.inBoat) h.inBoat.rider = null;
+    Object.assign(h, { under: false, inBoat: null, tower: null, lift: null, scope: null, placing: null, elev: 0, x: SPAWN.x + h.index * 2, z: SPAWN.z + h.index, alive: true, hp: h.maxHp, hunger: Math.max(h.hunger ?? HUNGER_MAX, 50), deadT: 0, safeT: 2, rollT: 0, inJet: false, inRocket: false });
     this.emit('respawn', { hero: h });
   }
 
@@ -847,7 +1281,8 @@ export class World {
       if (off > cone) continue;
       if (d + off * 3 < bd) { bd = d + off * 3; best = m; }
     }
-    if (best) h.face = Math.atan2(best.z - h.z, best.x - h.x);
+    // First person: the hit goes toward the target, but your view stays put
+    h.aim = best ? Math.atan2(best.z - h.z, best.x - h.x) : h.face;
     return best;
   }
 
@@ -866,10 +1301,11 @@ export class World {
       if (!m.alive) continue;
       const dx = m.x - h.x, dz = m.z - h.z, d = Math.hypot(dx, dz) - m.r;
       if (d > w.reach) continue;
-      if (w.arc < Math.PI * 2 && Math.abs(wrap(Math.atan2(dz, dx) - h.face)) > w.arc / 2 + 0.2) continue;
+      if (w.arc < Math.PI * 2 && Math.abs(wrap(Math.atan2(dz, dx) - h.aim)) > w.arc / 2 + 0.2) continue;
       this.hurtMob(m, dmg, h, w.push * (big ? 1.5 : 1));
       hit++;
     }
+    hit += this.mines.swing(h, w.reach, big, h.fistMode ? 'fists' : h.melee);   // ore rocks (game/mine.js)
     this.emit('swing', { hero: h, weapon: h.fistMode ? 'fists' : h.melee, big, hit });
   }
 
@@ -883,7 +1319,7 @@ export class World {
     h.shootT = 0.25;
     this.autoAim(h, w.aim || 18, 0.5);
     for (let i = 0; i < w.n; i++) {
-      const a = h.face + (w.n > 1 ? (i / (w.n - 1) - 0.5) * w.spread * 2 : 0);
+      const a = h.aim + (w.n > 1 ? (i / (w.n - 1) - 0.5) * w.spread * 2 : 0);
       this.shots.push({ id: this.nextId++, kind: h.ranged === 'crossbow' ? 'bolt' : ['rifle', 'pistol', 'sniper'].includes(h.ranged) ? 'bullet' : 'arrow', from: 'hero', owner: h,
         x: h.x + Math.cos(a) * 0.5, z: h.z + Math.sin(a) * 0.5, vx: Math.cos(a) * w.speed, vz: Math.sin(a) * w.speed,
         dmg: w.dmg, pierce: w.pierce, hitIds: new Set(), life: 1.4 });
@@ -926,7 +1362,7 @@ export class World {
   }
 
   hurtHero(dmg, from, h = this.hero) {
-    if (!h.alive || h.inJet || h.rollT > 0 || h.safeT > 0) return false;
+    if (!h.alive || h.inJet || h.rollT > 0 || h.safeT > 0 || h.god) return false;   // h.god: /god (worldcmd.js)
     h.hp -= dmg; h.hurtT = 0.3; h.safeT = 0.45; h.calmT = 0;
     if (from) { const a = Math.atan2(h.z - from.z, h.x - from.x); this.walkTo(h, h.x + Math.cos(a) * 0.35, h.z + Math.sin(a) * 0.35); }
     this.emit('heroHit', { hero: h, dmg, at: { x: h.x, z: h.z } });
@@ -1051,7 +1487,8 @@ export class World {
 
   updateDayNight(dt) {
     const wasNight = this.lastNight ?? this.isNight;
-    this.clock = (this.clock + dt / DAY_LENGTH) % 1;
+    this.clock += dt / DAY_LENGTH;
+    if (this.clock >= 1) { this.clock -= 1; this.dayCount = (this.dayCount || 0) + 1; }   // a new day (traders' deals change)
     if (this.isNight !== wasNight) this.emit(this.isNight ? 'nightfall' : 'daybreak');
     this.lastNight = this.isNight;
     if (this.demo) return;
@@ -1094,12 +1531,13 @@ export class World {
   // everyone wakes up healed and the night monsters have wandered off. By day
   // you just rest a little. Not while monsters are after you.
   sleep(h) {
-    const danger = this.mobs.some((m) => m.alive && m.state !== 'idle' && Math.hypot(m.x - h.x, m.z - h.z) < 14);
+    const danger = !h.under && this.mobs.some((m) => m.alive && m.state !== 'idle' && Math.hypot(m.x - h.x, m.z - h.z) < 14);
     if (danger) { this.emit('nope', { why: 'sleepDanger', hero: h }); return; }
     if (this.isNight || this.sunHeight < 0.12) {
+      if (this.clock > WAKE_CLOCK) this.dayCount = (this.dayCount || 0) + 1;   // slept past midnight
       this.clock = WAKE_CLOCK;
       this.lastNight = false;
-      for (const x of this.heroes) if (x.alive) x.hp = x.maxHp;
+      for (const x of this.heroes) if (x.alive) { x.hp = x.maxHp; if (!this.noHunger) x.hunger = Math.max(5, (x.hunger ?? HUNGER_MAX) - SLEEP_COST); }   // you wake up hungry
       for (const m of this.mobs) if (m.roamer && m.night) m.gone = true;
       this.roamT = 4;
       this.emit('slept', { hero: h, night: true });
@@ -1151,7 +1589,7 @@ export class World {
       if (it.t > 30 && !it.keep) it.taken = true;
       const h = this.nearestHero(it.x, it.z);
       if (!h.alive || h.inJet || it.t < 0.4 || Math.hypot(it.x - h.x, it.z - h.z) > 0.9) continue;
-      if (it.type === 'food') { if (h.hp >= h.maxHp) continue; h.hp = Math.min(h.maxHp, h.hp + 25); }
+      if (it.type === 'food') { if (h.hp >= h.maxHp && (h.hunger ?? HUNGER_MAX) > HUNGER_MAX - 5) continue; h.hp = Math.min(h.maxHp, h.hp + 25); feed(this, h, PICKUP_FILL); }
       if (it.type === 'arrows') h.arrows += it.n;
       if (it.type === 'parcel') this.carrying = it.quest;
       it.taken = true;
@@ -1163,6 +1601,7 @@ export class World {
   // ---------------------------------------------------------------- the jet
   board() {
     const h = this.hero, j = this.jet;
+    h.placing = null;
     h.inRocket = false;
     h.inJet = true;
     h.x = j.x; h.z = j.z;
@@ -1178,7 +1617,8 @@ export class World {
     h.rocketX = 0;
     h.rocketZ = -1.45;
     h.elev = 0;
-    h.face = j.yaw;
+    h.face = Math.atan2(Math.cos(j.yaw), Math.sin(j.yaw));   // toward the nose
+    h.pitch = 0;
     h.scope = null;
     h.tower = null;
     h.moving = false;
@@ -1204,14 +1644,15 @@ export class World {
 
   updateRocketInterior(s, dt) {
     const h = this.hero, j = this.jet;
-    const mx = s.moveX || 0, mz = -(s.moveY || 0);
-    const mag = Math.hypot(mx, mz);
+    this.lookAround(h, s, dt);
+    const wd = this.walkDir(h, s);
     const ox = h.rocketX, oz = h.rocketZ;
-    if (mag > 0.15) {
-      const scale = mag > 1 ? 1 / mag : 1;
-      h.rocketX = clamp(h.rocketX + mx * scale * 3.5 * dt, -ROCKET_ROOM_X, ROCKET_ROOM_X);
-      h.rocketZ = clamp(h.rocketZ + mz * scale * 3.5 * dt, -ROCKET_ROOM_Z, ROCKET_ROOM_Z);
-      h.face = j.yaw + Math.atan2(-mz, mx);
+    if (Math.hypot(wd.x, wd.z) > 0.15) {
+      // World direction -> the rocket's own frame (see placeRocketHero)
+      const c = Math.cos(j.yaw), sn = Math.sin(j.yaw);
+      const lx = c * wd.x - sn * wd.z, lz = sn * wd.x + c * wd.z;
+      h.rocketX = clamp(h.rocketX + lx * 3.5 * dt, -ROCKET_ROOM_X, ROCKET_ROOM_X);
+      h.rocketZ = clamp(h.rocketZ + lz * 3.5 * dt, -ROCKET_ROOM_Z, ROCKET_ROOM_Z);
     }
     const moved = Math.hypot(h.rocketX - ox, h.rocketZ - oz);
     h.moving = moved > 0.01;
@@ -1242,13 +1683,16 @@ export class World {
       h.inJet = false;
       h.elev = 0;
       h.use = null;
-      h.face = j.yaw + Math.PI;
+      h.face = Math.atan2(sn, -c);   // looking away from the rocket
+      h.pitch = 0;
       this.emit('rocketExit', { hero: h });
     } else if (h.use.kind === 'rocketCockpit') this.board();
   }
 
   getOut() {
     const h = this.hero, j = this.jet;
+    if (j.roof && this.citizen && this.citizen.roofLanding(h, j)) return;   // parked on a rooftop
+    if (j.under) { this.tunnels.exitExcavator(h, j); return; }              // the excavator, down in the tunnels
     // Step out beside the left wing (or wherever there's ground)
     const side = j.yaw + Math.PI / 2;
     const spots = [[Math.sin(side) * 3.5, Math.cos(side) * 3.5], [-Math.sin(side) * 3.5, -Math.cos(side) * 3.5], [-Math.sin(j.yaw) * 5, -Math.cos(j.yaw) * 5], [0, 0]];
@@ -1258,6 +1702,7 @@ export class World {
     h.inJet = false;
     j.scope = null;
     h.face = Math.atan2(dz, dx);
+    h.pitch = 0;
     j.engineOn = false;
     this.emit('getOut');
   }
@@ -1274,15 +1719,6 @@ export class World {
     if (!j.alive) return;
     h.x = j.x; h.z = j.z;
     j.gunCD -= dt;
-    if (s.mouseLook) {
-      if (j.scope) {
-        j.scope.yaw = wrap(j.scope.yaw - (s.mouseDX || 0) * 0.0025);
-        j.scope.pitch = clamp(j.scope.pitch - (s.mouseDY || 0) * 0.0025, -1.35, 0.35);
-      } else {
-        j.yaw = wrap(j.yaw - (s.mouseDX || 0) * 0.0025);
-        j.pitch = clamp(j.pitch - (s.mouseDY || 0) * 0.0025, -1, 1);
-      }
-    }
     if (s.upper) {
       if (j.landed && Math.abs(j.speed) < 4) { this.getOut(); return; }
       // Hovering in the rocket (LB / RB): leave the pilot seat and walk around the cabin
@@ -1306,9 +1742,30 @@ export class World {
     j.bombCD = (j.bombCD || 0) - dt;
     j.missileCD = Math.max(0, j.missileCD - dt);
     j.snipeCD = (j.snipeCD || 0) - dt;
+    // The excavator's arm: the bucket bites into the ground partway through a scoop
+    if (j.scoopT > 0) {
+      j.scoopT = Math.max(0, j.scoopT - dt);
+      if (j.scoopDue && j.scoopT <= SCOOP_T / 2) { j.scoopDue = false; this.tunnels.scoopHit(h, j); }
+    }
     if (j.bombs == null) j.bombs = BOMBS;
     // Bombs reload while you're on the ground
     if (j.landed && j.bombs < BOMBS) { j.reloadT = (j.reloadT || 0) + dt; if (j.reloadT > 1.2) { j.reloadT = 0; j.bombs++; } }
+    // Artillery: the rest reload on the ground too
+    if (!j.ammo) j.ammo = Object.fromEntries(ARTY_IDS.map((k) => [k, ARTY[k].ammo]));
+    j.ammo.bomb = j.bombs;
+    if (j.landed) for (const k of ARTY_IDS) {
+      if (k === 'bomb' || j.ammo[k] >= ARTY[k].ammo) continue;
+      j.artyT = j.artyT || {};
+      j.artyT[k] = (j.artyT[k] || 0) + dt;
+      if (j.artyT[k] > ARTY[k].reload) { j.artyT[k] = 0; j.ammo[k]++; }
+    }
+    const kit = artyFor(j.craft);
+    if (!kit.includes(j.arty)) j.arty = kit.includes('bomb') ? 'bomb' : kit[0];
+    // View / C: the next heavy weapon
+    if (s.camToggle && !C.digger) {
+      j.arty = kit[(kit.indexOf(j.arty) + 1) % kit.length];
+      this.emit('artyPick', { hero: h, arty: j.arty });
+    }
     // Sniper scope: B opens and closes it. While it's open the vehicle holds
     // steady (hovering ones stop, jets fly level), the stick aims, A shoots.
     if (s.cross) {
@@ -1324,9 +1781,15 @@ export class World {
       if (j.landed) this.jetGround(steady, dt); else this.jetAir(steady, dt, true);
       return;
     }
-    if (s.hook && !j.landed && !C.ground && j.bombCD <= 0) this.dropBomb();
+    if (s.hook && !C.digger && j.bombCD <= 0 && (!j.landed || !ARTY[j.arty].air)) this.fireArty();
     if (s.power && !j.landed && !C.ground && j.missileCD <= 0) this.fireMissile();
-    if (s.fireHeld && j.gunCD <= 0 && (!j.landed || C.ground)) this.fireGun();
+    if (s.power && C.mech && !(j.jumpY > 0) && !(j.jumpCD > 0)) this.mechJump(j);
+    if (C.digger) {
+      if (s.fireHeld || s.jab) this.tunnels.scoop(h, j);
+      if (s.hook && Math.abs(j.speed) < 3 && !(j.scoopT > 0)) this.tunnels.excavatorDownUp(h, j);   // X / L: down into the tunnels, or back up
+      if (s.power && Math.abs(j.speed) < 3 && !(j.scoopT > 0)) this.tunnels.chooseWarp(h, this.tunnels.excavatorSpot(j));   // RS / U: warp to a tunnel exit
+    }
+    else if (s.fireHeld && j.gunCD <= 0 && (!j.landed || C.ground)) this.fireGun();
     if (j.landed) this.jetGround(s, dt); else this.jetAir(s, dt);
   }
 
@@ -1403,6 +1866,65 @@ export class World {
     this.emit('bombDrop', { hero: this.hero });
   }
 
+  // Fire the heavy weapon you picked (View / C)
+  fireArty() {
+    const j = this.jet, k = j.arty, A = ARTY[k];
+    if (k === 'bomb') { this.dropBomb(); return; }
+    if ((j.ammo[k] || 0) <= 0) { j.bombCD = 0.4; this.emit('nope', { why: 'arty', arty: k, hero: this.hero }); return; }
+    const shots = Math.min(A.salvo || 1, k === 'rockets' ? j.ammo[k] : A.salvo || 1);   // rockets count one by one
+    j.ammo[k] -= k === 'rockets' ? shots : 1;
+    j.bombCD = A.cd;
+    const f = forwardOf(j.yaw, j.landed ? 0 : j.pitch), base = { owner: this.hero, t: 0, kind: k, r: A.r, dmg: A.dmg };
+    const add = (o) => this.bombs.push({ id: this.nextId++, ...base, ...o });
+    const top = j.y + (j.landed ? 1.6 : -0.6);
+    if (k === 'rockets') {
+      // A salvo, one after another from the left and right pods
+      for (let i = 0; i < shots; i++) {
+        const side = (i % 2 ? 1 : -1) * 1.3, sp = A.speed + Math.max(0, j.speed);
+        const dy = j.landed ? 0.04 : f.y;
+        const ox = f.x * 2 + Math.cos(j.yaw) * side, oz = f.z * 2 - Math.sin(j.yaw) * side;
+        add({ x: j.x + ox, y: top, z: j.z + oz, from: j, ox, oy: top - j.y, oz,
+          vx: f.x * sp + rand(-1.5, 1.5), vy: dy * sp + rand(-1, 1), vz: f.z * sp + rand(-1.5, 1.5), g: 3, wait: i * 0.1, life: 5, fast: true });
+      }
+    } else if (k === 'cannon') {
+      // Up on an arc: falls a long way ahead
+      const up = (j.landed ? A.lift : Math.max(-0.6, j.pitch + A.lift * 0.5)), c = Math.cos(up);
+      add({ x: j.x + f.x * 3.5, y: top + 0.4, z: j.z + f.z * 3.5,
+        vx: Math.sin(j.yaw) * c * A.speed + j.vel.x * 0.5, vy: Math.sin(up) * A.speed, vz: Math.cos(j.yaw) * c * A.speed + j.vel.z * 0.5, g: BOMB_G, life: 20 });
+    } else if (k === 'cluster') {
+      add({ x: j.x, y: j.y - 1.2, z: j.z, vx: j.vel.x, vy: Math.min(0, j.vel.y), vz: j.vel.z, g: BOMB_G, split: 0.9, life: 20 });
+    } else if (k === 'mortar') {
+      // Lobbed high, landing round a spot ahead of you
+      const to = this.mortarSpot(j);
+      for (let i = 0; i < A.salvo; i++) {
+        const tx = to.x + rand(-5, 5), tz = to.z + rand(-5, 5), T = 3.2;
+        add({ x: j.x, y: top + 0.5, z: j.z, from: j, ox: 0, oy: top + 0.5 - j.y, oz: 0, vx: (tx - j.x) / T, vy: (groundAt(tx, tz).h - top - 0.5 + 0.5 * BOMB_G * T * T) / T, vz: (tz - j.z) / T, g: BOMB_G, wait: i * 0.25, life: 20 });
+      }
+    }
+    this.emit('artyFire', { hero: this.hero, arty: k, at: { x: j.x, y: top, z: j.z } });
+  }
+  // Where the mortar aims: straight ahead, a bit farther the faster you go
+  mortarSpot(j) {
+    const d = ARTY.mortar.range + Math.max(0, j.speed) * 1.5;
+    return { x: j.x + Math.sin(j.yaw) * d, z: j.z + Math.cos(j.yaw) * d };
+  }
+  // Where the artillery you've picked would land (for the aiming marker)
+  artyLanding(j) {
+    const k = j.arty || 'bomb';
+    if (k === 'mortar') return this.mortarSpot(j);
+    if (k === 'bomb' || k === 'cluster') return this.bombLanding(j);
+    const A = ARTY[k], f = forwardOf(j.yaw, j.landed ? 0 : j.pitch), top = j.y + (j.landed ? 1.6 : -0.6);
+    let x = j.x, y = top, z = j.z, vx, vy, vz, g;
+    if (k === 'cannon') { const up = j.landed ? A.lift : Math.max(-0.6, j.pitch + A.lift * 0.5); vx = Math.sin(j.yaw) * Math.cos(up) * A.speed + j.vel.x * 0.5; vy = Math.sin(up) * A.speed; vz = Math.cos(j.yaw) * Math.cos(up) * A.speed + j.vel.z * 0.5; g = BOMB_G; }
+    else { const sp = A.speed + Math.max(0, j.speed); vx = f.x * sp; vy = (j.landed ? 0.04 : f.y) * sp; vz = f.z * sp; g = 3; }
+    for (let i = 0; i < 400; i++) {
+      const dt = 0.05;
+      vy -= g * dt; x += vx * dt; y += vy * dt; z += vz * dt;
+      if (y <= groundAt(x, z).h) return { x, z };
+    }
+    return null;
+  }
+
   // Where a bomb dropped right now would land (for the aiming marker)
   bombLanding(j) {
     let x = j.x, y = j.y - 1.2, z = j.z, vx = j.vel.x, vy = Math.min(0, j.vel.y), vz = j.vel.z;
@@ -1414,23 +1936,123 @@ export class World {
     return { x, z };
   }
 
+  // Sundial bombs: a stone sundial set down on the ground. Its shadow sweeps
+  // once round the dial like a clock hand (render/world.js drawSundials), it
+  // ticks faster near the end, and when the shadow is back at the top: BOOM.
+  // The blast hurts monsters and enemy soldiers, never you. `secs` is the
+  // fuse; `big` makes a much bigger blast.
+  // `doom`: the Sundial, the world-ending bomb (/sundial): see updateDoom.
+  placeSundial(h, x, z, secs = 10, big = false, doom = false) {
+    const s = { id: this.nextId++, x, z, t: 0, secs, big: big || doom, doom, owner: h, tick: 0 };
+    this.sundials.push(s);
+    this.emit('sundialSet', { hero: h, at: { x, y: LAND_Y, z }, secs, big, doom });
+    return s;
+  }
+
+  // The Sundial goes off: a flash seen everywhere, a fireball, and a shockwave
+  // racing out across the whole map. Everyone it passes is knocked out:
+  // monsters, soldiers, players (vehicles too). Only your tunnels are deep
+  // enough to hide in. Nothing is broken for good: players come back at home
+  // as usual. render/world.js draws the fireball, cloud, ring and dark sky.
+  startDoom(s) {
+    this.doom = { x: s.x, z: s.z, t: 0, r: 0, owner: s.owner, hit: new Set() };
+    // The crater (render/world.js shows it once the fireball has bloomed)
+    CRATERS.list.push({ x: Math.round(s.x), z: Math.round(s.z), r: CRATER_R, d: CRATER_D });
+    if (CRATERS.list.length > 4) CRATERS.list.shift();
+    this.emit('doom', { at: { x: s.x, y: groundAt(s.x, s.z).h, z: s.z } });
+  }
+  updateDoom(dt) {
+    const D = this.doom;
+    if (!D) return;
+    D.t += dt;
+    const last = D.r;
+    D.r = Math.min(CONTINENT_R * 2.2, D.t * 140);   // the shockwave: 140 m a second
+    const hitNow = (x, z) => { const d = Math.hypot(x - D.x, z - D.z); return d <= D.r; };
+    for (const m of this.mobs) if (m.alive && !D.hit.has(m) && hitNow(m.x, m.z)) { D.hit.add(m); this.hurtMob(m, 1e6, D.owner, 0); }
+    if (this.war) {
+      for (const a of this.war.allies || []) if (a.alive && !D.hit.has(a) && hitNow(a.x, a.z)) { D.hit.add(a); this.war.hurtAlly(a, 1e6); }
+      for (const p of this.war.planes || []) if (p.alive && !D.hit.has(p) && hitNow(p.x, p.z)) { D.hit.add(p); this.war.hurtPlane(p, 1e6, D.owner); }
+    }
+    this.heroes.forEach((h, i) => {
+      if (!h.alive || h.under || h.god || D.hit.has(h) || !hitNow(h.x, h.z)) return;
+      D.hit.add(h);
+      const j = this.jets[i];
+      if (h.inJet && j) {
+        j.alive = false; j.deadT = 0; j.landed = false;
+        this.emit('jetCrash', { how: 'doom', at: { x: j.x, y: j.y, z: j.z }, roll: j.roll, pitch: j.pitch, vy: j.vel ? j.vel.y : 0, kind: groundAt(j.x, j.z).kind });
+        h.inJet = false; h.inRocket = false;
+      }
+      if (h.inBoat) { h.inBoat.rider = null; h.inBoat = null; }
+      h.inBuilding = false; h.tower = null; h.lift = null; h.scope = null; h.elev = 0;
+      h.hp = 0; h.alive = false; h.deadT = 0;
+      this.emit('heroDown', { hero: h, doom: true });
+    });
+    if (last < D.r && D.r >= CONTINENT_R * 2.2) this.emit('doomOver', {});
+    if (D.t > 40) this.doom = null;   // the sky has cleared
+  }
+  updateSundials(dt) {
+    for (const s of this.sundials) {
+      s.t += dt;
+      // A tick each second (each half second near the end)
+      const left = s.secs - s.t, step = left < 3 ? 0.5 : 1;
+      s.tick -= dt;
+      if (s.tick <= 0 && left > 0) { s.tick = step; this.emit('sundialTick', { at: { x: s.x, y: LAND_Y, z: s.z }, left, doom: s.doom }); }
+      if (left > 0) continue;
+      s.done = true;
+      if (s.doom) { this.startDoom(s); continue; }
+      const at = { x: s.x, z: s.z }, R = s.big ? 30 : 14, D = s.big ? 400 : 160;
+      if (this.war) this.war.explode(at, R, D, false, s.owner);
+      else {
+        this.emit('warBoom', { at: { x: at.x, y: LAND_Y, z: at.z }, radius: R, bomb: true });
+        for (const m of this.mobs) { const d = Math.hypot(m.x - at.x, m.z - at.z); if (m.alive && d < R) this.hurtMob(m, D * (1 - d / R * 0.5), s.owner, 6); }
+      }
+      this.emit('bigBoom', { at: { x: at.x, y: groundAt(at.x, at.z).h, z: at.z }, r: R });
+      if (s.big) this.emit('bigBoom', { at: { x: at.x + 6, y: groundAt(at.x, at.z).h, z: at.z - 4 }, r: R });
+    }
+    if (this.sundials.some((s) => s.done)) this.sundials = this.sundials.filter((s) => !s.done);
+  }
+
   updateBombs(dt) {
+    const born = [];
     for (const b of this.bombs) {
+      if (b.wait > 0) {   // still waiting its turn in a salvo: rides along with the vehicle
+        b.wait -= dt;
+        if (b.from) { b.x = b.from.x + b.ox; b.y = b.from.y + b.oy; b.z = b.from.z + b.oz; }
+        if (b.wait <= 0) this.emit('artyFire', { hero: b.owner, arty: b.kind, at: { x: b.x, y: b.y, z: b.z }, more: true });
+        continue;
+      }
       b.t += dt;
-      b.vy -= BOMB_G * dt;
+      b.vy -= (b.g ?? BOMB_G) * dt;
       b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
+      // A cluster bomb bursts open into bomblets
+      if (b.split && b.t >= b.split) {
+        b.done = true;
+        const n = ARTY.cluster.bits;
+        for (let i = 0; i < n; i++) {
+          const a = i / n * Math.PI * 2 + rand(-0.2, 0.2), sp = rand(6, 13);
+          born.push({ id: this.nextId++, kind: 'bomblet', owner: b.owner, t: 0, x: b.x, y: b.y, z: b.z, vx: b.vx * 0.6 + Math.cos(a) * sp, vy: b.vy * 0.5 + rand(-2, 3), vz: b.vz * 0.6 + Math.sin(a) * sp, r: b.r, dmg: b.dmg });
+        }
+        this.emit('clusterOpen', { at: { x: b.x, y: b.y, z: b.z } });
+        continue;
+      }
+      // Fast rockets (and shells) can hit planes in the air on the way
+      let plane = null;
+      if (b.kind && this.war) for (const p of this.war.planes || []) if (p.alive && Math.hypot(p.x - b.x, p.y - b.y, p.z - b.z) < 4.5) { plane = p; break; }
+      if (plane) { this.war.hurtPlane(plane, b.dmg * 0.6, b.owner); this.emit('missileBoom', { at: { x: b.x, y: b.y, z: b.z }, hero: b.owner, hit: true }); b.done = true; continue; }
+      if (b.life != null && b.t > b.life) { b.done = true; continue; }
       const g = groundAt(b.x, b.z);
       if (b.y > g.h) continue;
       b.done = true;
       if (g.kind === 'sea') { this.emit('bombSplash', { at: { x: b.x, y: g.h, z: b.z } }); continue; }
-      const at = { x: b.x, z: b.z };
-      if (this.war) this.war.explode(at, BOMB_R, BOMB_DMG, false, b.owner);
+      const at = { x: b.x, z: b.z }, R = b.r ?? BOMB_R, D = b.dmg ?? BOMB_DMG;
+      if (this.war) this.war.explode(at, R, D, false, b.owner);
       else {
-        this.emit('warBoom', { at: { x: at.x, y: LAND_Y, z: at.z }, radius: BOMB_R, bomb: true });
-        for (const m of this.mobs) { const d = Math.hypot(m.x - at.x, m.z - at.z); if (m.alive && d < BOMB_R) this.hurtMob(m, BOMB_DMG * (1 - d / BOMB_R * 0.5), b.owner, 6); }
+        this.emit('warBoom', { at: { x: at.x, y: LAND_Y, z: at.z }, radius: R, bomb: true });
+        for (const m of this.mobs) { const d = Math.hypot(m.x - at.x, m.z - at.z); if (m.alive && d < R) this.hurtMob(m, D * (1 - d / R * 0.5), b.owner, 6); }
       }
+      if (b.kind === 'cannon') this.emit('bigBoom', { at: { x: at.x, y: g.h, z: at.z }, r: R });
     }
-    this.bombs = this.bombs.filter((b) => !b.done);
+    this.bombs = this.bombs.filter((b) => !b.done).concat(born);
   }
 
   // One sniper shot along the scope: the first enemy close to the line of fire
@@ -1447,6 +2069,69 @@ export class World {
     h.x = t.x; h.z = t.z; h.elev = t.h;
     h.scope = { yaw: Math.atan2(t.look.x, t.look.z), pitch: -0.18 };
     this.emit('towerClimb', { hero: h });
+  }
+
+  // ---------------------------------------------------------------- the deep drill's lift
+  // A cage on a cable down the middle of the derrick (render/ranch.js): stick
+  // up / down to ride it (hold block to go fast), A picks ore out of the
+  // shaft wall, Y at the top gets out (anywhere else, Y sends it back up).
+  rideLift(h, rig) {
+    if (h.placing) this.ranch.stopPlacing(h);
+    h.lift = { rig: rig.id, d: 0, auto: false, mark: 0, mineCD: 0 };
+    h.liftFrom = { x: h.x, z: h.z };
+    h.x = rig.x; h.z = rig.z; h.moving = false;
+    this.emit('liftIn', { hero: h, depth: rig.depth });
+  }
+
+  updateLift(h, s, dt) {
+    const L = h.lift, rig = this.ranch.things.find((t) => t.id === L.rig);
+    h.safeT = Math.max(h.safeT, 0.2);            // nothing reaches you down the shaft
+    h.calmT += dt;
+    if (h.hp < h.maxHp) h.hp = Math.min(h.maxHp, h.hp + 5 * dt);
+    if (!rig) { this.leaveLift(h, null); return; }
+    this.lookAround(h, s, dt);
+    h.x = rig.x; h.z = rig.z; h.moving = false;
+    h.swingT = Math.max(0, h.swingT - dt);
+    const top = -this.tunnels.pitDepthAt(rig.x, rig.z), bottom = Math.max(0, (rig.depth || 0) - 2);
+    const go = clamp(s.moveY || 0, -1, 1);
+    if (Math.abs(go) > 0.2) L.auto = false;
+    const speed = L.auto ? 220 : go * (s.block ? 160 : 30);      // m/s, up is +
+    L.d = clamp(L.d - speed * dt, 0, bottom);
+    if (L.auto && L.d <= 0) L.auto = false;
+    h.elev = top - L.d;
+    // Every 100 m passed on the way down: how deep you are
+    const mark = Math.floor(L.d / 100) * 100;
+    if (mark !== L.mark) { if (mark > L.mark) this.emit('liftDepth', { hero: h, depth: mark }); L.mark = mark; }
+    // A: chip ore out of the shaft wall (what you find depends on the depth)
+    L.mineCD -= dt;
+    if ((s.jab || s.fireHeld) && L.mineCD <= 0) {
+      L.mineCD = 0.6;
+      h.swingT = 0.25;
+      if (L.d > 6 && Math.random() < 0.8) {
+        const kind = deepOre(L.d), bag = this.ranch.bag;
+        bag[kind] = (bag[kind] || 0) + 1;
+        this.emit('harvest', { hero: h, n: 1, good: RANCH_GOODS[kind], kind, mined: true });
+      }
+      this.emit('mineHit', { hero: h, broke: false });
+    }
+    // Y: out at the top, or back up the shaft from anywhere below
+    if (s.upper) {
+      if (L.d < 0.5) this.leaveLift(h, rig);
+      else { L.auto = true; this.emit('liftUp', { hero: h }); }
+    }
+  }
+
+  leaveLift(h, rig) {
+    h.lift = null;
+    // Step off beside the derrick, the side you came from
+    const from = h.liftFrom || { x: h.x + 3, z: h.z };
+    if (rig) {
+      const a = Math.atan2(from.z - rig.z, from.x - rig.x), r = rig.w / 2 + 0.9;
+      h.x = rig.x + Math.cos(a) * r; h.z = rig.z + Math.sin(a) * r;
+      if (this.blocked(h.x, h.z, 0.4)) { h.x = from.x; h.z = from.z; }
+    } else { h.x = from.x; h.z = from.z; }
+    h.elev = -this.dipAt(h.x, h.z);
+    this.emit('liftOut', { hero: h });
   }
 
   climbDown(h) {
@@ -1492,7 +2177,9 @@ export class World {
     const below = groundAt(j.x, j.z);
     j.agl = j.y - below.h;
     const powered = j.spool > 0.5;
-    if (j.agl < FLOOR && below.kind !== 'land' && powered) { pitchIn = Math.max(pitchIn, (FLOOR - j.agl) / 4); j.warn = 'PULL UP'; }
+    if (j.agl < FLOOR && below.kind !== 'land' && below.kind !== 'roof' && powered) { pitchIn = Math.max(pitchIn, (FLOOR - j.agl) / 4); j.warn = 'PULL UP'; }
+    // A Wildwood's clearing is too tight for anything but the helicopter
+    if (below.forest && j.craft !== 'heli' && powered && j.y < LAND_Y + CANOPY + 8) { pitchIn = Math.max(pitchIn, 0.6); j.warn = 'TOO MANY TREES · only the helicopter fits'; }
     if (j.y > CEILING) pitchIn = Math.min(pitchIn, -(j.y - CEILING) / 10);
     j.yaw = wrap(j.yaw - turn * C.turn * dt);
     // Holding still (LB / RB, or the scope): hover in place, nose level, the
@@ -1524,13 +2211,21 @@ export class World {
         ? { x: Math.sin(j.yaw) * j.speed, y: pitchIn * C.climb * j.spool - j.sink, z: Math.cos(j.yaw) * j.speed }
         : { x: f.x * j.speed, y: f.y * j.speed - j.sink, z: f.z * j.speed };
     // Over flat land with power: ease the descent so a low, gentle approach lands
-    if (below.kind === 'land' && j.agl < 14 && powered) j.vel.y = Math.max(j.vel.y, -(2.5 + j.agl * 0.6));
+    if ((below.kind === 'land' || below.kind === 'roof') && j.agl < 14 && powered) j.vel.y = Math.max(j.vel.y, -(2.5 + j.agl * 0.6));
+    const prevBottom = j.y - C.gear;
     j.x += j.vel.x * dt; j.y += j.vel.y * dt; j.z += j.vel.z * dt;
-    const g = groundAt(j.x, j.z);
+    let g = groundAt(j.x, j.z);
+    // The helicopter down in a clearing bumps into the trees around it instead of crashing
+    if (g.kind === 'forest' && j.craft === 'heli' && j.y - C.gear <= g.h && prevBottom <= g.h) {
+      j.x -= j.vel.x * dt; j.z -= j.vel.z * dt; j.speed = 0; j.warn = 'TREES! · climb out';
+      g = groundAt(j.x, j.z);
+    }
     if (j.y - C.gear <= g.h) {
+      // A rooftop only counts if you came down onto it (not into its side)
+      const ontoRoof = g.kind === 'roof' && prevBottom > g.h - 0.6;
       // (forgiving: a bank or a nose a little down still counts as a landing)
-      if (g.kind === 'land' && j.vel.y > -LAND_MAX_SINK && Math.abs(j.roll) < 1.0 && j.pitch > -0.6) {
-        Object.assign(j, { landed: true, y: g.h + C.gear, pitch: 0, roll: 0, sink: 0, boosting: false });
+      if ((g.kind === 'land' || ontoRoof) && j.vel.y > -LAND_MAX_SINK && Math.abs(j.roll) < 1.0 && j.pitch > -0.6) {
+        Object.assign(j, { landed: true, y: g.h + C.gear, pitch: 0, roll: 0, sink: 0, boosting: false, roof: g.kind === 'roof' ? g.tower : null });
         if (C.hover) j.speed = 0;
         this.emit('landed');
       } else this.crashJet(g.kind === 'sea' ? 'splash' : 'crash');
@@ -1542,6 +2237,7 @@ export class World {
 
   jetGround(s, dt) {
     const j = this.jet, C = CRAFT[j.craft];
+    if (C.mech) { this.mechWalk(s, dt, C); return; }
     if (C.ground) { this.drive(s, dt, C); return; }
     j.warn = null;
     j.boosting = false;
@@ -1551,7 +2247,7 @@ export class World {
       // A quadcopter sits still and lifts straight off
       j.speed = 0;
       j.status = 'LANDED · Y / I to get out, stick up to lift off';
-      if (j.spool > 0.9 && pitchIn > 0.2) { j.landed = false; j.y += 0.3; this.emit('takeoff'); }
+      if (j.spool > 0.9 && pitchIn > 0.2) { j.landed = false; j.roof = null; j.y += 0.3; this.emit('takeoff'); }
       else if (j.spool <= 0.9 && pitchIn > 0.2 && !j.engineOn) { j.engineOn = true; }
       return;
     }
@@ -1559,7 +2255,7 @@ export class World {
     if (rolling) {
       j.speed += (C.cruise - j.speed) * 0.9 * dt;
       if (j.speed > C.cruise * 0.6 && pitchIn > 0.2) {
-        j.landed = false; j.pitch = 0.25; j.y += 0.3;
+        j.landed = false; j.roof = null; j.pitch = 0.25; j.y += 0.3;
         this.emit('takeoff');
         return;
       }
@@ -1571,7 +2267,9 @@ export class World {
     j.vel = { x: Math.sin(j.yaw) * j.speed, y: 0, z: Math.cos(j.yaw) * j.speed };
     const g = groundAt(j.x, j.z);
     j.agl = 0;
-    if (g.kind === 'hill' || (j.speed > 6 && this.blocked(j.x, j.z, 0.5) && this.solids.some((o) => (o.box || o.r > 1) && (o.box ? Math.abs(j.x - o.x) < o.w / 2 && Math.abs(j.z - o.z) < o.d / 2 : Math.hypot(o.x - j.x, o.z - j.z) < o.r)))) { this.crashJet('crash'); return; }
+    // Rolled off the edge of a rooftop: you're flying (or falling) again
+    if (j.roof && (g.kind !== 'roof' || g.tower !== j.roof)) { j.landed = false; j.roof = null; if (j.speed < C.cruise * 0.45) j.sink = 6; this.emit('takeoff'); return; }
+    if (g.kind === 'hill' || (!j.roof && j.speed > 6 && this.blocked(j.x, j.z, 0.5) && this.solids.some((o) => (o.box || o.r > 1) && (o.box ? Math.abs(j.x - o.x) < o.w / 2 && Math.abs(j.z - o.z) < o.d / 2 : Math.hypot(o.x - j.x, o.z - j.z) < o.r)))) { this.crashJet('crash'); return; }
     if (g.kind === 'sea') { j.landed = false; if (j.speed < C.cruise * 0.45) j.sink = 6; this.emit('takeoff'); return; }
     j.status = j.hold ? 'STOPPED · LB / RB (Q / E) to go · Y / I to get out' : rolling ? 'TAKING OFF · keep pulling back' : j.speed < 4 ? 'LANDED · Y / I to get out, pull back to take off' : 'LANDED · braking';
   }
@@ -1595,25 +2293,108 @@ export class World {
     const grip = clamp(Math.abs(j.speed) / 5, 0, 1) * Math.sign(j.speed || 1);
     j.yaw = wrap(j.yaw - steer * C.turn * grip * dt);
     const nx = j.x + Math.sin(j.yaw) * j.speed * dt, nz = j.z + Math.cos(j.yaw) * j.speed * dt;
-    const g = groundAt(nx, nz);
-    if (g.kind !== 'land' || this.blocked(nx, nz, 1.1)) {
-      if (Math.abs(j.speed) > 10) this.emit('bump', { hero: this.hero });
-      j.speed *= -0.25;                       // bump off and stop
-    } else { j.x = nx; j.z = nz; }
-    j.y = groundAt(j.x, j.z).h + C.gear;
+    if (j.under) {
+      // The excavator down in the tunnels: only where it's been dug out
+      if (this.tunnels.roomFor(nx, nz)) { j.x = nx; j.z = nz; } else j.speed = 0;
+      const gy = LAND_Y + UNDER - this.tunnels.lowAt(j.x, j.z) + C.gear;   // down the steps into deeper rooms
+      j.y = Math.abs(gy - j.y) > 8 ? gy : j.y + (gy - j.y) * Math.min(1, 7 * dt);
+    } else {
+      const g = groundAt(nx, nz);
+      if (g.kind !== 'land' || this.blocked(nx, nz, 1.1)) {
+        if (Math.abs(j.speed) > 10) this.emit('bump', { hero: this.hero });
+        j.speed *= -0.25;                       // bump off and stop
+      } else { j.x = nx; j.z = nz; }
+      // Rolls down into pits (and climbs out) rather than jumping
+      const gy = groundAt(j.x, j.z).h + C.gear;
+      j.y = Math.abs(gy - j.y) > 6 ? gy : j.y + (gy - j.y) * Math.min(1, 7 * dt);
+    }
     j.pitch = 0;
     j.roll += (steer * grip * 0.08 - j.roll) * Math.min(1, 6 * dt);   // leans a little in turns
     j.vel = { x: Math.sin(j.yaw) * j.speed, y: 0, z: Math.cos(j.yaw) * j.speed };
     j.agl = 0;
     j.landed = true;
-    j.status = j.hold ? 'STOPPED · LB / RB (Q / E) to drive on · Y / I to get out' : !running ? 'CAR · stick up to start and drive · Y / I to get out'
-      : Math.abs(j.speed) < 1 ? 'CAR · stick up to drive, down to reverse · Y / I to get out' : null;
+    const name = C.label.toUpperCase(), scoop = !C.digger ? '' : (j.under ? ' · A / J dig ahead (again to dig deeper) · X / L drive up out' : ' · A / J dig your mine · X / L drive down into a tunnel') + ' · RS / U warp';
+    j.status = j.hold ? `STOPPED · LB / RB (Q / E) to drive on${scoop} · Y / I to get out` : !running ? `${name} · stick up to start and drive${scoop} · Y / I to get out`
+      : Math.abs(j.speed) < 1 ? `${name} · stick up to drive, down to reverse${scoop} · Y / I to get out` : null;
+  }
+
+  // The Battle Mech: stick up / down walks forward / back, left / right turns
+  // on the spot (it has legs: no need to be moving to turn). Boost runs. It
+  // walks over land, hills and forests (not into the sea, walls or trees),
+  // up and down with the ground. Its jump (mechJump) arcs it through the air.
+  mechWalk(s, dt, C) {
+    const j = this.jet;
+    j.warn = null;
+    const go = clamp(s.moveY || 0, -1, 1), steer = clamp(s.moveX || 0, -1, 1);
+    const running = j.spool > 0.3;
+    j.boosting = !!s.block && j.boost > 0.02 && go > 0.1 && running;
+    j.boost = clamp(j.boost + (j.boosting ? -0.3 : 0.2) * dt, 0, 1);
+    const want = j.hold || !running ? 0 : go > 0.1 ? (j.boosting ? C.boost : C.cruise) * go : go < -0.1 ? -C.cruise * 0.5 * -go : 0;
+    j.speed += (want - j.speed) * Math.min(1, 3 * dt);
+    j.jumpCD = Math.max(0, (j.jumpCD || 0) - dt);
+    if (running) j.yaw = wrap(j.yaw - steer * C.turn * dt);
+    const nx = j.x + Math.sin(j.yaw) * j.speed * dt, nz = j.z + Math.cos(j.yaw) * j.speed * dt;
+    const g = groundAt(nx, nz), airborne = j.jumpY > 0;
+    if (g.kind === 'sea' || g.kind === 'roof' || (!airborne && this.blocked(nx, nz, 1.3))) {
+      if (Math.abs(j.speed) > 6) this.emit('bump', { hero: this.hero });
+      j.speed *= -0.2;
+    } else { j.x = nx; j.z = nz; }
+    // Each step it takes (for the legs, render/world.js, and the stomps you hear)
+    const before = j.stride || 0;
+    j.stride = before + Math.abs(j.speed) * dt * 0.55;
+    if (!airborne && Math.floor(j.stride / Math.PI) !== Math.floor(before / Math.PI)) this.emit('mechStep', { hero: this.hero, at: { x: j.x, y: groundAt(j.x, j.z).h, z: j.z } });
+    // Up in a jump: rise and fall; landing slams the ground
+    if (airborne || j.jumpV) {
+      j.jumpV -= GRAVITY * 2 * dt;
+      j.jumpY = Math.max(0, (j.jumpY || 0) + j.jumpV * dt);
+      if (j.jumpY <= 0 && j.jumpV < 0) { j.jumpV = 0; this.mechSlam(j); }
+    }
+    const gy = groundAt(j.x, j.z).h + C.gear;
+    j.groundY = Math.abs(gy - (j.groundY ?? gy)) > 6 ? gy : (j.groundY ?? gy) + (gy - (j.groundY ?? gy)) * Math.min(1, 6 * dt);
+    j.y = j.groundY + (j.jumpY || 0);
+    j.pitch = 0;
+    j.roll += (steer * 0.05 - j.roll) * Math.min(1, 4 * dt);
+    j.vel = { x: Math.sin(j.yaw) * j.speed, y: j.jumpV || 0, z: Math.cos(j.yaw) * j.speed };
+    j.agl = j.jumpY || 0;
+    j.landed = true;
+    const help = 'A / J cannons · X / L heavy weapon · RS / U jump & stomp';
+    j.status = j.hold ? `STOPPED · LB / RB (Q / E) to walk on · ${help} · Y / I to get out` : !running ? 'BATTLE MECH · stick up to power up and walk · Y / I to get out'
+      : Math.abs(j.speed) < 1 && !airborne ? `BATTLE MECH · stick walks and turns · ${help} · Y / I to get out` : null;
+  }
+
+  // RS / U in the mech: fire the jump jets
+  mechJump(j) {
+    if (j.spool < 0.3) return;
+    j.jumpV = MECH_JUMP;
+    j.jumpY = 0.01;
+    j.jumpCD = MECH_JUMP_CD;
+    this.emit('mechJump', { hero: this.hero, at: { x: j.x, y: j.y - 2.5, z: j.z } });
+  }
+
+  // Coming down from a jump: everything near where it lands gets flattened
+  mechSlam(j) {
+    const at = { x: j.x, y: groundAt(j.x, j.z).h, z: j.z };
+    let hit = 0;
+    for (const m of this.mobs) {
+      const d = Math.hypot(m.x - at.x, m.z - at.z);
+      if (m.alive && d < MECH_SLAM_R) { this.hurtMob(m, MECH_SLAM_DMG * (1 - d / MECH_SLAM_R * 0.5), this.hero, 8); hit++; }
+    }
+    this.emit('mechSlam', { hero: this.hero, at, r: MECH_SLAM_R, hit });
   }
 
   fireGun() {
     const j = this.jet;
     j.gunCD = GUN_CD;
     const f = forwardOf(j.yaw, j.pitch);
+    if (CRAFT[j.craft].mech) {
+      // The mech's arm cannons, left and right in turn
+      j.gunSide = -(j.gunSide || 1);
+      const sx = Math.cos(j.yaw) * 1.55 * j.gunSide, sz = -Math.sin(j.yaw) * 1.55 * j.gunSide;
+      this.bullets.push({ id: this.nextId++, x: j.x + f.x * 2.6 + sx, y: j.y - 0.1, z: j.z + f.z * 2.6 + sz,   // (from the arm cannons, angled down a little to hit people)
+        vx: f.x * BULLET_SPEED + j.vel.x * 0.5, vy: -3, vz: f.z * BULLET_SPEED + j.vel.z * 0.5, life: 1.2 });
+      this.emit('gun', { mech: true });
+      return;
+    }
     this.bullets.push({ id: this.nextId++, x: j.x + f.x * 3, y: j.y + f.y * 3 - 0.3, z: j.z + f.z * 3,
       vx: f.x * BULLET_SPEED + j.vel.x * 0.5, vy: f.y * BULLET_SPEED + j.vel.y * 0.5, vz: f.z * BULLET_SPEED + j.vel.z * 0.5, life: 1.2 });
     this.emit('gun');
@@ -1649,10 +2430,24 @@ export class World {
     this.liberated[id] = true;
     for (const n of this.nests) if (n.island === id) for (const m of n.mobs) if (m.alive) { m.alive = false; m.deadT = 0; m.surrender = true; }
     this.emit('liberated', { island: ISLANDS.find((i) => i.id === id), relic, count: CAMP_IDS.filter((c) => this.liberated[c]).length });
+    if (this.war && this.war.campFreed) this.war.campFreed(id);   // its war zone is won too
+    for (const n of this.nests) if (n.camp && n.island === id) for (const m of n.mobs) if (m.alive) m.gone = true;
     if (CAMP_IDS.every((c) => this.liberated[c])) this.winWar();
   }
 
   missionDone(kind, won, info = {}) {
+    // Back from a dungeon with everything you had down there: the weapons you
+    // ended up holding, your ammo, and the gems you found (as gold).
+    if (info.loadout) {
+      this.heroes.forEach((h, i) => {
+        const l = info.loadout[i];
+        if (!l) return;
+        if (MELEE[l.melee]) h.melee = l.melee;
+        if (RANGED[l.ranged]) h.ranged = l.ranged;
+        if (l.arrows != null) h.arrows = Math.max(0, l.arrows);
+      });
+    }
+    if (info.gems) this.gold += info.gems;
     // Back from the dungeon under a camp: bring out its object and the army is beaten
     if (info.camp) {
       const d = campDoor(info.camp);
