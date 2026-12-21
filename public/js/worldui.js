@@ -51,7 +51,7 @@ const CSS = `
 #wd-hud .scope .tip { position: absolute; left: 50%; bottom: 14vh; transform: translateX(-50%); font-size: clamp(13px, 1.5vw, 22px); white-space: nowrap; }
 #wd-hud .zone { margin-top: 0.5vh; font-size: clamp(13px, 1.5vw, 22px); color: #ff9070; }
 #wd-hud .zone.won { color: #80b0ff; }
-#wd-hud .help { position: absolute; left: 50%; bottom: 1.6vh; transform: translateX(-50%); font-size: clamp(11px, 1.2vw, 17px); opacity: 0.85; white-space: nowrap; }
+#wd-hud .help { position: absolute; left: 50%; bottom: 1.6vh; transform: translateX(-50%); max-width: 94%; font-size: clamp(11px, 1.2vw, 17px); opacity: 0.85; text-align: center; line-height: 1.2; }
 @media (max-width: 700px) {
   #wd-hud .help { width: 92%; white-space: normal; text-align: center; line-height: 1.2; }
   #wd-hud .player .card, #wd-hud .map { bottom: calc(5vh + 3em); }
@@ -84,9 +84,81 @@ export class WorldUI {
       { label: 'Quit to Menu', action: actions.quit },
     ], { onBack: actions.resume });
     this.nums = [];
+    this.mouse = { dx: 0, dy: 0, locked: false, pointerLocked: false, lastX: 0, lastY: 0, lockTimer: null };
+    this.active = false;
+    this.setupMouse();
+  }
+
+  startCursorLook(e) {
+    this.mouse.locked = true;
+    this.mouse.pointerLocked = false;
+    this.mouse.lastX = e.clientX;
+    this.mouse.lastY = e.clientY;
+    this.mouse.dx = this.mouse.dy = 0;
+  }
+
+  setupMouse() {
+    const canvas = () => document.getElementById('game');
+    window.addEventListener('mousemove', (e) => {
+      if (!this.active || !this.mouse.locked) return;
+      if (document.pointerLockElement === canvas()) {
+        this.mouse.dx += e.movementX || 0;
+        this.mouse.dy += e.movementY || 0;
+      } else {
+        this.mouse.dx += e.clientX - this.mouse.lastX;
+        this.mouse.dy += e.clientY - this.mouse.lastY;
+        this.mouse.lastX = e.clientX;
+        this.mouse.lastY = e.clientY;
+      }
+    });
+    window.addEventListener('mousedown', (e) => {
+      const target = canvas();
+      if (!this.active || this.mouse.locked || e.button !== 0 || !target || e.target !== target) return;
+      if (!target.requestPointerLock) {
+        this.startCursorLook(e);
+        return;
+      }
+      try {
+        const request = target.requestPointerLock();
+        if (request && request.catch) request.catch(() => {
+          if (this.active && !this.mouse.locked) this.startCursorLook(e);
+        });
+        this.mouse.lockTimer = setTimeout(() => {
+          if (this.active && !this.mouse.pointerLocked && !this.mouse.locked) this.startCursorLook(e);
+        }, 350);
+      } catch {
+        this.startCursorLook(e);
+      }
+    });
+    window.addEventListener('dblclick', (e) => {
+      if (!this.active || !this.mouse.locked) return;
+      e.preventDefault();
+      clearTimeout(this.mouse.lockTimer);
+      if (document.pointerLockElement === canvas()) document.exitPointerLock();
+      else {
+        this.mouse.locked = false;
+        this.mouse.dx = this.mouse.dy = 0;
+      }
+    });
+    document.addEventListener('pointerlockchange', () => {
+      clearTimeout(this.mouse.lockTimer);
+      this.mouse.pointerLocked = document.pointerLockElement === canvas();
+      this.mouse.locked = this.mouse.pointerLocked;
+      this.mouse.dx = this.mouse.dy = 0;
+    });
+    document.addEventListener('contextmenu', (e) => {
+      if (this.active && this.mouse.locked) e.preventDefault();
+    });
   }
 
   show(screen) {
+    this.active = screen === 'world';
+    if (!this.active && this.mouse.locked) {
+      clearTimeout(this.mouse.lockTimer);
+      if (document.pointerLockElement === document.getElementById('game')) document.exitPointerLock();
+      this.mouse.locked = false;
+      this.mouse.dx = this.mouse.dy = 0;
+    }
     this.hud.classList.toggle('hidden', screen !== 'world' && screen !== 'worldPause');
     if (screen === 'worldPause') {
       this.pauseMenu.index = 0;
@@ -217,13 +289,15 @@ export class WorldUI {
       }
     });
     const h = h0;
-    this.set(this.q('.help'), 'help', (w.heroes.length > 1
+    const controls = (w.heroes.length > 1
       ? '🎮 On foot: A attack · X shoot · B roll · Y use · Aircraft: A guns · X bomb · B scope · RS missile · ⌨ Missile U, or V / Enter on split keyboard'
       : h.inRocket ? '🚀 Rocket interior: move with the stick / WASD · Y climb, exit, or take the controls'
       : h.tower ? '🎯 Sniper tower: stick aim · A shoot · Y / B climb down · ⌨ WASD · J · I'
       : h.inJet
         ? `🎮 Stick steer (up = climb) · A guns · X bomb · B scope${w.jets[0].craft === 'car' ? '' : ' · RS missile'} · LB/RB stop & hover · LT/RT boost · Y engines (landed: get out) · ⌨ WASD · J · L · K${w.jets[0].craft === 'car' ? '' : ' · U'} · Q/E · Space · I`
-        : `🎮 A punch / swing · X ${h.ranged === 'rifle' ? 'rifle' : h.ranged === 'sniper' ? 'sniper' : h.ranged === 'pistol' ? 'pistol' : 'bow'} · B roll · Y talk / use · ⌨ WASD · J · L · K · I`) + (w.heroes.length > 1 ? ' · P1 C / View, P2 N / View: switch perspective' : ' · C / View: switch perspective'));
+        : `🎮 A punch / swing · X ${h.ranged === 'rifle' ? 'rifle' : h.ranged === 'sniper' ? 'sniper' : h.ranged === 'pistol' ? 'pistol' : 'bow'} · B roll · Y talk / use · ⌨ Arrows / WASD · J · L · K · I`) + (w.heroes.length > 1 ? ' · P1 C / View, P2 N / View: switch perspective' : ' · C / View: switch perspective');
+    const mouseHelp = w.heroes.length > 1 ? '🖱 P1 click to look · double-click for cursor' : '🖱 Click to look · double-click for cursor';
+    this.set(this.q('.help'), 'help', `${controls} · ${mouseHelp}`);
 
     this.drawMap();
 

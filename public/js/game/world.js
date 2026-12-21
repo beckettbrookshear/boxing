@@ -336,9 +336,10 @@ export const TREES = (() => {
 export class World {
   // players: 1, or 2 (split screen: each hero has their own controls and jet).
   // crafts: what each player starts with, 'jet' or 'quad'.
-  constructor({ input = null, demo = false, players = 1, crafts = ['jet', 'jet'] } = {}) {
+  constructor({ input = null, mouse = null, demo = false, players = 1, crafts = ['jet', 'jet'] } = {}) {
     this.crafts = crafts.map((c) => (CRAFT[c] ? c : 'jet'));
     this.input = input;
+    this.mouse = mouse;
     this.demo = demo;
     this.listeners = [];
     this.time = 0;
@@ -699,7 +700,12 @@ export class World {
 
   controls(h) {
     if (!this.input) return {};
-    return h.slot == null ? this.input.state : this.input.players[h.slot] || {};
+    const state = h.slot == null ? this.input.state : this.input.players[h.slot] || {};
+    if (!this.mouse || h.index !== 0 || !this.mouse.locked) return state;
+    const mouseDX = this.mouse.dx;
+    const mouseDY = this.mouse.dy;
+    this.mouse.dx = this.mouse.dy = 0;
+    return { ...state, mouseLook: true, mouseDX, mouseDY };
   }
 
   // ---------------------------------------------------------------- on foot
@@ -717,8 +723,8 @@ export class World {
     // Up a sniper tower: the scope is open, the stick aims, A shoots, Y / B climbs down
     if (h.tower) {
       h.snipeCD = (h.snipeCD || 0) - dt;
-      h.scope.yaw = wrap(h.scope.yaw - (s.moveX || 0) * 0.8 * dt);
-      h.scope.pitch = clamp(h.scope.pitch + (s.moveY || 0) * 0.6 * dt, -1.2, 0.3);
+      h.scope.yaw = wrap(h.scope.yaw - (s.moveX || 0) * 0.8 * dt - (s.mouseDX || 0) * 0.0025);
+      h.scope.pitch = clamp(h.scope.pitch + (s.moveY || 0) * 0.6 * dt - (s.mouseDY || 0) * 0.0025, -1.2, 0.3);
       h.moving = false;
       if ((s.jab || s.fireHeld) && h.snipeCD <= 0) {
         h.snipeCD = SNIPE_CD;
@@ -732,9 +738,15 @@ export class World {
     h.swingT = Math.max(0, h.swingT - dt);
     h.shootT = Math.max(0, h.shootT - dt);
 
-    let mx = s.moveX || 0, mz = -(s.moveY || 0);
+    if (s.mouseLook) {
+      h.face = wrap(h.face + (s.mouseDX || 0) * 0.0025);
+      h.lookPitch = clamp((h.lookPitch || 0) - (s.mouseDY || 0) * 0.0025, -1.2, 0.65);
+    }
+    const forwardX = Math.cos(h.face), forwardZ = Math.sin(h.face);
+    let mx = forwardX * (s.moveY || 0) - forwardZ * (s.moveX || 0);
+    let mz = forwardZ * (s.moveY || 0) + forwardX * (s.moveX || 0);
     const mag = Math.hypot(mx, mz);
-    if (mag > 0.15) h.face = Math.atan2(mz, mx);
+    if (mag > 0.15 && !s.mouseLook) h.face = Math.atan2(mz, mx);
     if (s.cross && h.rollCD <= 0 && h.rollT <= 0) {
       h.rollT = ROLL_TIME; h.rollCD = ROLL_CD;
       h.rollDir = mag > 0.15 ? Math.atan2(mz, mx) : h.face;
@@ -1262,6 +1274,15 @@ export class World {
     if (!j.alive) return;
     h.x = j.x; h.z = j.z;
     j.gunCD -= dt;
+    if (s.mouseLook) {
+      if (j.scope) {
+        j.scope.yaw = wrap(j.scope.yaw - (s.mouseDX || 0) * 0.0025);
+        j.scope.pitch = clamp(j.scope.pitch - (s.mouseDY || 0) * 0.0025, -1.35, 0.35);
+      } else {
+        j.yaw = wrap(j.yaw - (s.mouseDX || 0) * 0.0025);
+        j.pitch = clamp(j.pitch - (s.mouseDY || 0) * 0.0025, -1, 1);
+      }
+    }
     if (s.upper) {
       if (j.landed && Math.abs(j.speed) < 4) { this.getOut(); return; }
       // Hovering in the rocket (LB / RB): leave the pilot seat and walk around the cabin

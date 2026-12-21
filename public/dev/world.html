@@ -46,7 +46,7 @@ const input = new Input(), sound = new Sound(), ui = new UI();
 let screen = 'world';
 const wui = new WorldUI({ ui, sound, input, actions: { resume: () => go('world'), quit: () => location.reload() } });
 function go(s) { screen = s; ui.show({ world: 'none', worldPause: 'wd-pause' }[s]); wui.show(s); }
-const world = new World({ input, demo: q.get('demo') === '1' });
+const world = new World({ input, mouse: wui.mouse, demo: q.get('demo') === '1' });
 if (!q.get('demo')) world.war = new WarZones(world);
 world.on((e, w) => {
   wui.onEvent(e, w);

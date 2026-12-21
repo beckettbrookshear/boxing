@@ -285,14 +285,18 @@ hero play, `?skip=5` starts at the boss, `?god=1` can't be hurt). `index.html?au
 
 ## 🎯 Army
 
-You're a sniper for the blue army. The red army attacks in 5 waves (soldiers, heavies, then
-tanks). Your CPU soldiers march out and fight on their own, and you pick enemies off. Beat every
+You're a sniper for the blue army. The red army attacks in 7 waves (soldiers, heavies, and
+increasing numbers of tanks). Your CPU soldiers march out and fight on their own, and you pick enemies off. Beat every
 wave to win; if too many enemies reach your base, you lose. Play alone or with a friend
 (**Players: 2** on the Army menu: a split screen, both of you on the blue team).
 
 - **Walking:** you start on the sniper tower. Walk off the back or sides to go down onto the
   battlefield (the sandbags stop you falling off the front), and walk under the tower to climb its
   ladder back up.
+- **Tank:** approach the blue tank and press Y (controller), T (one-player keyboard), V (player
+  one), or B (player two) to drive it. Movement controls steer and drive; your aim controls move
+  the turret, and your usual fire button launches an explosive cannon shell. Press the same key
+  again to get out.
 - **Health:** red soldiers and tanks shoot at a sniper who comes in range. You heal after a few
   seconds without being hit. If you go down, you're back on the tower 5 seconds later.
 - **Guns:** Classic Sniper, Rapid Marksman (hold to fire), Thunder .50 (shoots through a line of
@@ -307,6 +311,7 @@ wave to win; if too many enemies reach your base, you lose. Play alone or with a
 | Shoot | RT / A | Click / J | Click / F | O / Enter |
 | Reload | X | R | R | H |
 | Switch gun | LB / RB | Q / E / wheel | Q / E | , / . |
+| Enter / leave nearby tank | Y | T | V | B |
 
 The rules are in `public/js/game/army.js`, the 3D scene in `render/army.js`, and the HUD in
 `js/armyui.js`. `dev/zz-army-test.html` checks the rules. `index.html?autostart=army` (or
@@ -321,6 +326,10 @@ landmarks to play the other games as missions for trophies.
 Small blue and Red Army skirmishes break out across the land, with larger battles at the named
 war zones. Skirmishes continue to receive reinforcements while players are nearby.
 
+- **On foot:** use the arrow keys or WASD to move relative to the way the camera is facing. Click
+  the game to start mouse-look; double-click to stop looking and use the regular
+  cursor again. Mouse look also aims from sniper towers and steers while flying (P1 in 2-player
+  mode). Press **C** to switch between first- and third-person views.
 - **Start With:** on the Mega Mix menu, pick the vehicle each player starts with:
   | Vehicle | How it moves |
   |---|---|

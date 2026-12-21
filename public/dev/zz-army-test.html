@@ -1,13 +1,13 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>Army 2-player / walking test</title>
+<title>Army campaign and tank test</title>
 <pre id="out">running…</pre>
 <script type="module">
 // Headless checks for game/army.js: walking, the tower, getting hurt and
 // respawning, 2-player controls, and whole battles running to the end.
 const out = document.getElementById('out');
 try {
-const { ArmyGame, TOWER, SNIPER, FIELD, DOWN_TIME } = await import('../js/game/army.js');
+const { ArmyGame, TOWER, SNIPER, FIELD, DOWN_TIME, WAVES } = await import('../js/game/army.js');
 const { KEYMAPS } = await import('../js/input.js');
 const lines = [];
 let fails = 0;
@@ -18,6 +18,8 @@ const blank = () => ({ moveX: 0, moveY: 0, block: false, fireHeld: false, jab: f
 const fakeInput = () => ({ keys: new Set(), pads: [], state: blank(), players: [blank(), blank()],
   slots: [{ label: KEYMAPS.left.label, pad: null }, { label: KEYMAPS.right.label, pad: null }] });
 const run = (g, t, each) => { for (let i = 0; i < t * 60; i++) { if (each) each(g); g.update(1 / 60); } };
+
+check('campaign has seven waves', WAVES === 7, `waves=${WAVES}`);
 
 // 1. Two snipers start on the tower
 seed(1);
@@ -75,10 +77,33 @@ check('back on the tower, healed', p1.alive && p1.hp === p1.maxHp && p1.y === TO
   check('enemies shoot at a sniper in range', hurt > 0, `hits: ${hurt}`);
 }
 
-// 7. Whole battles run to the end: 1 player, 2 players, and the menu demo
+// 7. A nearby player tank can be entered, driven, fired, and exited
+{
+  seed(8);
+  const tankInput = fakeInput();
+  const tankGame = new ArmyGame({ input: tankInput, players: 1 });
+  run(tankGame, 3);
+  const s = tankGame.sniper;
+  s.x = s.vehicle.x;
+  s.z = s.vehicle.z;
+  tankInput.keys.add('KeyT'); tankGame.update(1 / 60); tankInput.keys.delete('KeyT'); tankGame.update(1 / 60);
+  check('T enters a nearby tank', s.inTank, `tank=${s.inTank}`);
+  const z = s.vehicle.z, yaw = s.vehicle.yaw;
+  tankInput.keys.add('KeyW'); run(tankGame, 0.5); tankInput.keys.delete('KeyW');
+  tankInput.keys.add('KeyD'); run(tankGame, 0.5); tankInput.keys.delete('KeyD');
+  check('movement controls drive and steer the tank', s.vehicle.z < z && s.vehicle.yaw > yaw, `z ${z.toFixed(1)} -> ${s.vehicle.z.toFixed(1)}`);
+  const shots = s.stats.shots;
+  tankInput.state.jab = true; tankGame.update(1 / 60); tankInput.state.jab = false;
+  check('tank cannon fires and enters cooldown', s.stats.shots === shots + 1 && s.cd > 0 && s.vehicle.fireT > 0);
+  tankInput.keys.add('KeyT'); tankGame.update(1 / 60); tankInput.keys.delete('KeyT');
+  check('T exits the tank', !s.inTank, `tank=${s.inTank}`);
+}
+
+// 8. Active snipers (or the menu demo) can finish the campaign
 for (const [label, opts] of [['1 player', { players: 1 }], ['2 players', { players: 2 }], ['demo', { demo: true }]]) {
   seed(42);
   const gg = new ArmyGame({ input: opts.demo ? null : fakeInput(), ...opts });
+  if (!opts.demo) gg.readControls = (sn) => gg.cpuControls(sn, 1 / 30);
   let t = 0, nan = false;
   while (!gg.over && t < 900) { gg.update(1 / 30); t += 1 / 30; for (const s of gg.snipers) if (!isFinite(s.x + s.y + s.z + s.yaw + s.pitch)) nan = true; }
   check(`${label}: battle finishes`, gg.over, `${gg.phase} after ${t.toFixed(0)}s, wave ${gg.wave}, kills ${gg.stats.kills}`);

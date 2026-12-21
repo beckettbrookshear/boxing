@@ -1381,13 +1381,18 @@ export class WorldScene {
       }
     } else {
       if (firstPerson) {
-        const fx = Math.cos(h.face), fz = Math.sin(h.face);
+        const pitch = h.lookPitch || 0;
+        const horizontal = Math.cos(pitch);
+        const fx = Math.cos(h.face) * horizontal, fz = Math.sin(h.face) * horizontal;
         pos = v(h.x, LAND_Y + (h.elev || 0) + 1.5, h.z);
-        look = v(h.x + fx * 18, LAND_Y + (h.elev || 0) + 1.4, h.z + fz * 18);
+        look = v(h.x + fx * 18, LAND_Y + (h.elev || 0) + 1.5 + Math.sin(pitch) * 18, h.z + fz * 18);
         fov = 74;
       } else {
-        pos = v(h.x, LAND_Y + 7.5, h.z + 12);
-        look = v(h.x, LAND_Y + 1.2, h.z - 5);
+        const pitch = h.lookPitch || 0;
+        const horizontal = Math.cos(pitch);
+        const fx = Math.cos(h.face), fz = Math.sin(h.face);
+        pos = v(h.x - fx * 12, LAND_Y + 7.5, h.z - fz * 12);
+        look = v(h.x + fx * horizontal * 5, LAND_Y + 1.2 + Math.sin(pitch) * 5, h.z + fz * horizontal * 5);
       }
     }
     const k = dt > 0 ? 1 - Math.exp(-(h.inJet ? 6 : 5) * dt) : 1;

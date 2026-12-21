@@ -9,10 +9,16 @@ import { GUNS, GUN_IDS } from './game/army.js';
 
 // What each control scheme's keys do (see game/army.js).
 const HELP = {
-  pad: '🎮 Left stick walk · right stick aim · LT scope · RT / A shoot · X reload · LB / RB switch gun',
-  full: '⌨ WASD walk · mouse / arrows aim · right-click / Space scope · click / J shoot · R reload · Q / E switch gun',
-  left: '⌨ WASD walk · mouse aim · right-click / Space scope · click / F shoot · R reload · Q / E switch gun',
-  right: '⌨ Arrows walk · I J K L aim · U scope · O / Enter shoot · H reload · , / . switch gun',
+  pad: '🎮 Left stick walk · right stick aim · LT scope · RT / A shoot · X reload · LB / RB switch gun · Y tank',
+  full: '⌨ WASD walk · mouse / arrows aim · right-click / Space scope · click / J shoot · R reload · Q / E switch gun · T tank',
+  left: '⌨ WASD walk · mouse aim · right-click / Space scope · click / F shoot · R reload · Q / E switch gun · V tank',
+  right: '⌨ Arrows walk · I J K L aim · U scope · O / Enter shoot · H reload · , / . switch gun · B tank',
+};
+const TANK_HELP = {
+  pad: '🎮 Left stick drive · right stick aim · RT / A fire cannon · Y exit tank',
+  full: '⌨ WASD drive · mouse / arrows aim · click / J fire cannon · T exit tank',
+  left: '⌨ WASD drive · mouse aim · click / F fire cannon · V exit tank',
+  right: '⌨ Arrows drive · I J K L aim · O / Enter fire cannon · B exit tank',
 };
 
 const CSS = `
@@ -234,17 +240,17 @@ export class ArmyUI {
       const pv = this.pvs[i], q = pv.q, gun = GUNS[sn.gun];
       // Which keys to use (it changes as controllers connect).
       const keys = g.scheme(sn);
-      this.set(q('.help'), 'help', !two && keys === 'full' && this.input.pads.length ? `${HELP.pad}<br>${HELP.full}` : HELP[keys], pv.last);
+      this.set(q('.help'), 'help', sn.inTank ? TANK_HELP[keys] : !two && keys === 'full' && this.input.pads.length ? `${HELP.pad}<br>${HELP.full}` : HELP[keys], pv.last);
       // Scope fades in over the plain crosshair
       const scope = Math.max(0, Math.min(1, (sn.zoomK - 0.45) / 0.4));
       q('.scope').style.opacity = String(scope);
       q('.cross').style.opacity = String(sn.alive ? 1 - scope : 0);
-      this.set(q('.gun .name'), 'gun', `${gun.icon} ${gun.name}`, pv.last);
+      this.set(q('.gun .name'), 'gun', sn.inTank ? '🛡 Tank Cannon' : `${gun.icon} ${gun.name}`, pv.last);
       const n = sn.ammo[sn.gun];
-      this.set(q('.gun .ammo'), 'ammo', `${'▮'.repeat(n)}<span class="out">${'▮'.repeat(gun.mag - n)}</span>`, pv.last);
+      this.set(q('.gun .ammo'), 'ammo', sn.inTank ? (sn.cd > 0 ? 'RELOADING' : 'READY') : `${'▮'.repeat(n)}<span class="out">${'▮'.repeat(gun.mag - n)}</span>`, pv.last);
       const k = Math.round((1 - sn.reloadT / gun.reload) * 8);
-      this.set(q('.gun .reload'), 'reload', sn.reloadT > 0 ? `Reloading ${'■'.repeat(k)}${'□'.repeat(8 - k)}` : '', pv.last);
-      this.set(q('.gun .others'), 'others', GUN_IDS.map((id) => (id === sn.gun ? `<b>${GUNS[id].icon}</b>` : GUNS[id].icon)).join(' '), pv.last);
+      this.set(q('.gun .reload'), 'reload', sn.inTank ? (sn.cd > 0 ? `${sn.cd.toFixed(1)}s` : '') : sn.reloadT > 0 ? `Reloading ${'■'.repeat(k)}${'□'.repeat(8 - k)}` : '', pv.last);
+      this.set(q('.gun .others'), 'others', sn.inTank ? 'EXPLOSIVE SHELL' : GUN_IDS.map((id) => (id === sn.gun ? `<b>${GUNS[id].icon}</b>` : GUNS[id].icon)).join(' '), pv.last);
       // Health
       const fill = q('.hp .fill');
       fill.style.width = (sn.hp / sn.maxHp) * 100 + '%';
@@ -355,6 +361,14 @@ export class ArmyUI {
       case 'respawn': this.shout('BACK ON THE TOWER', 1.4, view); break;
       case 'tankFire':
         if (ok) sound.noiseBurst({ freq: 160, q: 0.5, dur: 0.35, gain: 0.25, type: 'lowpass' });
+        break;
+      case 'cannonFire':
+        if (ok) sound.noiseBurst({ freq: 100, q: 0.45, dur: 0.5, gain: 0.5, type: 'lowpass' });
+        input.rumble(0.75, 0.6, 180, slot);
+        break;
+      case 'tank':
+        this.shout(e.entered ? 'TANK READY' : 'ON FOOT', 1, view);
+        if (ok) sound.block();
         break;
       case 'explode': {
         const mine = e.by && e.by.isSniper;

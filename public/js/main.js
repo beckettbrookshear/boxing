@@ -566,7 +566,7 @@ function startWorld() {
   setArmy(null);
   app.match = null;
   app.mode = settings.worldPlayers === 2 ? '1v1' : '1vCPU';   // who plays on what (input slots)
-  const world = new World({ input, players: settings.worldPlayers, crafts: [settings.worldCraft, settings.worldCraft2] });
+  const world = new World({ input, mouse: worldUI.mouse, players: settings.worldPlayers, crafts: [settings.worldCraft, settings.worldCraft2] });
   world.war = new WarZones(world);   // the battles all over the countryside
   world.citizen = new Citizen(world);   // peacetime once the war is won: businesses and jobs
   world.on((e, w) => {

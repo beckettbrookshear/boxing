@@ -12,6 +12,7 @@
 //   right stick / mouse / arrow keys     aim          B / K                              scope on/off
 //   RT / A / J / left mouse              shoot        X / L / R                          reload
 //   LB RB / Q E / mouse wheel            switch gun
+//   Y / T / V / B                         enter or leave a nearby tank
 // 2 players on one keyboard: left = WASD walk, mouse aim, F / click shoot,
 // Space / right mouse scope, G scope on/off, R reload, Q E switch gun;
 // right = arrows walk, I J K L aim, O / Enter shoot, U / right Shift scope,
@@ -29,6 +30,7 @@ export const GUNS = {
   boom:    { name: 'Boom Rifle', icon: '🧨', desc: 'Exploding shots hit everyone nearby', dmg: 90, head: 1.3, zoom: 3, cd: 1.4, mag: 4, reload: 2.8, tank: 1.2, blast: 3.6, kick: 1.4 },
 };
 export const GUN_IDS = Object.keys(GUNS);
+export const TANK_CANNON = { name: 'Tank Cannon', dmg: 280, splash: 130, radius: 5, range: 180, reload: 2.4 };
 
 // range: how far they shoot from; cd: time between shots; acc: chance to hit;
 // r: body radius; baseDmg: damage to the base if they reach it.
@@ -55,7 +57,10 @@ export const SNIPER_LOOKS = [
   { name: 'P2', cloth: 0x2aa0b4, dark: 0x1a6474 },
 ];
 const SNIPER_DEF = { name: 'Sniper', r: 0.35 };
-export const WAVES = 5;
+const TANK_DRIVE_SPEED = 6;
+const TANK_TURN_SPEED = 1.25;
+const TANK_INTERACT_RANGE = 4;
+export const WAVES = 7;
 const MAX_ALLIES = 7, ALLY_EVERY = 3.2, START_ALLIES = 4;
 const HOLD_Z = FIELD.foeZ + 12; // your soldiers hold this line in front of the enemy fort
 const INTRO = 2.5, WAVE_GAP = 3;
@@ -85,9 +90,10 @@ function anglesTo(o, x, y, z) {
 function waveList(n) {
   const list = [];
   for (let i = 0; i < 2 + n * 2; i++) list.push('rifle');
-  for (let i = 0; i < n - 1; i++) list.splice(Math.floor(Math.random() * list.length), 0, 'heavy');
+  for (let i = 0; i < Math.min(n - 1, 5); i++) list.splice(Math.floor(Math.random() * list.length), 0, 'heavy');
   if (n >= 3) list.splice(Math.floor(list.length / 2), 0, 'tank');
   if (n >= 5) list.push('tank');
+  if (n >= 7) list.push('tank');
   return list;
 }
 
@@ -333,6 +339,7 @@ export class ArmyGame {
     this.emit('hurt', { sniper: sn, dmg });
     if (sn.hp <= 0) {
       sn.alive = false;
+      sn.inTank = false;
       sn.downT = DOWN_TIME;
       sn.toggled = false;
       sn.reloadT = 0;
@@ -408,10 +415,12 @@ export class ArmyGame {
     return {
       id: 's' + i, index: i, slot, isSniper: true, team: 0, def: SNIPER_DEF, name: look.name, look,
       x, y: TOWER.floor, z: SNIPER.z, vy: 0, moving: false, walk: 0, climbing: false,
+      vehicle: { x: SNIPER.x + (slot == null ? 5 : i === 0 ? -5 : 5), z: SNIPER.z, yaw: 0, fireT: 0 },
+      inTank: false, tankCD: 0,
       yaw: 0, pitch: -0.2, zoom: 1, zoomK: 0, gun, toggled: false, wasScoped: false,
       ammo: Object.fromEntries(GUN_IDS.map((g) => [g, GUNS[g].mag])), cd: 0, reloadT: 0, kick: 0,
       hp: SNIPER_HP, maxHp: SNIPER_HP, alive: true, downT: 0, hurtT: 0, calmT: 0,
-      prevRT: false, prevKeys: new Set(),
+      prevRT: false, prevY: false, prevKeys: new Set(),
       stats: { shots: 0, hits: 0, kills: 0, heads: 0, tanks: 0, longest: 0, downs: 0 },
     };
   }
@@ -443,7 +452,7 @@ export class ArmyGame {
 
   readControls(sn) {
     const inp = this.input;
-    const c = { moveX: 0, moveY: 0, aimX: 0, aimY: 0, mdx: 0, mdy: 0, mouse: false, fire: false, fireHeld: false, zoomHeld: false, zoomToggle: false, reload: false, swap: 0 };
+    const c = { moveX: 0, moveY: 0, aimX: 0, aimY: 0, mdx: 0, mdy: 0, mouse: false, fire: false, fireHeld: false, zoomHeld: false, zoomToggle: false, reload: false, swap: 0, tankToggle: false };
     if (!inp) return c;
     const scheme = this.scheme(sn);
     const s = sn.slot == null ? inp.state : inp.players[sn.slot];
@@ -459,11 +468,12 @@ export class ArmyGame {
     };
 
     // Controllers: left stick / D-pad walk, right stick aims, LT scope, RT shoot.
-    let lt = false, rt = false;
+    let lt = false, rt = false, y = false;
     for (const p of pads) {
       const b = p.buttons, btn = (i) => !!(b[i] && (b[i].pressed || b[i].value > 0.35));
       lt = lt || btn(6);
       rt = rt || btn(7);
+      y = y || btn(3);
       const [mx, my] = stick(p.axes[0] || 0, p.axes[1] || 0);
       c.moveX += mx + (btn(15) ? 1 : 0) - (btn(14) ? 1 : 0);
       c.moveY += -my + (btn(12) ? 1 : 0) - (btn(13) ? 1 : 0);
@@ -472,7 +482,9 @@ export class ArmyGame {
       c.aimY -= ay;
     }
     const rtEdge = rt && !sn.prevRT;
+    c.tankToggle = y && !sn.prevY;
     sn.prevRT = rt;
+    sn.prevY = y;
     c.fire = rtEdge;
     c.fireHeld = rt;
     c.zoomHeld = lt;
@@ -490,6 +502,7 @@ export class ArmyGame {
       c.zoomToggle = edge('KeyM');
       c.reload = edge('KeyH');
       c.swap = edge('Period') ? 1 : edge('Comma') ? -1 : 0;
+      c.tankToggle = c.tankToggle || edge('KeyB');
     } else {
       // full / left keyboard, or a controller (its buttons come through `s`)
       if (scheme !== 'pad') {
@@ -501,6 +514,9 @@ export class ArmyGame {
         c.aimY += keyAxis('ArrowDown', 'ArrowUp');
         c.zoomHeld = c.zoomHeld || held('Space') || held('ShiftLeft') || held('ShiftRight');
         c.reload = held('KeyR') && !sn.prevKeys.has('KeyR');
+        c.tankToggle = c.tankToggle || edge('KeyT');
+      } else if (scheme === 'left') {
+        c.tankToggle = c.tankToggle || edge('KeyV');
       }
       c.fire = c.fire || s.jab;
       c.fireHeld = c.fireHeld || s.fireHeld;
@@ -603,8 +619,81 @@ export class ArmyGame {
     }
   }
 
+  toggleTank(sn) {
+    if (sn.inTank) {
+      sn.inTank = false;
+      sn.tankCD = 0.35;
+      this.emit('tank', { sniper: sn, entered: false });
+      return;
+    }
+    if (Math.hypot(sn.x - sn.vehicle.x, sn.z - sn.vehicle.z) > TANK_INTERACT_RANGE) return;
+    sn.inTank = true;
+    sn.y = 0;
+    sn.vehicle.fireT = 0;
+    sn.cd = 0;
+    sn.yaw = sn.vehicle.yaw;
+    sn.pitch = -0.08;
+    sn.tankCD = 0.35;
+    this.emit('tank', { sniper: sn, entered: true });
+  }
+
+  moveTank(sn, c, dt) {
+    const tank = sn.vehicle;
+    sn.tankCD = Math.max(0, sn.tankCD - dt);
+    if (c.tankToggle && sn.tankCD <= 0) this.toggleTank(sn);
+    if (!sn.inTank) return;
+
+    tank.yaw += c.moveX * TANK_TURN_SPEED * (c.moveY < 0 ? -1 : 1) * dt;
+    const speed = TANK_DRIVE_SPEED * c.moveY * dt;
+    tank.x = clamp(tank.x + Math.sin(tank.yaw) * speed, -BOUNDS.x, BOUNDS.x);
+    tank.z = clamp(tank.z - Math.cos(tank.yaw) * speed, BOUNDS.zMin, BOUNDS.zMax);
+    sn.x = tank.x;
+    sn.y = 0;
+    sn.z = tank.z;
+    sn.moving = Math.abs(speed) > 0.01;
+    sn.yaw = angDiff(sn.yaw + c.mdx + c.aimX * 1.8 * dt, 0);
+    sn.pitch = clamp(sn.pitch + c.mdy + c.aimY * 1.35 * dt, PITCH_MIN, PITCH_MAX);
+    sn.zoomK += ((c.zoomHeld || sn.toggled ? 1 : 0) - sn.zoomK) * Math.min(1, dt * 12);
+    sn.zoom = 1 + 0.6 * sn.zoomK;
+    sn.kick = Math.max(0, sn.kick - dt * 2);
+    if (sn.vehicle.fireT > 0) sn.kick = Math.max(sn.kick, 0.25);
+    if (this.phase === 'play' && (c.fire || c.fireHeld) && sn.cd <= 0) this.fireTank(sn);
+  }
+
+  fireTank(sn) {
+    sn.cd = TANK_CANNON.reload;
+    sn.vehicle.fireT = 0.18;
+    sn.kick = 1;
+    this.stats.shots++;
+    sn.stats.shots++;
+    const o = { x: sn.vehicle.x, y: 1.85, z: sn.vehicle.z };
+    const d = aimDir(sn.yaw, sn.pitch);
+    const at = (t) => ({ x: o.x + d.x * t, y: o.y + d.y * t, z: o.z + d.z * t });
+    const ground = d.y < 0 ? -o.y / d.y : Infinity;
+    const far = Math.min(ground, TANK_CANNON.range);
+    const hits = this.raycast(o, d).filter((h) => h.t < far);
+    const first = hits[0];
+    let end = at(far), hit = false, dist = 0;
+    if (first) {
+      end = at(first.t);
+      this.damage(first.u, TANK_CANNON.dmg, sn, false, end);
+      hit = true;
+      dist = first.t;
+    }
+    const blastAt = { x: end.x, y: 0, z: end.z };
+    if (this.blast(blastAt, TANK_CANNON.radius, TANK_CANNON.splash, 0, sn, first && first.u) > 0) hit = true;
+    if (hit) {
+      this.stats.hits++;
+      sn.stats.hits++;
+      sn.stats.longest = Math.max(sn.stats.longest, Math.round(dist));
+    }
+    this.emit('cannonFire', { sniper: sn, from: o, to: end });
+  }
+
   updateSniper(sn, dt) {
     sn.hurtT = Math.max(0, sn.hurtT - dt);
+    sn.vehicle.fireT = Math.max(0, sn.vehicle.fireT - dt);
+    sn.cd -= dt;
     if (!sn.alive) {
       sn.zoomK += (0 - sn.zoomK) * Math.min(1, dt * 12);
       sn.zoom = 1 + (GUNS[sn.gun].zoom - 1) * sn.zoomK;
@@ -621,8 +710,12 @@ export class ArmyGame {
 
     const c = this.demo ? this.cpuControls(sn, dt) : this.readControls(sn);
     const canShoot = this.phase === 'play';
-    if (!this.over) this.moveSniper(sn, c, dt);
+    if (!this.demo && c.tankToggle && !this.over && !sn.inTank) this.toggleTank(sn);
+    if (sn.inTank && c.zoomToggle) sn.toggled = !sn.toggled;
+    if (sn.inTank) this.moveTank(sn, c, dt);
+    else if (!this.over) this.moveSniper(sn, c, dt);
     else sn.moving = false;
+    if (sn.inTank) return;
 
     if (c.swap && !this.over) {
       sn.gun = GUN_IDS[(GUN_IDS.indexOf(sn.gun) + c.swap + GUN_IDS.length) % GUN_IDS.length];
@@ -663,7 +756,6 @@ export class ArmyGame {
     sn.yaw = angDiff(sn.yaw, 0); // free to turn all the way around
     sn.pitch = clamp(sn.pitch, PITCH_MIN, PITCH_MAX);
 
-    sn.cd -= dt;
     sn.kick = Math.max(0, sn.kick - dt * 5);
     if (sn.reloadT > 0) {
       sn.reloadT -= dt;

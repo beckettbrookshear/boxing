@@ -75,6 +75,7 @@ export class ArmyScene {
     this.partGeo = new THREE.BoxGeometry(1, 1, 1);
     this.partMats = new Map();
     this.buildWorld();
+    this.playerTanks = game.snipers.map((sn) => ({ sn, fig: this.buildTank({ team: 0 }) }));
     // With 2 players, each sees the other's sniper.
     this.sniperFigs = game.snipers.length > 1 ? game.snipers.map((sn) => {
       const fig = this.buildSoldier({ team: 0, id: sn.index, kind: 'sniper', def: {} }, sn.look);
@@ -425,6 +426,11 @@ export class ArmyScene {
         this.flashAt(e.from, 0xffd060, 1.2, 0.15);
         this.burst(e.from, 0x777777, 6, { speed: 0.8, up: 1, size: 0.4, life: 1, grav: -0.5 });
         break;
+      case 'cannonFire':
+        this.line(e.from, e.to, 0xffd060, 0.2, 1);
+        this.flashAt(e.from, 0xffd060, 1.8, 0.2);
+        this.burst(e.from, 0x777777, 8, { speed: 1, up: 1.2, size: 0.35, life: 1, grav: -0.5 });
+        break;
       case 'explode': {
         const big = e.r > 3;
         this.flashAt({ ...e.at, y: 0.5 }, 0xffa030, e.r, 0.3);
@@ -459,6 +465,7 @@ export class ArmyScene {
   // The other player sees your sniper: walking, aiming, falling when down.
   poseSniper(fig, sn, dt) {
     fig.root.position.set(sn.x, sn.y, sn.z);
+    fig.root.visible = sn.alive && !sn.inTank;
     fig.root.rotation.y = Math.PI - sn.yaw;
     const flash = sn.hurtT > 0 ? 0.7 : 0;
     for (const m of fig.mats) m.emissive.setRGB(flash, flash * 0.5, flash * 0.5);
@@ -483,7 +490,9 @@ export class ArmyScene {
     const yaw = sn.yaw + Math.sin(t * 0.9 + view.i) * sway;
     const pitch = sn.pitch + Math.sin(t * 1.3 + view.i) * sway * 0.7 + sn.kick * 0.012 * (GUNS[sn.gun].kick || 1) / sn.zoom;
     const d = aimDir(yaw, pitch);
-    const eye = eyeOf(sn);
+    const eye = sn.inTank
+      ? { x: sn.vehicle.x, y: 2.15, z: sn.vehicle.z }
+      : eyeOf(sn);
     // Down: the view drops to the ground and tips over.
     const down = sn.alive ? 0 : Math.min(1, (DOWN_TIME - sn.downT) / 0.4);
     if (down > 0) eye.y = sn.y + EYE - (EYE - 0.3) * down;
@@ -498,7 +507,7 @@ export class ArmyScene {
     // The rifle: hidden behind the scope when zoomed, kicks when fired, dips to reload.
     if (view.gunId !== sn.gun) this.buildGun(view, sn.gun);
     const gm = view.gunModel;
-    gm.visible = sn.zoomK < 0.6 && sn.alive;
+    gm.visible = sn.zoomK < 0.6 && sn.alive && !sn.inTank;
     const reload = sn.reloadT > 0 ? Math.sin(Math.min(1, 1 - sn.reloadT / GUNS[sn.gun].reload) * Math.PI) : 0;
     const bob = sn.moving ? Math.sin(sn.walk) * 0.015 : 0;
     // Narrower (split screen) views: a slightly smaller rifle, closer to the middle
@@ -507,6 +516,18 @@ export class ArmyScene {
     gm.position.set(0.24 * narrow + bob, -0.22 - sn.zoomK * 0.2 - reload * 0.15 - Math.abs(bob), -0.3 + sn.kick * 0.07);
     gm.rotation.set(sn.kick * 0.12 - reload * 0.6 - (sn.climbing ? 0.9 : 0), -0.06, reload * 0.4);
     if (view.muzzleT > 0) { view.muzzleT -= dt; if (view.muzzleT <= 0) view.muzzle.visible = false; }
+  }
+
+  posePlayerTanks() {
+    for (const { sn, fig } of this.playerTanks) {
+      const t = sn.vehicle;
+      fig.root.position.set(t.x, 0, t.z);
+      fig.root.rotation.y = Math.PI - t.yaw;
+      fig.turret.rotation.y = t.yaw - sn.yaw;
+      fig.muzzle.visible = t.fireT > 0;
+      fig.body.position.y = sn.moving ? Math.sin(this.time * 18 + sn.index) * 0.03 : 0;
+      fig.root.visible = sn.alive;
+    }
   }
 
   render(dt) {
@@ -530,6 +551,7 @@ export class ArmyScene {
       this.figs.delete(id);
     }
     this.sniperFigs.forEach((fig, i) => this.poseSniper(fig, g.snipers[i], dt));
+    this.posePlayerTanks();
     for (const f of this.flags) f.rotation.y = Math.sin(t * 2.2 + f.position.x) * 0.25;
 
     // Effects
