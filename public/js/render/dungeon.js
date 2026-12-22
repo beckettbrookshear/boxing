@@ -1591,6 +1591,17 @@ export class DungeonScene {
       if (relic.id === 'crystal') {
         const c = new THREE.Mesh(new THREE.OctahedronGeometry(0.35), new THREE.MeshLambertMaterial({ color: relic.color, emissive: 0x2a6080, transparent: true, opacity: 0.9 }));
         c.scale.y = 1.6; holder.add(c);
+      } else if (relic.id === 'orb') {
+        // A power orb (Mega Mix's power dungeons, game/orbs.js): a glowing
+        // ball with the power's picture in it
+        const ball = new THREE.Mesh(new THREE.IcosahedronGeometry(0.42, 2), new THREE.MeshLambertMaterial({ color: relic.color, emissive: relic.color, emissiveIntensity: 0.6, transparent: true, opacity: 0.55, depthWrite: false }));
+        holder.add(ball);
+        const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+        const cx = cv.getContext('2d'); cx.font = '88px sans-serif'; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText(relic.icon, 64, 70);
+        const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+        const icon = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+        icon.scale.set(0.6, 0.6, 1);
+        holder.add(icon);
       } else if (relic.id === 'heart') {
         const c = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), new THREE.MeshLambertMaterial({ color: 0x5a5a62 }));
         c.rotation.set(0.6, 0.6, 0); holder.add(c);

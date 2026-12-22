@@ -10,6 +10,7 @@
 		A10000000000000000000002 /* GameWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000003 /* GameWebView.swift */; };
 		A10000000000000000000003 /* ServerRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000005 /* ServerRunner.swift */; };
 		A10000000000000000000004 /* public in Resources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000007 /* public */; };
+		A100000000000000000000AC /* AppIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000AC /* AppIcon.icns */; };
 		A10000000000000000000005 /* server.py in Resources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000008 /* server.py */; };
 		A10000000000000000000006 /* TVApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000002 /* TVApp.swift */; };
 		A10000000000000000000007 /* GameWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000003 /* GameWebView.swift */; };
@@ -24,6 +25,7 @@
 		B10000000000000000000005 /* ServerRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerRunner.swift; sourceTree = SOURCE_ROOT; };
 		B10000000000000000000006 /* Info-Mac.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info-Mac.plist; sourceTree = SOURCE_ROOT; };
 		B10000000000000000000007 /* public */ = {isa = PBXFileReference; lastKnownFileType = folder; path = ../public; sourceTree = SOURCE_ROOT; };
+		B100000000000000000000AC /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = AppIcon.icns; sourceTree = SOURCE_ROOT; };
 		B10000000000000000000008 /* server.py */ = {isa = PBXFileReference; lastKnownFileType = text.script.python; path = ../server.py; sourceTree = SOURCE_ROOT; };
 		B10000000000000000000009 /* BlockBrawlersMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BlockBrawlersMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B10000000000000000000010 /* BlockBrawlersTV.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BlockBrawlersTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -56,6 +58,7 @@
 				B10000000000000000000011 /* Info-TV.plist */,
 				B10000000000000000000007 /* public */,
 				B10000000000000000000008 /* server.py */,
+				B100000000000000000000AC /* AppIcon.icns */,
 			);
 			path = .;
 			sourceTree = "<group>";
@@ -125,7 +128,7 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
-		C10000000000000000000004 /* Resources Mac */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000004, A10000000000000000000005, ); runOnlyForDeploymentPostprocessing = 0; };
+		C10000000000000000000004 /* Resources Mac */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000004, A10000000000000000000005, A100000000000000000000AC, ); runOnlyForDeploymentPostprocessing = 0; };
 		C10000000000000000000006 /* Resources TV */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 

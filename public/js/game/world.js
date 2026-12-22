@@ -26,6 +26,7 @@ import { Tunnels, UNDER, SCOOP_T } from './tunnels.js';
 import { Boats } from './boats.js';
 import { Heist } from './heist.js';
 import { updateHunger, regenMul, feed, PICKUP_FILL, SLEEP_COST, HUNGER_MAX } from './hunger.js';
+import { Orbs, updatePowers, hasPower, POWERS, TIER_NAME, SPEED_MUL, TELEPORT_CD, STRENGTH_MUL, STRENGTH_PUSH } from './orbs.js';
 import { MOBS as DUNGEON_MOBS, MELEE as DUNGEON_MELEE, RANGED as DUNGEON_RANGED } from './dungeon.js';
 
 export const LAND_Y = 2;
@@ -741,6 +742,7 @@ export class World {
     this.hero = this.heroes[0];
     this.jet = this.jets[0];
     this.garage = this.findGarage();
+    this.orbs = new Orbs(this);   // powers, won in the power dungeons (game/orbs.js)
   }
 
   // The Vehicle Garage: a pad beside the home runway's parking spots.
@@ -765,11 +767,12 @@ export class World {
     this.emit('swapCraft', { hero: this.heroes[i], craft: next, label: CRAFT[next].label });
   }
 
-  // The hero a monster goes for: the nearest one on foot.
+  // The hero a monster goes for: the nearest one on foot (and not invisible:
+  // game/orbs.js).
   nearestHero(x, z) {
     let best = this.heroes[0], bd = Infinity;
     for (const h of this.heroes) {
-      if (!h.alive || h.inJet || h.under) continue;
+      if (!h.alive || h.inJet || h.under || hasPower(h, 'invisible')) continue;
       const d = Math.hypot(h.x - x, h.z - z);
       if (d < bd) { bd = d; best = h; }
     }
@@ -1008,7 +1011,9 @@ export class World {
     const ok = (x, z) => groundAt(x, z).kind === 'land';
     const ox = e.x, oz = e.z;
     if (ok(nx, nz)) { e.x = nx; e.z = nz; } else if (ok(nx, e.z)) e.x = nx; else if (ok(e.x, nz)) e.z = nz;
-    for (const s of this.solids) {
+    // The Ghost power (game/orbs.js): walls don't stop you (water still does)
+    const ghost = e.kind === 'hero' && hasPower(e, 'ghost') && !e.under && !e.inBuilding;
+    if (!ghost) for (const s of this.solids) {
       if (s.box) {
         // A wall: push back out the side you came from (so a thin wall can't
         // push you through to the far side), else the shorter way
@@ -1040,6 +1045,7 @@ export class World {
       this.jet = this.jets[i];
       const s = this.demo ? {} : this.controls(hero);
       if (!this.demo) updateHunger(this, hero, s, dt);   // the food meter (game/hunger.js)
+      if (!this.demo) updatePowers(this, hero, dt);       // power-orb timers (game/orbs.js)
       if (hero.inBuilding && this.citizen) this.citizen.updateInterior(hero, s, dt);   // inside a city building (game/citizen.js)
       else if (hero.under) this.tunnels.updateUnder(hero, s, dt);   // in your tunnels (game/tunnels.js)
       else if (hero.inRocket) this.updateRocketInterior(s, dt);
@@ -1066,6 +1072,7 @@ export class World {
     this.updateShots(dt);
     this.updateBullets(dt);
     this.updateItems(dt);
+    this.orbs.update(dt);   // collect power orbs, and keep a few near you (game/orbs.js)
     this.updateBombs(dt);
     this.updateSundials(dt);
     this.updateDoom(dt);
@@ -1160,13 +1167,18 @@ export class World {
     const mag = Math.hypot(mx, mz);
     // Building on your land: A places, B stops (instead of attacking and rolling)
     const building = this.ranch.handle(h, s);
-    if (!building && s.cross && h.rollCD <= 0 && h.rollT <= 0) {
+    // RS / U: your powers (game/orbs.js, worldui.js openPowers)
+    if (s.power && !building) this.emit('powersOpen', { hero: h });
+    // With the Teleport power (game/orbs.js), B zaps you ahead instead of rolling
+    if (!building && s.cross && h.rollCD <= 0 && h.rollT <= 0 && hasPower(h, 'teleport') && this.orbs.teleport(h)) h.rollCD = TELEPORT_CD;
+    else if (!building && s.cross && h.rollCD <= 0 && h.rollT <= 0) {
       // Dodge roll the way you're walking (forward if you're standing still)
       h.rollT = ROLL_TIME; h.rollCD = ROLL_CD;
       h.rollDir = mag > 0.15 ? Math.atan2(mz, mx) : h.face;
       this.emit('roll', { hero: h });
     }
     let speed = HERO_SPEED * (h.speedMul || 1) * (h.slowMul || 1);   // /speed (worldcmd.js); sneaking, heavy money bags (game/heist.js)
+    if (hasPower(h, 'speed')) speed *= SPEED_MUL;   // Super Speed (game/orbs.js)
     if (h.swingT > 0) speed *= 0.5;
     if (h.rollT > 0) { h.rollT -= dt; mx = Math.cos(h.rollDir); mz = Math.sin(h.rollDir); speed = ROLL_SPEED; } else if (mag > 1) { mx /= mag; mz /= mag; }
     const ox = h.x, oz = h.z;
@@ -1229,6 +1241,13 @@ export class World {
       if (this.liberated[id] || Math.hypot(d.x - h.x, d.z - h.z) > USE_R) continue;
       h.use = { kind: 'campDungeon', camp: id, level: CAMP_DUNGEONS[id], x: d.x, z: d.z, label: '💀 Go down into the dungeon: take what this army guards to defeat it' };
     }
+    // The power dungeons: win the orb at the end, keep its power forever (game/orbs.js)
+    for (const v of this.orbs.vaults) {
+      if (Math.hypot(v.x - h.x, v.z - h.z) > USE_R) continue;
+      const p = POWERS[v.kind], have = this.orbs.owned[v.kind];
+      h.use = { kind: 'powerDungeon', vault: v, x: v.x, z: v.z,
+        label: have ? `${p.icon} ${p.dungeon}: you have ${p.name} forever! Go in again for gems` : `${p.icon} Go into ${p.dungeon} (${TIER_NAME[p.tier].toLowerCase()}): beat it to get ${p.name} forever` };
+    }
     // Grocery shelves, the checkout, and money bags in a bank vault (game/heist.js)
     const heistUse = this.heist && this.heist.use(h);
     // (by your tunnel's hole in a vault: whichever is closer, the bag or the ladder)
@@ -1238,6 +1257,7 @@ export class World {
       else if (h.use.kind === 'citizen') this.citizen.act(h, h.use);
       else if (h.use.kind === 'heist') this.heist.act(h, h.use);
       else if (h.use.kind === 'campDungeon') this.emit('mission', { kind: 'dungeon', level: h.use.level, camp: h.use.camp });
+      else if (h.use.kind === 'powerDungeon') this.emit('mission', { kind: 'dungeon', level: h.use.vault.level, power: h.use.vault.kind });
       else if (h.use.kind === 'tower') this.climbUp(h, h.use.tower);
       else if (h.use.kind === 'lift') this.rideLift(h, h.use.rig);
       else if (h.use.kind === 'talk') this.talk(h.use.npc);
@@ -1295,18 +1315,19 @@ export class World {
     h.attackCD = w.cd * (big ? 1.3 : 1);
     h.swingT = Math.min(0.3, w.cd * 0.85);
     this.autoAim(h, w.reach + 1.5, 1.2);
-    const dmg = w.dmg * (big ? 1.8 : 1);
+    const strong = hasPower(h, 'strength');   // Super Strength (game/orbs.js)
+    const dmg = w.dmg * (big ? 1.8 : 1) * (strong ? STRENGTH_MUL : 1);
     let hit = 0;
     for (const m of this.mobs) {
       if (!m.alive) continue;
       const dx = m.x - h.x, dz = m.z - h.z, d = Math.hypot(dx, dz) - m.r;
       if (d > w.reach) continue;
       if (w.arc < Math.PI * 2 && Math.abs(wrap(Math.atan2(dz, dx) - h.aim)) > w.arc / 2 + 0.2) continue;
-      this.hurtMob(m, dmg, h, w.push * (big ? 1.5 : 1));
+      this.hurtMob(m, dmg, h, w.push * (big ? 1.5 : 1) * (strong ? STRENGTH_MUL : 1) + (strong ? STRENGTH_PUSH : 0));
       hit++;
     }
     hit += this.mines.swing(h, w.reach, big, h.fistMode ? 'fists' : h.melee);   // ore rocks (game/mine.js)
-    this.emit('swing', { hero: h, weapon: h.fistMode ? 'fists' : h.melee, big, hit });
+    this.emit('swing', { hero: h, weapon: h.fistMode ? 'fists' : h.melee, big, hit, strong });
   }
 
   shoot(h) {
@@ -1363,6 +1384,10 @@ export class World {
 
   hurtHero(dmg, from, h = this.hero) {
     if (!h.alive || h.inJet || h.rollT > 0 || h.safeT > 0 || h.god) return false;   // h.god: /god (worldcmd.js)
+    if (hasPower(h, 'shield')) {   // the Shield power (game/orbs.js)
+      if (!h.shieldT || this.time - h.shieldT > 0.3) { h.shieldT = this.time; this.emit('shieldHit', { hero: h, at: { x: h.x, z: h.z } }); }
+      return false;
+    }
     h.hp -= dmg; h.hurtT = 0.3; h.safeT = 0.45; h.calmT = 0;
     if (from) { const a = Math.atan2(h.z - from.z, h.x - from.x); this.walkTo(h, h.x + Math.cos(a) * 0.35, h.z + Math.sin(a) * 0.35); }
     this.emit('heroHit', { hero: h, dmg, at: { x: h.x, z: h.z } });
@@ -1374,13 +1399,14 @@ export class World {
   updateMob(m, dt) {
     if (m.zone) return;            // Red Army soldiers in a war zone: warzones.js runs them
     if (!m.alive) { m.deadT += dt; return; }
+    if (m.frozenT > 0) { m.moving = false; return; }   // Freeze Blast (game/orbs.js)
     const def = m.def, h = this.nearestHero(m.x, m.z);
     m.hurtT = Math.max(0, m.hurtT - dt);
     m.stateT += dt; m.cd -= dt;
     // Knockback
     if (m.vx || m.vz) { this.walkTo(m, m.x + m.vx * dt, m.z + m.vz * dt); const fr = Math.exp(-8 * dt); m.vx *= fr; m.vz *= fr; if (Math.abs(m.vx) + Math.abs(m.vz) < 0.05) m.vx = m.vz = 0; }
     // (The land is all joined up now: anyone on foot nearby counts.)
-    const sameIsland = !h.inJet && h.alive && groundAt(h.x, h.z).kind === 'land';
+    const sameIsland = !h.inJet && h.alive && !hasPower(h, 'invisible') && groundAt(h.x, h.z).kind === 'land';
     const d = Math.hypot(h.x - m.x, h.z - m.z);
     const toward = Math.atan2(h.z - m.z, h.x - m.x);
     let move = 0, dir = toward;
@@ -2448,6 +2474,14 @@ export class World {
       });
     }
     if (info.gems) this.gold += info.gems;
+    // Back from a power dungeon: out by its gate, with the power if you won it
+    if (info.power) {
+      const v = this.orbs.vaultOf(info.power) || { x: SPAWN.x, z: SPAWN.z };
+      this.heroes.forEach((h, i) => { h.x = v.x + i * 1.5; h.z = v.z + 2.5; h.face = Math.PI / 2; h.alive = true; h.hp = h.maxHp; h.safeT = 3; h.inJet = false; });
+      if (won) this.orbs.unlock(info.power, this.heroes[0]);
+      else this.emit('missionLost', { kind, power: info.power });
+      return;
+    }
     // Back from the dungeon under a camp: bring out its object and the army is beaten
     if (info.camp) {
       const d = campDoor(info.camp);

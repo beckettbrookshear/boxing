@@ -8,6 +8,15 @@ import { cityPlanFrom, foundCity, cityDone, rentOf, CITY_PRICE } from './game/wo
 import { BUILDS, BUILD_IDS, GOODS, underOk, landArea, growPrice, plotPrice, GROW_R, GROW_MAX, PLOT_MAX, PLOT_R, BARTER_BONUS, HAGGLE_MIN } from './game/ranch.js';
 import { BOATS } from './game/boats.js';
 import { HUNGRY, WELL_FED, hungerLabel, foodName, FILL } from './game/hunger.js';
+import { POWERS, POWER_IDS, TIER_NAME, activePowers, hex as orbHex } from './game/orbs.js';
+
+// "340 m north-east" from (x, z) to a spot (the map's up is north: -z)
+const wayTo = (h, p) => {
+  const dx = p.x - h.x, dz = p.z - h.z, d = Math.hypot(dx, dz);
+  if (d < 25) return 'right here';
+  const dirs = ['east', 'south-east', 'south', 'south-west', 'west', 'north-west', 'north', 'north-east'];
+  return `${Math.round(d / 10) * 10} m ${dirs[(Math.round(Math.atan2(dz, dx) / (Math.PI / 4)) + 8) % 8]}`;
+};
 import { GEAR, LANDMARKS, BADGES, ISLANDS, LAKES, RIVERS, WILDWOODS, MAZES, wildwoodEdge, TROPHY_KINDS, MELEE, RANGED, CAMP_IDS, WORLD_R, coastR, groundAt, insideHome, CRAFT, ARTY } from './game/world.js';
 
 const CSS = `
@@ -20,6 +29,16 @@ const CSS = `
 #wd-hud .food .bar.fd .fill.low { background: linear-gradient(#ff7a5a, #d0200a); animation: pulse 0.6s infinite alternate; }
 #wd-hud .food .txt { text-shadow: 0 1px 2px #000; white-space: nowrap; }
 #wd-hud .food .txt.bad { color: #ff9a8a; font-weight: 800; }
+#wd-hud .powers { display: flex; flex-wrap: wrap; gap: 0.35em; margin-top: 0.5vh; font-size: clamp(11px, 1.1vw, 16px); font-weight: 800; }
+#wd-hud .powers .pw { position: relative; overflow: hidden; padding: 0.15em 0.5em 0.3em; border-radius: 8px; background: #0009; border: 2px solid var(--c);
+  box-shadow: 0 0 10px var(--c); text-shadow: 0 1px 2px #000; white-space: nowrap; }
+#wd-hud .powers .pw.low { animation: pulse 0.35s infinite alternate; }
+#wd-hud .powers .pw.dim { box-shadow: none; opacity: 0.75; }
+#wd-hud .powers .pw i { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--c); }
+#wd-hud .powers .bag { padding: 0.15em 0.5em; border-radius: 8px; background: #0007; border: 2px solid #fff4; white-space: nowrap; }
+#wd-hud .pwtint { position: absolute; inset: 0; pointer-events: none; transition: box-shadow 0.4s; }
+#wd-trade .orb { display: inline-block; width: 1.7em; text-align: center; filter: drop-shadow(0 0 6px var(--c)); }
+#wd-trade .row .on { color: #9f9; font-weight: 800; margin-left: 0.4em; }
 #wd-hud .food.hidden { display: none; }
 #wd-hud .heisttip { position: absolute; left: 50%; bottom: 31%; transform: translateX(-50%); font-size: clamp(13px, 1.3vw, 20px); white-space: nowrap; background: rgba(0,0,0,0.45); padding: 0.3em 0.8em; border-radius: 0.6em; text-shadow: 0 1px 2px #000; }
 #wd-hud .heisttip.hidden { display: none; }
@@ -148,10 +167,12 @@ export class WorldUI {
       <div class="boss hidden"><div class="name"></div><div class="bar"><div class="fill"></div></div></div>
       <div class="talk hidden"></div>
       ${world.heroes.map((h, i) => `<div class="player" data-i="${i}">
+        <div class="pwtint"></div>
         <div class="scope hidden"><div class="dot"></div><div class="tip">🎯 Stick aim · A shoot · B close scope</div></div>
         <div class="warn hidden"></div><div class="buildtip hidden"></div><div class="landtip hidden"></div><div class="heisttip hidden"></div>
         <div class="card">${world.heroes.length > 1 ? `<div class="who" style="color:${hex(h.color)}">${h.name}</div>` : ''}<div class="bar hp"><div class="fill"></div></div>
           <div class="food"><span class="ico">🍗</span><div class="bar fd"><div class="fill"></div></div><span class="txt"></span></div>
+          <div class="powers hidden"></div>
           <div class="gear"><span class="melee"></span><span class="ranged"></span></div>
           <div class="fly hidden"></div><div class="state hidden"></div><div class="down hidden"></div></div>
         <div class="prompt hidden"></div></div>`).join('')}
@@ -232,6 +253,20 @@ export class WorldUI {
         const has = w.ranch && Object.keys(FILL).some((g) => (w.ranch.bag[g] || 0) > 0);
         this.set(tx, k + 'food', `${hungerLabel(fv)}${fv < WELL_FED && has ? ' · LB / Q: eat' : fv < HUNGRY && !has ? ' · find food!' : ''}`);
       }
+      // Powers (game/orbs.js): a chip for each one that's on, and for each
+      // blast power charging back up, then the button for the powers menu
+      const pw = $('.powers'), act = activePowers(h), owned = w.orbs ? w.orbs.ownedCount : 0;
+      pw.classList.toggle('hidden', !act.length && !owned);
+      this.set(pw, k + 'pw', act.map((a) => a.on
+        ? `<span class="pw${a.stuck ? ' low' : ''}" style="--c:${orbHex(a.power.color)}">${a.power.icon} ${a.stuck ? 'GET OUT OF THE WALL' : 'ON'}</span>`
+        : `<span class="pw dim" style="--c:${orbHex(a.power.color)}">${a.power.icon} ${Math.ceil(a.charging)}s<i style="width:${(a.frac * 100).toFixed(0)}%"></i></span>`).join('')
+        + (owned ? `<span class="bag">✨ ${owned}/${POWER_IDS.length} powers · ${this.bagKey(h)}</span>` : ''));
+      // A glow around your view in the color of your powers (you can't see
+      // yourself in first person)
+      const on = act.filter((a) => a.on);
+      const tint = on.length ? on.slice(0, 3).map((a, n) => `inset 0 0 ${40 + n * 25}px ${n * 4}px ${orbHex(a.power.color)}${a.stuck && Math.floor(performance.now() / 250) % 2 ? '22' : '44'}`).join(', ') : 'none';
+      this.set($('.pwtint'), k + 'tint', '');
+      if (this.last[k + 'tintS'] !== tint) { this.last[k + 'tintS'] = tint; $('.pwtint').style.boxShadow = tint; }
       const m = MELEE[h.melee], r = h.ranged ? RANGED[h.ranged] : null;
       const T = w.tunnels, both = T && T.hasJack && T.hasShovel;
       const digLabel = h.digTool === 'jackhammer' ? `⚒️ Jackhammer · hold A drills${both ? ' · B: 🪏' : ''}` : `🪏 Shovel · A digs${both ? ' · B: ⚒️' : ''}`;
@@ -369,6 +404,15 @@ export class WorldUI {
       c.fillStyle = '#fff'; c.font = '10px sans-serif'; c.fillText('⚔', X(zn.x), Z(zn.z) + 1);
       c.font = '18px sans-serif';
     }
+    // The power dungeons' gates (game/orbs.js): a dot in the power's color,
+    // with a tick once you've won it
+    if (w.orbs) for (const v of w.orbs.vaults) {
+      const p = POWERS[v.kind], won = w.orbs.owned[v.kind];
+      c.fillStyle = won ? '#0008' : orbHex(p.color); c.strokeStyle = won ? orbHex(p.color) : '#000'; c.lineWidth = 2;
+      c.beginPath(); c.arc(X(v.x), Z(v.z), 6, 0, 7); c.fill(); c.stroke();
+      c.font = '9px sans-serif'; c.fillStyle = '#fff'; c.fillText(won ? '✓' : p.icon, X(v.x), Z(v.z) + 1);
+      c.font = '18px sans-serif';
+    }
     // Your boats (game/boats.js)
     if (w.boats) { c.font = '13px sans-serif'; for (const b of w.boats.list) if (!b.rider) c.fillText(BOATS[b.kind].icon, X(b.x), Z(b.z)); c.font = '18px sans-serif'; }
     for (const l of LANDMARKS) {
@@ -396,6 +440,13 @@ export class WorldUI {
     const slot = h.slot == null ? null : this.input.slots[h.slot];
     if (!slot) return 'X / L';
     return slot.pad ? 'X' : slot.label.includes('left') ? 'R' : 'L';
+  }
+
+  // The powers button: RS on a controller (click the right stick), or U
+  bagKey(h) {
+    const slot = h.slot == null ? null : this.input.slots[h.slot];
+    if (!slot) return this.input.pads && this.input.pads.length ? 'RS / U' : 'U';
+    return slot.power || 'U';
   }
 
   useKey(h) {
@@ -577,6 +628,48 @@ export class WorldUI {
     this.tradeMenu.render();
   }
 
+  // ---------------------------------------------------------------- powers
+  // Your powers (game/orbs.js): A switches a lasting one ON or OFF, or sets
+  // off a blast one. Powers you haven't won yet say which dungeon has them
+  // and which way it is.
+  openPowers(hero, keep = false) {
+    const w = this.world, O = w.orbs, n = O.ownedCount;
+    this.trading = { powers: true, hero };
+    this.tradeEl.querySelector('h2').textContent = '✨ Your Powers';
+    this.tradeEl.querySelector('.says').textContent = n ? 'Switch your powers on and off. They\'re yours forever!'
+      : 'No powers yet! Each one waits at the end of a power dungeon: find their glowing gates out in the countryside (on your map too).';
+    this.tradeEl.querySelector('.tip').innerHTML = `🎮 A choose · B close &nbsp; ⌨ ↑↓ choose · Enter · Esc close · or click &nbsp; · open with ${this.bagKey(hero)}`;
+    this.tradeEl.querySelector('.purse').innerHTML = `✨ <b>${n}</b> of ${POWER_IDS.length} powers won &nbsp; ❤️ ${Math.ceil(hero.hp)}/${hero.maxHp}`;
+    const kinds = [...POWER_IDS].sort((a, b) => (!!O.owned[b] - !!O.owned[a]) || (POWERS[a].tier - POWERS[b].tier));
+    this.tradeMenu.items = [
+      ...kinds.map((k) => {
+        const p = POWERS[k], have = O.owned[k], on = hero.powers && hero.powers[k] > 0, cd = hero.powerCD && hero.powerCD[k] > 0 ? Math.ceil(hero.powerCD[k]) : 0;
+        const v = O.vaultOf(k);
+        const what = !have ? `🔒 Win it in ${esc(p.dungeon)} (${TIER_NAME[p.tier].toLowerCase()})${v ? ', ' + wayTo(hero, v) : ''}`
+          : p.instant ? `${esc(p.desc)} · charges up in ${p.cd}s` : esc(p.desc);
+        const btn = !have ? '🔒' : p.instant ? (cd ? `⏳ ${cd}s` : '💥 Use') : on ? '<span style="color:#9f9">● ON</span>' : 'OFF';
+        return {
+          label: () => `<span class="row${have ? '' : ' no'}"><span><span class="orb" style="--c:${orbHex(p.color)}">${p.icon}</span> ${esc(p.name)}<small>${what}</small></span><span class="cost">${btn}</span></span>`,
+          action: () => {
+            if (!have || cd) { if (this.sound.ok) this.sound.tone({ freq: 220, endFreq: 160, dur: 0.12, gain: 0.06 }); return; }
+            const i = this.tradeMenu.index;
+            if (!O.use(hero, k)) return;
+            // A blast: back to the game to watch it. A switch: stay, to flip others
+            if (p.instant) { this.closeTrade(); return; }
+            if (this.sound.ok) this.sound.tone({ freq: on ? 500 : 700, endFreq: on ? 350 : 1000, dur: 0.1, gain: 0.07, type: 'triangle' });
+            this.openPowers(hero, true);
+            this.tradeMenu.index = i;
+            this.tradeMenu.render();
+          },
+        };
+      }),
+      { label: '👋 Close', action: () => this.closeTrade() },
+    ];
+    if (!keep) this.tradeMenu.index = 0;
+    this.tradeMenu.index = Math.min(this.tradeMenu.index, this.tradeMenu.items.length - 1);
+    this.tradeMenu.render();
+  }
+
   // ---------------------------------------------------------------- trading
   openTrade(npc, hero) {
     this.trading = { npc, hero };
@@ -649,6 +742,27 @@ export class WorldUI {
       case 'heroHit': this.number(e.at, '-' + e.dmg, 'hurt', 3.8, e.hero.index); if (ok) sound.punch(0.7); input.rumble(0.6, 0.6, 140, e.hero.slot); break;
       case 'kill': if (ok) sound.tone({ freq: 220, endFreq: 90, dur: 0.18, gain: 0.08, type: 'square' }); break;
       case 'roll': if (ok) sound.whoosh(); break;
+      // Power orbs (game/orbs.js)
+      case 'powerUnlocked':
+        if (e.first) {
+          ui.flash(`${e.power.icon} ${e.power.name.toUpperCase()}: YOURS FOREVER!`, `${e.power.desc} · ${this.bagKey(e.hero)}: your powers (${e.count} of ${POWER_IDS.length})`, 3200, 'fight');
+          if (ok) { sound.bell(2); sound.cheer(1.5); sound.powerUp(); }
+        } else ui.popup(`${e.power.icon} YOU ALREADY HAVE ${e.power.name.toUpperCase()}`, side);
+        break;
+      case 'powerReady': ui.popup(`${e.power.icon} ${e.power.name.toUpperCase()} IS CHARGED!`, side); if (ok) sound.powerReady(); break;
+      case 'power':
+        ui.popup(`${e.power.icon} ${e.power.name.toUpperCase()}${e.text === 'ON' ? ' ON' : '! ' + e.power.desc.toUpperCase() + (e.text ? ' · ' + e.text : '')}`, side);
+        if (ok) {
+          if (e.kind === 'shockwave') { sound.powerHit(true); input.rumble(1, 1, 300, e.hero.slot); }
+          else if (e.kind === 'freeze') { sound.noiseBurst({ freq: 4000, q: 0.5, dur: 0.6, gain: 0.25, type: 'highpass' }); sound.tone({ freq: 1800, endFreq: 900, dur: 0.5, gain: 0.06, type: 'sine' }); }
+          else if (e.kind === 'heal') { sound.tone({ freq: 523, dur: 0.12, gain: 0.08, type: 'triangle' }); sound.tone({ freq: 659, dur: 0.12, gain: 0.08, type: 'triangle', delay: 0.1 }); sound.tone({ freq: 784, dur: 0.25, gain: 0.08, type: 'triangle', delay: 0.2 }); }
+          else sound.powerUp();
+        }
+        break;
+      case 'shieldHit': if (ok) sound.tone({ freq: 1500, endFreq: 1100, dur: 0.08, gain: 0.06, type: 'triangle' }); break;
+      case 'powerEnd': ui.popup(`${e.power.icon} ${e.power.name.toUpperCase()} OFF`, side); if (ok) sound.tone({ freq: 600, endFreq: 200, dur: 0.35, gain: 0.07, type: 'triangle' }); break;
+      case 'powerStuck': ui.popup('👻 YOU\'RE INSIDE A WALL: GHOST GOES OFF WHEN YOU WALK OUT', side, 'counter'); break;
+      case 'powerTeleport': if (ok) { sound.tone({ freq: 1400, endFreq: 300, dur: 0.18, gain: 0.08, type: 'sine' }); sound.tone({ freq: 300, endFreq: 1600, dur: 0.18, gain: 0.07, type: 'sine', delay: 0.12 }); } break;
       case 'build': if (e.what === 'nuke') { ui.popup('☢️ NUKE ARMED! 10 SECONDS: RUN!', side, 'counter'); if (ok) sound.tone({ freq: 880, endFreq: 440, dur: 0.6, gain: 0.12, type: 'square' }); break; }
         ui.popup(e.what === 'blast' ? '💣 CHARGE SET! STAND BACK: 5 SECONDS' : `${e.def.icon} ${e.def.name.toUpperCase()}!`, side, e.what === 'blast' ? 'counter' : undefined); if (ok) sound.tone({ freq: 300, endFreq: 520, dur: 0.12, gain: 0.1, type: 'triangle' }); break;
       case 'stored': if (w.heroes.some((h) => !h.inJet && w.ranch.inLand(h.x, h.z, -15))) ui.popup(`🏭 WAREHOUSE +${e.text}`, side); break;
@@ -702,6 +816,9 @@ export class WorldUI {
       case 'harvest': ui.popup(`+${e.n} ${e.good.icon} ${(e.n === 1 ? e.good.one : e.good.name).toUpperCase()}`, side); if (ok) sound.tone({ freq: 660, endFreq: 990, dur: 0.1, gain: 0.08 }); break;
       case 'nope': if (e.why === 'build') { ui.popup(e.text.toUpperCase(), side, 'counter'); break; }
         if (e.why === 'full') { ui.popup('YOU\'RE FULL', side, 'counter'); break; }
+        if (e.why === 'teleport') { ui.popup('🌀 NOWHERE TO TELEPORT THAT WAY', side, 'counter'); break; }
+        if (e.why === 'noPower') { ui.popup(`🔒 WIN ${e.power.icon} ${e.power.name.toUpperCase()} IN ${e.power.dungeon.toUpperCase()} FIRST`, side, 'counter'); break; }
+        if (e.why === 'powerCharging') { ui.popup(`${e.power.icon} ${e.power.name.toUpperCase()} IS CHARGING: ${e.left}s`, side, 'counter'); break; }
         if (e.why === 'noFood') { ui.popup('NO FOOD IN YOUR BAG: FARM SOME, OR BUY SOME FROM A COOK IN TOWN', side, 'counter'); break; }
         ui.popup(e.why === 'bow' ? 'NO BOW YET: FIND A CHEST!' : e.why === 'bombs' ? 'NO BOMBS: LAND TO RELOAD' : e.why === 'arty' ? `NO ${ARTY[e.arty].name.toUpperCase()} LEFT: LAND TO RELOAD` : 'NO ARROWS!', side, 'counter'); break;
       case 'ate':
@@ -873,7 +990,7 @@ export class WorldUI {
         if (ok) { sound.bell(2); sound.cheer(1.5); }
         break;
       }
-      case 'missionLost': ui.flash('NOT THIS TIME', 'Try the landmark again whenever you like', 2200); break;
+      case 'missionLost': ui.flash('NOT THIS TIME', e.power ? `${POWERS[e.power].icon} ${POWERS[e.power].dungeon} is still waiting: try again whenever you like` : 'Try the landmark again whenever you like', 2200); break;
       case 'allTrophies':
         setTimeout(() => ui.flash('🏆 ALL FOUR TROPHIES! 🏆', 'You conquered the whole world!', 4000, 'fight'), 2800);
         if (ok) setTimeout(() => { sound.bell(3); sound.cheer(3); }, 2800);

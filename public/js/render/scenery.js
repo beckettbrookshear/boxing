@@ -590,6 +590,9 @@ export class Scenery {
     });
     const pts = new THREE.Points(geo, mat);
     pts.frustumCulled = false;
+    // Point sizes are in drawing pixels: follow the renderer's resolution,
+    // which main.js lowers on slower machines.
+    pts.onBeforeRender = (renderer) => { mat.uniforms.uPx.value = renderer.getPixelRatio(); };
     this.scene.add(pts);
     this.fireflies = pts;
   }

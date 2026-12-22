@@ -17,6 +17,7 @@ import { RanchArt } from './ranch.js';
 import { MineArt } from './mine.js';
 import { TunnelArt } from './tunnels.js';
 import { Look } from './look.js';
+import { FarCull } from './farcull.js';
 import { SCOOP_T } from '../game/tunnels.js';
 import { loadPeople, peopleReady, realFigure, poseReal } from './people.js';
 import { Grass, groundDetailTexture } from './grass.js';
@@ -25,6 +26,7 @@ import { finishVehicle, setAnisotropy, surface, groundMaterial, cutByPits, barkM
 import { CRATERS, CRATER_RIM, CRATER_LIP, FILLS_MAX } from '../game/world.js';
 import { ISLANDS, LANDMARKS, TREES, HOUSES, WELLS, LAKES, RIVERS, WILDWOODS, MAZES, mazeAt,HOME, LAND_Y, CONTINENT_R, CAMP_DUNGEONS, campDoor, coastR, insideHome, forwardOf, groundAt, ARTY } from '../game/world.js';
 import { LEVELS } from '../game/dungeon.js';
+import { POWERS } from '../game/orbs.js';
 import { Sky, Environment, PALETTE, waterNormalTexture, waterMaterial, treeGeometries, hillGeometry, smoothHumanoid, smoothEyes, firstPersonArms, GEAR as LOOK } from './cozy.js';
 
 const v = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -51,6 +53,7 @@ export class WorldScene {
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(SKY);
     this.scene.fog = new THREE.Fog(SKY, 220, 760);
+    this.farCull = new FarCull(this.scene);   // skip what the fog hides (render/farcull.js)
     // One camera per player: with 2 players the screen splits left / right.
     this.views = world.heroes.map((hero) => ({
       hero, camera: new THREE.PerspectiveCamera(50, 1, 0.12, 1500),
@@ -90,6 +93,7 @@ export class WorldScene {
     this.buildLandmarks();
     this.buildTowns();
     this.buildCamps();
+    this.buildPowerVaults();
     this.buildChests();
     this.figures = new Map();
     this.shotMeshes = new Map();
@@ -933,6 +937,84 @@ export class WorldScene {
       sign.position.set(d.x, LAND_Y + 8, d.z - 3);
       sign.scale.set(12, 3, 1);
       this.scene.add(sign);
+    }
+  }
+
+  // The power dungeons' gates (game/orbs.js): a stone gateway over steps
+  // going down, trimmed and lit in the power's color, with its orb floating
+  // over the top under a beam of light, and a sign with the dungeon's name.
+  // Once you've won it the beam goes out and the sign says so (updatePowerVaults).
+  buildPowerVaults() {
+    this.vaultArt = [];
+    if (!this.w.orbs || !this.w.orbs.vaults.length) return;
+    if (!this.orbMeshes) this.makeOrbArt();
+    const M = WorldScene.mat, B = WorldScene.box;
+    const stone = M(0x6a6672), dark = new THREE.MeshBasicMaterial({ color: 0x040308 });
+    for (const v of this.w.orbs.vaults) {
+      const p = POWERS[v.kind], art = this.orbArt[v.kind];
+      const trim = M(p.color, { emissive: p.color, emissiveIntensity: 0.55 });
+      const g = new THREE.Group();
+      g.position.set(v.x, LAND_Y, v.z - 3);
+      B(g, 6, 4.4, 4, stone, 0, 2.2, -1);                 // the block over the stairs
+      B(g, 2.6, 3.1, 0.1, dark, 0, 1.55, 1.02);           // the doorway
+      B(g, 3.0, 0.22, 0.2, trim, 0, 3.2, 1.08);           // glowing frame
+      for (const x of [-1.4, 1.4]) B(g, 0.22, 3.2, 0.2, trim, x, 1.6, 1.08);
+      for (let k = 0; k < 4; k++) B(g, 2.4, 0.12, 0.5, M(0x45414c), 0, 0.05, 1.0 + k * 0.5);
+      B(g, 6.8, 0.6, 4.8, stone, 0, 4.7, -1);
+      B(g, 7, 0.14, 5, trim, 0, 4.36, -1);
+      for (const x of [-3.5, 3.5]) {
+        B(g, 1, 5.6, 1, stone, x, 2.8, 0.8);
+        B(g, 0.5, 0.5, 0.5, trim, x, 5.9, 0.8);
+      }
+      // A pedestal on the roof with the orb floating over it
+      B(g, 1.4, 0.6, 1.4, stone, 0, 5.3, -1);
+      const float = new THREE.Group();
+      float.position.set(0, 7, -1);
+      const ball = new THREE.Mesh(this.orbBall, art.ball), ring = new THREE.Mesh(this.orbRing, art.ring);
+      ring.rotation.x = Math.PI / 2.6;
+      const halo = new THREE.Sprite(art.halo); halo.scale.set(2.4, 2.4, 1);
+      const icon = new THREE.Sprite(art.icon); icon.scale.set(1, 1, 1);
+      float.add(halo, ball, new THREE.Mesh(this.orbCore, art.core), ring, icon);
+      float.scale.setScalar(1.5);
+      g.add(float);
+      const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.6, 60, 12, 1, true), art.beam);
+      beam.position.set(0, 37, -1);
+      g.add(beam);
+      const light = new THREE.PointLight(p.color, 18, 14, 1.6);
+      light.position.set(0, 2, 2.5);
+      g.add(light);
+      dress(g, (m) => ({ '6a6672': 'rock', '45414c': 'rock' })[m.color.getHexString()] || null);
+      g.traverse((o) => { if (o.isMesh && o.material !== art.beam && o !== ball) { o.castShadow = true; o.receiveShadow = true; } });
+      this.scene.add(g);
+      const signMat = (won) => new THREE.SpriteMaterial({ map: canvasTexture(512, 128, (c) => {
+        c.fillStyle = won ? 'rgba(10,40,10,0.75)' : 'rgba(0,0,0,0.65)'; c.beginPath(); c.roundRect(8, 8, 496, 112, 24); c.fill();
+        c.lineWidth = 6; c.strokeStyle = art.css; c.stroke();
+        c.fillStyle = '#fff'; c.font = 'bold 44px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+        c.fillText(won ? `✅ ${p.name}: yours!` : `${p.icon} ${p.dungeon}`, 256, 66);
+      }), transparent: true, depthWrite: false });
+      const sign = new THREE.Sprite(signMat(false));
+      sign.position.set(v.x, LAND_Y + 11.5, v.z - 4);
+      sign.scale.set(12, 3, 1);
+      this.scene.add(sign);
+      this.vaultArt.push({ v, float, ring, halo, beam, light, sign, signMat, won: null });
+    }
+  }
+
+  updatePowerVaults(t) {
+    const O = this.w.orbs;
+    for (const a of this.vaultArt || []) {
+      const won = !!(O && O.owned[a.v.kind]);
+      if (a.won !== won) {
+        a.won = won;
+        a.sign.material.map.dispose(); a.sign.material.dispose();
+        a.sign.material = a.signMat(won);
+        a.beam.visible = !won;
+        a.light.intensity = won ? 6 : 18;
+        a.float.scale.setScalar(won ? 0.9 : 1.5);
+      }
+      a.float.position.y = 7 + Math.sin(t * 2 + a.v.x) * 0.25;
+      a.float.rotation.y = t * 0.8;
+      a.ring.rotation.z = t * 2;
     }
   }
 
@@ -1834,7 +1916,8 @@ export class WorldScene {
         dg.burst(at(m, LAND_Y + 0.5), 0xcccccc, 8, { speed: 1, up: 2, size: 0.3, life: 0.8 });
         break;
       }
-      case 'swing': if (e.hit) dg.burst(at({ x: e.hero.x + Math.cos(e.hero.face), z: e.hero.z + Math.sin(e.hero.face) }, LAND_Y + 1.1), 0xffffff, e.big ? 10 : 4, { speed: 2, up: 1.5, size: 0.08 }); break;
+      case 'swing': if (e.hit && e.strong) { dg.burst(at({ x: e.hero.x + Math.cos(e.hero.face) * 1.2, z: e.hero.z + Math.sin(e.hero.face) * 1.2 }, LAND_Y + 1.1), POWERS.strength.color, 26, { speed: 5, up: 3, size: 0.14 }); this.shakeFor(e.hero, 0.2); }
+        if (e.hit) dg.burst(at({ x: e.hero.x + Math.cos(e.hero.face), z: e.hero.z + Math.sin(e.hero.face) }, LAND_Y + 1.1), 0xffffff, e.big ? 10 : 4, { speed: 2, up: 1.5, size: 0.08 }); break;
       case 'warp':
         dg.burst(e.from, 0xb060ff, 30, { speed: 3, up: 3, size: 0.12, life: 0.7, grav: 0 });
         dg.burst(e.at, 0xd8a0ff, 40, { speed: 2.5, up: 4, size: 0.14, life: 1, grav: -1 });
@@ -1883,6 +1966,22 @@ export class WorldScene {
         if (e.broke) this.shakeFor(e.hero, 0.12); else if (e.jack) this.shakeFor(e.hero, 0.04);
         break;
       case 'chest': dg.burst(at(e.chest, LAND_Y + 0.6), 0xffd040, 24, { speed: 2.5, up: 4 }); break;
+      // Power orbs (game/orbs.js): sparkles when you collect one, and at both ends of a teleport
+      case 'power':
+        dg.burst(at(e.hero, LAND_Y + 1.1), e.power.color, 36, { speed: 3.5, up: 4 });
+        if (e.kind === 'shockwave') { this.ringBlast(e.hero, e.power.color, e.r || 12, 0.55); this.ringBlast(e.hero, 0xffffff, (e.r || 12) * 0.7, 0.4); dg.burst(at(e.hero, LAND_Y + 0.5), 0xffd080, 60, { speed: 9, up: 3, size: 0.18, life: 0.8 }); this.shakeFor(e.hero, 0.8); }
+        else if (e.kind === 'freeze') { this.ringBlast(e.hero, e.power.color, e.r || 30, 0.9); dg.burst(at(e.hero, LAND_Y + 1), 0xeaffff, 50, { speed: 7, up: 2, size: 0.12, life: 1 }); }
+        else if (e.kind === 'heal') dg.burst(at(e.hero, LAND_Y + 0.3), e.power.color, 30, { speed: 1, up: 6, size: 0.12, life: 1.2, grav: -1 });
+        else this.ringBlast(e.hero, e.power.color, 3, 0.45);
+        break;
+      case 'orbGot': dg.burst(at(e.hero, LAND_Y + 1.15), e.power.color, 22, { speed: 2.5, up: 3, size: 0.1 }); break;
+      case 'shieldHit': dg.burst(at(e.hero, LAND_Y + 1), POWERS.shield.color, 10, { speed: 3, up: 1.5, size: 0.1, life: 0.4 }); break;
+      case 'powerTeleport':
+        dg.burst(at(e.from, LAND_Y + 1), POWERS.teleport.color, 30, { speed: 2.5, up: 3 });
+        dg.burst(at(e.to, LAND_Y + 1), POWERS.teleport.color, 30, { speed: 2.5, up: 3 });
+        this.ringBlast(e.from, POWERS.teleport.color, 2.5, 0.4);
+        this.ringBlast(e.to, POWERS.teleport.color, 2.5, 0.4);
+        break;
       case 'respawn': dg.burst(at(e.hero, LAND_Y + 0.5), 0xffffff, 24, { speed: 2, up: 4 }); break;
       case 'shotWall': dg.burst(at(e.shot, LAND_Y + 0.8), 0xaaaaaa, 4, { speed: 1.5, up: 1.5, size: 0.08 }); break;
       case 'bulletGround': dg.burst({ x: e.at.x, y: Math.max(e.at.y, 0.2), z: e.at.z }, groundAt(e.at.x, e.at.z).kind === 'sea' ? 0xd0e8ff : 0xb09a70, 3, { speed: 2, up: 3, size: 0.15 }); break;
@@ -2084,6 +2183,7 @@ export class WorldScene {
       cm.beam.material.opacity = 0.15 + Math.sin(t * 3) * 0.06;
     });
     this.updateSigns();
+    this.updatePowerVaults(t);
     const home = w.heroes.some((h) => !h.inJet && insideHome(h.x, h.z));
     // First person: the roof and front wall stay up (you're inside, looking around)
     if (this.homeRoof) { const fp = this.w.heroes.every((x) => x.cameraMode === 'first'); this.homeRoof.visible = fp || !home; this.homeFront.visible = fp || !home; }
@@ -2105,6 +2205,7 @@ export class WorldScene {
     this.drawJet(dt);
     this.drawShots();
     this.drawItems(dt);
+    this.drawOrbs(dt);
     this.drawBullets();
     this.drawMissiles(dt);
     this.dg.drawParticles(dt);
@@ -2125,6 +2226,7 @@ export class WorldScene {
     try { post = !!this.look && this.look.begin(); } catch (err) { console.warn('Look filter off:', err); this.look.ok = false; }
     if (this.grass) this.grass.update(dt);
     this.scenery.update(dt, this.views[0].camera.position);
+    this.farCull.update(this.views.map((view) => view.camera), this.scene.fog.far);
     for (const view of this.views) {
       this.updateCamera(view, dt);
       if (this.grass) this.grass.setCenter(view.camera.position);
@@ -2141,6 +2243,9 @@ export class WorldScene {
       for (const hero of w.heroes) {
         const figure = this.figures.get(hero.id);
         if (figure) figure.root.visible = hero.alive && (!hero.inJet || hero.inRocket) && !(hero.id === view.hero.id && (firstPerson || hero.scope));
+        // Power bubbles (drawPowerFx): not around your own camera in first person
+        const fx = this.heroFx && this.heroFx.get(hero.id);
+        if (fx) for (const m of Object.values(fx)) m.visible = !!m.userData.on && !(hero.id === view.hero.id && firstPerson);
       }
       // The sun's shadow box follows this view's camera
       const c = view.camLook;
@@ -2652,6 +2757,169 @@ export class WorldScene {
       m.rotation.y = Math.atan2(s.vx, s.vz);
     }
     for (const [id, m] of this.shotMeshes) if (!seen.has(id)) { this.scene.remove(m); this.shotMeshes.delete(id); }
+  }
+
+  // Power orbs (game/orbs.js): a glowing glass ball with its icon inside and
+  // a soft halo, a ring spinning round it, a glow on the ground and a tall
+  // beam of light so you can spot one from far off. Plus what your powers
+  // look like: a shield bubble, a ghostly shimmer, a red glow for strength,
+  // enemies frozen in ice, and rings for the blasts.
+  drawOrbs(dt) {
+    const w = this.w, seen = new Set(), t = this.time;
+    if (!w.orbs) return;
+    if (!this.orbMeshes) this.makeOrbArt();
+    for (const o of w.orbs.list) {
+      seen.add(o.id);
+      let m = this.orbMeshes.get(o.id);
+      if (!m) {
+        const art = this.orbArt[o.kind];
+        m = new THREE.Group();
+        const float = new THREE.Group();
+        m.add(float);
+        const ball = new THREE.Mesh(this.orbBall, art.ball);
+        const core = new THREE.Mesh(this.orbCore, art.core);
+        const ring = new THREE.Mesh(this.orbRing, art.ring);
+        ring.rotation.x = Math.PI / 2.6;
+        const halo = new THREE.Sprite(art.halo);
+        halo.scale.set(1.9, 1.9, 1);
+        const icon = new THREE.Sprite(art.icon);
+        icon.scale.set(0.95, 0.95, 1);
+        float.add(halo, ball, core, ring, icon);
+        const beam = new THREE.Mesh(this.orbBeam, art.beam);
+        beam.position.y = 9;
+        const glow = new THREE.Mesh(this.orbGlow, art.glow);
+        glow.rotation.x = -Math.PI / 2;
+        glow.position.y = 0.04;
+        m.add(beam, glow);
+        Object.assign(m.userData, { float, ball, ring, halo, glow, spawn: 0 });
+        this.scene.add(m);
+        this.orbMeshes.set(o.id, m);
+      }
+      const u = m.userData;
+      u.spawn = Math.min(1, u.spawn + dt * 3);   // pops in
+      const pop = u.spawn < 1 ? 1 - Math.pow(1 - u.spawn, 3) * Math.cos(u.spawn * 9) * 0.3 : 1;
+      m.position.set(o.x, LAND_Y, o.z);
+      u.float.position.y = 1.15 + Math.sin(t * 2.5 + o.id) * 0.18;
+      u.float.scale.setScalar(pop * (1 + Math.sin(t * 5 + o.id) * 0.05));
+      u.ball.rotation.y = t * 1.5;
+      u.ring.rotation.z = t * 2.2 + o.id;
+      u.halo.material.opacity = 0.32 + Math.sin(t * 3 + o.id) * 0.1;
+      u.glow.scale.setScalar(1 + Math.sin(t * 2.5 + o.id) * 0.12);
+    }
+    for (const [id, m] of this.orbMeshes) if (!seen.has(id)) {
+      this.scene.remove(m);
+      this.orbMeshes.delete(id);
+    }
+    this.drawPowerFx(dt);
+  }
+
+  makeOrbArt() {
+    this.orbMeshes = new Map();
+    this.orbArt = {};
+    const halo = (css) => canvasTexture(128, 128, (c) => {
+      const g = c.createRadialGradient(64, 64, 4, 64, 64, 64);
+      g.addColorStop(0, css + 'ff'); g.addColorStop(0.35, css + '88'); g.addColorStop(1, css + '00');
+      c.fillStyle = g; c.fillRect(0, 0, 128, 128);
+    });
+    for (const [k, p] of Object.entries(POWERS)) {
+      const css = '#' + p.color.toString(16).padStart(6, '0');
+      const hl = halo(css);
+      this.orbArt[k] = {
+        ball: new THREE.MeshStandardMaterial({ color: p.color, emissive: p.color, emissiveIntensity: 0.6, transparent: true, opacity: 0.4, roughness: 0.05, metalness: 0.2, depthWrite: false }),
+        core: new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false }),
+        ring: new THREE.MeshBasicMaterial({ color: p.color, transparent: true, opacity: 0.85, depthWrite: false }),
+        beam: new THREE.MeshBasicMaterial({ color: p.color, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }),
+        glow: new THREE.MeshBasicMaterial({ map: hl, color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending }),
+        halo: new THREE.SpriteMaterial({ map: hl, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }),
+        icon: new THREE.SpriteMaterial({ map: canvasTexture(128, 128, (c) => {
+          c.shadowColor = css; c.shadowBlur = 18;
+          c.font = '88px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(p.icon, 64, 70);
+        }), transparent: true, depthWrite: false, depthTest: true }),
+        css,
+      };
+    }
+    this.orbBall = new THREE.IcosahedronGeometry(0.55, 3);
+    this.orbCore = new THREE.IcosahedronGeometry(0.22, 1);
+    this.orbRing = new THREE.TorusGeometry(0.78, 0.035, 6, 40);
+    this.orbBeam = new THREE.CylinderGeometry(0.1, 0.22, 18, 10, 1, true);
+    this.orbGlow = new THREE.PlaneGeometry(2.2, 2.2);
+    // Effects for powers you have on
+    this.fxBubble = new THREE.IcosahedronGeometry(1.05, 3);
+    this.fxIce = new THREE.BoxGeometry(1, 1, 1);
+    this.fxRing = new THREE.RingGeometry(0.85, 1, 64);
+    this.fxMats = {
+      shield: new THREE.MeshStandardMaterial({ color: POWERS.shield.color, emissive: POWERS.shield.color, emissiveIntensity: 0.5, transparent: true, opacity: 0.22, roughness: 0.1, depthWrite: false, side: THREE.DoubleSide }),
+      ghost: new THREE.MeshBasicMaterial({ color: POWERS.ghost.color, transparent: true, opacity: 0.18, depthWrite: false, blending: THREE.AdditiveBlending }),
+      invisible: new THREE.MeshBasicMaterial({ color: POWERS.invisible.color, transparent: true, opacity: 0.1, depthWrite: false, blending: THREE.AdditiveBlending, wireframe: true }),
+      strength: new THREE.MeshBasicMaterial({ color: POWERS.strength.color, transparent: true, opacity: 0.16, depthWrite: false, blending: THREE.AdditiveBlending }),
+      speed: new THREE.MeshBasicMaterial({ color: POWERS.speed.color, transparent: true, opacity: 0.12, depthWrite: false, blending: THREE.AdditiveBlending }),
+      magnet: new THREE.MeshBasicMaterial({ color: POWERS.magnet.color, transparent: true, opacity: 0.12, depthWrite: false, blending: THREE.AdditiveBlending, wireframe: true }),
+      ice: new THREE.MeshStandardMaterial({ color: 0xbff4ff, emissive: 0x3a8aa8, emissiveIntensity: 0.4, transparent: true, opacity: 0.5, roughness: 0.05, metalness: 0.1, depthWrite: false }),
+    };
+    this.heroFx = new Map();   // hero id -> { kind -> mesh }
+    this.iceFx = new Map();    // frozen mob id -> ice block
+    this.ringFx = [];          // blast rings growing outward
+  }
+
+  drawPowerFx(dt) {
+    const w = this.w, t = this.time;
+    // Around each player: one see-through bubble per power they have on
+    const AURA = { shield: 1, ghost: 1.12, invisible: 1.2, strength: 0.95, speed: 1.28, magnet: 1.4 };
+    for (const h of w.heroes) {
+      let fx = this.heroFx.get(h.id);
+      if (!fx) { fx = {}; this.heroFx.set(h.id, fx); }
+      const show = h.alive && !h.inJet && !h.inRocket && !h.under && !h.inBuilding;
+      for (const k of Object.keys(AURA)) {
+        const on = show && h.powers && h.powers[k] > 0;
+        let m = fx[k];
+        if (!on) { if (m) m.visible = m.userData.on = false; continue; }
+        if (!m) { m = fx[k] = new THREE.Mesh(this.fxBubble, this.fxMats[k]); this.scene.add(m); }
+        const left = h.powers[k], blink = left < 5 && Math.floor(t * 6) % 2;
+        m.visible = m.userData.on = !blink;   // (hidden in your own first-person view: render)
+        const s = AURA[k] * (1 + Math.sin(t * 4 + AURA[k] * 7) * 0.04);
+        m.scale.set(s * 0.9, s * 1.15, s * 0.9);
+        m.position.set(h.x, LAND_Y + (h.elev || 0) + 1, h.z);
+        m.rotation.y = t * (k === 'magnet' ? -1.5 : 0.8);
+      }
+      if (show && h.powers && h.powers.speed > 0 && h.moving && Math.random() < 0.6) this.dg.burst({ x: h.x, y: LAND_Y + 0.15, z: h.z }, POWERS.speed.color, 1, { speed: 0.6, up: 0.6, size: 0.1, life: 0.4 });
+      if (show && h.powers && h.powers.ghost > 0 && Math.random() < 0.15) this.dg.burst({ x: h.x, y: LAND_Y + 1 + Math.random(), z: h.z }, POWERS.ghost.color, 1, { speed: 0.4, up: 1, size: 0.08, life: 0.7 });
+    }
+    // Frozen enemies: in a block of ice
+    const seen = new Set();
+    for (const m of [...w.mobs, ...w.npcs]) {
+      if (!(m.frozenT > 0) || m.alive === false) continue;
+      seen.add(m.id);
+      let ice = this.iceFx.get(m.id);
+      if (!ice) { ice = new THREE.Mesh(this.fxIce, this.fxMats.ice); this.scene.add(ice); this.iceFx.set(m.id, ice); }
+      const big = (m.def && m.def.size) || 1, r = Math.max(0.5, (m.r || 0.4) * 2.4) * big;
+      const melt = Math.min(1, m.frozenT / 1.5);   // shrinks as it thaws
+      ice.scale.set(r, 2.1 * big * (0.4 + 0.6 * melt), r);
+      ice.position.set(m.x, LAND_Y + ice.scale.y / 2, m.z);
+      ice.rotation.y = (m.id % 7) * 0.4;
+    }
+    for (const [id, ice] of this.iceFx) if (!seen.has(id)) {
+      this.dg.burst({ x: ice.position.x, y: ice.position.y, z: ice.position.z }, 0xd8f8ff, 10, { speed: 2, up: 2, size: 0.12, life: 0.6 });
+      this.scene.remove(ice); this.iceFx.delete(id);
+    }
+    // Blast rings
+    for (const r of this.ringFx) {
+      r.t += dt;
+      const k = Math.min(1, r.t / r.life);
+      r.mesh.scale.setScalar(0.5 + (r.r - 0.5) * (1 - Math.pow(1 - k, 3)));
+      r.mesh.material.opacity = 0.85 * (1 - k);
+    }
+    for (const r of this.ringFx) if (r.t >= r.life) { this.scene.remove(r.mesh); r.mesh.material.dispose(); }
+    this.ringFx = this.ringFx.filter((r) => r.t < r.life);
+  }
+
+  // A flat ring that races outward along the ground
+  ringBlast(at, color, radius, life = 0.6) {
+    if (!this.orbMeshes) this.makeOrbArt();
+    const mesh = new THREE.Mesh(this.fxRing, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(at.x, LAND_Y + 0.15, at.z);
+    this.scene.add(mesh);
+    this.ringFx.push({ mesh, t: 0, life, r: radius });
   }
 
   drawItems(dt) {

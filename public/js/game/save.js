@@ -26,6 +26,7 @@ export function snapshot(w) {
     liberated: { ...w.liberated },
     warWon: w.warWon,
     noHunger: !!w.noHunger,   // /hunger off (worldcmd.js)
+    powers: w.orbs ? w.orbs.save() : null,   // powers won in the power dungeons (game/orbs.js)
     clock: w.clock,
     challengesWon: w.challengesWon,
     chests: w.chests.map((c) => (c.open ? 1 : 0)),
@@ -109,6 +110,7 @@ export function restore(w, s) {
     if (CRAFT[craft] && craft !== w.crafts[i]) { w.crafts[i] = craft; w.jets[i] = w.newJet(i); }
     if (d.jet && groundAt(d.jet.x, d.jet.z).kind === 'land') Object.assign(w.jets[i], { x: d.jet.x, z: d.jet.z, yaw: d.jet.yaw || 0 });
   });
+  if (w.orbs) w.orbs.load(s.powers);   // powers you've won (game/orbs.js)
   // Last, so the rewards for freeing camps above aren't paid twice
   w.gold = s.gold | 0;
   w.trophies = { ...(s.trophies || {}) };

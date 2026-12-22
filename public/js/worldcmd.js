@@ -8,6 +8,7 @@ import { CRATERS, ISLANDS, MAZES, WILDWOODS, HOME, MOBS, MELEE, RANGED, CRAFT, C
 import { GOODS, BUILDS } from './game/ranch.js';
 import { esc } from './ui.js';
 import { HUNGER_MAX } from './game/hunger.js';
+import { POWERS, POWER_IDS, findKind } from './game/orbs.js';
 import { centerOf, resetPlan, describePlan, losesStuff, resetApply } from './game/reset.js';
 
 const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -24,7 +25,7 @@ function find(list, typed) {
 
 const COMMANDS = {
   help:    { args: '[command]', desc: 'List the commands (or explain one)' },
-  give:    { args: '<thing> [how many]', desc: 'gold, any goods (wheat, diamond, steel...), weapons (sword, bow, rifle...), arrows', ex: '/give gold 1000 · /give diamond 50 · /give sword' },
+  give:    { args: '<thing> [how many]', desc: 'gold, any goods (wheat, diamond, steel...), weapons (sword, bow, rifle...), arrows, or a power to keep forever without beating its dungeon (ghost, teleport, speed, invisible, shield, strength, magnet, freeze, shockwave, heal, or powers for all of them)', ex: '/give gold 1000 · /give diamond 50 · /give sword · /give ghost · /give powers' },
   tp:      { args: '<place | x z>', desc: 'Teleport: home, a town, a war zone, a forest, a maze, your mine, plot 2, p2, or map coordinates', ex: '/tp home · /tp windmill · /tp 100 -250' },
   time:    { args: '<day | night | sunrise | sunset | 0-24>', desc: 'Set the time of day', ex: '/time night · /time 18' },
   day:     { args: '', desc: 'Same as /time day' },
@@ -33,8 +34,9 @@ const COMMANDS = {
   feed:    { args: '', desc: 'Fill up your food meter' },
   hunger:  { args: '<on | off>', desc: 'Turn hunger on or off', ex: '/hunger off' },
   god:     { args: '', desc: 'Nothing can hurt you (type it again to turn it off)' },
+  power:   { args: '<power | all | off | charge | reset>', desc: 'Test a power right now, even one you haven\'t won: ghost, teleport, speed, invisible, shield, strength, magnet, freeze, shockwave, heal. all: every lasting one on. off: all off. charge: blast powers charged at once. reset: lose every power you\'ve won (to test the dungeons again)', ex: '/power ghost · /power freeze · /power all · /power off · /power reset' },
   speed:   { args: '<0.5-5>', desc: 'How fast you walk (1 is normal)', ex: '/speed 3' },
-  spawn:   { args: '<monster> [how many]', desc: 'zombie, skeleton, spider, soldier, swordsman: in front of you', ex: '/spawn zombie 5' },
+  spawn:   { args: '<monster | orb [kind]> [how many]', desc: 'zombie, skeleton, spider, soldier, swordsman: in front of you. Or a power orb: walk into it and its power is yours (like winning its dungeon)', ex: '/spawn zombie 5 · /spawn orb shield' },
   kill:    { args: '[all]', desc: 'Knock out every monster and soldier near you (all: everywhere)' },
   summon:  { args: '<robot | animal> [how many]', desc: 'Free Battle Robots, Work Robots, Farm Robots, or animals for your land', ex: '/summon battle robot 3 · /summon cow 2' },
   vehicle: { args: '<jet | quad | rocket | heli | car | digger>', desc: 'Your vehicle, parked right next to you', ex: '/vehicle heli' },
@@ -47,7 +49,7 @@ const COMMANDS = {
   where:   { args: '', desc: 'Where you are (map coordinates)' },
   clear:   { args: '', desc: 'Clear the messages' },
 };
-const ALIASES = { timebomb: 'bomb', tnt: 'bomb', doom: 'sundial', nuke: 'sundial', teleport: 'tp', goto: 'tp', go: 'tp', gm: 'god', health: 'heal', pos: 'where', coords: 'where', car: 'vehicle', ride: 'vehicle', '?': 'help', killall: 'kill', reset: 'sphere' };
+const ALIASES = { powers: 'power', timebomb: 'bomb', tnt: 'bomb', doom: 'sundial', nuke: 'sundial', teleport: 'tp', goto: 'tp', go: 'tp', gm: 'god', health: 'heal', pos: 'where', coords: 'where', car: 'vehicle', ride: 'vehicle', '?': 'help', killall: 'kill', reset: 'sphere' };
 
 export class Commands {
   constructor({ getWorld, onOpen, onClose }) {
@@ -189,6 +191,16 @@ export class Commands {
     if (!what) this.fail('Give what? e.g. /give gold 500');
     if (/^(gold|coins?|money|cash)$/i.test(what)) { w.gold += k; return `+${k} 🪙 gold (you have ${w.gold})`; }
     if (/^arrows?$/i.test(what)) { h.arrows += k; if (!h.ranged) h.ranged = 'bow'; return `+${k} arrows`; }
+    // Powers, yours forever (game/orbs.js): as if you'd beaten their dungeons
+    if (/^(all )?(powers?|orbs?|power orbs?)$/i.test(what)) {
+      for (const o of POWER_IDS) w.orbs.unlock(o, null, true);
+      return `✨ Every power is yours: ${POWER_IDS.map((o) => POWERS[o].icon).join(' ')} (U / RS: your powers)`;
+    }
+    const orbWord = /\b(orbs?|power)\b/i.test(what), orb = findKind(what);
+    if (orb && (orbWord || this.exactOrb(what))) {
+      const first = w.orbs.unlock(orb, h, true);
+      return first ? `✨ ${POWERS[orb].icon} ${POWERS[orb].name} is yours forever${POWERS[orb].instant ? '' : ' (and on)'} · U / RS: your powers` : `✨ You already have ${POWERS[orb].icon} ${POWERS[orb].name}`;
+    }
     const gear = find([...Object.entries(MELEE), ...Object.entries(RANGED)].map(([id, g]) => ({ key: id, names: [id, g.name], g })), what);
     const good = find(Object.entries(GOODS).map(([id, g]) => ({ key: id, names: [id, g.name, g.one], g })), what);
     // A weapon if it matches one by name exactly, else goods first
@@ -197,11 +209,19 @@ export class Commands {
     this.fail(`There's no "${what}". Try gold, wheat, diamond, steel, sword, bow, rifle, arrows`);
   }
 
+  // A power orb typed out in full ("ghost", "super speed", "tp"), not just the start of one
+  exactOrb(what) {
+    const t = norm(what), k = findKind(what);
+    return !!k && (t === k || t === norm(POWERS[k].name) || ['tp', 'invis', 'noclip', 'ice', 'boom'].includes(t));
+  }
+
   places(w) {
     const list = [{ names: ['home', 'house'], x: HOME.x, z: HOME.z + HOME.d / 2 + 2 }];
     for (const is of ISLANDS) if (is.name) list.push({ names: [is.name, is.id || ''], x: is.x, z: is.z });
     for (const zn of (w.war && w.war.zones) || []) list.push({ names: [zn.name, zn.id], x: zn.x - zn.dir.x * 30, z: zn.z - zn.dir.z * 30 });
     for (const f of WILDWOODS) list.push({ names: [f.name, f.id], x: f.x, z: f.z, forest: true });
+    // The power dungeons' gates (game/orbs.js): /tp ghost dungeon, /tp haunted crypt
+    for (const v of (w.orbs && w.orbs.vaults) || []) { const p = POWERS[v.kind]; list.push({ names: [p.dungeon, `${v.kind} dungeon`, `${p.name} dungeon`], x: v.x, z: v.z + 4 }); }
     for (const m of MAZES) if (m.name) list.push({ names: [m.name, m.id || ''], x: m.x ?? m.cx, z: m.z ?? m.cz });
     const T = w.tunnels;
     if (T && T.pits && T.pits.size) { const p = [...T.pits.values()][0]; list.push({ names: ['mine', 'pit'], x: (p.i + 0.5) * CELL, z: (p.j + 0.5) * CELL + 12 }); }
@@ -270,6 +290,21 @@ export class Commands {
     return '❤️ Full health';
   }
   feed(w, h) { h.hunger = HUNGER_MAX; return '🍗 Full up!'; }
+  // Power orbs (game/orbs.js)
+  power(w, h, args) {
+    const v = args.join(' ').toLowerCase() || 'all';
+    if (/^(off|none|stop|clear)$/.test(v)) { h.powers = {}; h.ghostStuck = false; return '✨ All your powers are off'; }
+    if (/^(charge|recharge|ready)$/.test(v)) { h.powerCD = {}; return '✨ Your blast powers are charged'; }
+    if (/^(reset|lock|forget)( all)?$/.test(v)) {
+      w.orbs.owned = {};
+      for (const x of w.heroes) { x.powers = {}; x.powerCD = {}; x.ghostStuck = false; }
+      return '🔒 You\'ve lost every power: win them back in the power dungeons (/tp ghost dungeon)';
+    }
+    const kinds = v === 'all' ? POWER_IDS.filter((k) => !POWERS[k].instant) : [findKind(v)].filter(Boolean);
+    if (!kinds.length) this.fail(`No power called "${v}": ${POWER_IDS.join(', ')}, all or off`);
+    for (const k of kinds) w.orbs.activate(h, k);
+    return kinds.map((k) => `${POWERS[k].icon} ${POWERS[k].name}`).join(' · ') + ' on!';
+  }
   hunger(w, h, args) {
     const v = (args[0] || '').toLowerCase();
     w.noHunger = v === 'off' ? true : v === 'on' ? false : !w.noHunger;
@@ -289,6 +324,21 @@ export class Commands {
 
   spawn(w, h, args) {
     const { what, n } = Commands.split(args);
+    // Power orbs (game/orbs.js), in a row in front of you
+    if (/^(power )?orbs?\b/i.test(what || '')) {
+      const rest = what.replace(/^(power )?orbs?\s*/i, ''), kind = rest ? findKind(rest) : null;
+      if (rest && !kind) this.fail(`No power orb called "${rest}": ${POWER_IDS.join(', ')}`);
+      const pool = POWER_IDS.filter((o) => !w.orbs.owned[o]);
+      if (h.under || h.inBuilding) this.fail('Go outside first');
+      const k = Math.max(1, Math.min(30, Math.floor(n)));
+      let made = 0;
+      for (let i = 0; i < k; i++) {
+        const a = h.face + (i - (k - 1) / 2) * 0.3, d = 5 + (i % 3) * 1.5;
+        const s = this.landNear(w, h.x + Math.cos(a) * d, h.z + Math.sin(a) * d);
+        if (s) { w.orbs.add(kind || pool[i % pool.length] || POWER_IDS[i % POWER_IDS.length], s.x, s.z); made++; }
+      }
+      return `✨ ${made} ${kind ? POWERS[kind].icon + ' ' + POWERS[kind].name + ' ' : ''}power orb${made === 1 ? '' : 's'} in front of you`;
+    }
     const list = Object.entries(MOBS).map(([id, m]) => ({ key: id, names: [id, m.name, ...(id === 'duelist' ? ['swordsman', 'bandit'] : []), ...(id === 'soldier' ? ['red soldier', 'army'] : [])] }));
     const m = find(list, what || 'zombie');
     if (!m) this.fail(`No monster called "${what}": ${Object.keys(MOBS).join(', ')}`);

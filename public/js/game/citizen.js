@@ -202,6 +202,7 @@ export class Citizen {
       }
       for (const o of ISLANDS) for (const h of o.hills) if (Math.hypot(h.x - x, h.z - z) < h.r + pad + 2) return false;
       if (w.war && w.war.zones.some((zn) => Math.hypot(zn.x - x, zn.z - z) < 38)) return false;
+      if (w.orbs && w.orbs.vaults.some((v) => Math.hypot(v.x - x, v.z - 2 - z) < 16 + pad)) return false;   // room round a power dungeon's gate (game/orbs.js)
       return Math.hypot(x, z) > 170;                       // not on Home Field
     };
     // Avenues: north, south, east and west from the edge of the old town

@@ -162,6 +162,7 @@ function createRenderer() {
     document.getElementById('fatal').classList.remove('hidden');
     throw err;
   }
+  applyResolution();
   if (app.match) { renderer.setFighters(...app.match.f); renderer.setArena(app.match.arena); }
   // The sky draws through the tier's WebGL renderer, so rebuild it too.
   if (app.air) {
@@ -580,7 +581,7 @@ function setWorld(world) {
 // SAVE_EVERY seconds while you play, soon after anything big happens, and when
 // you quit or close the window. "Continue Adventure" picks it back up.
 const SAVE_SLOT = 'megamix', SAVE_EVERY = 15;
-const SAVE_SOON = new Set(['chest', 'questStart', 'questDone', 'liberated', 'trophy', 'warWon', 'zoneSecured', 'swapCraft', 'landed', 'getOut', 'trade', 'boatOut', 'build']);
+const SAVE_SOON = new Set(['chest', 'questStart', 'questDone', 'liberated', 'trophy', 'warWon', 'zoneSecured', 'swapCraft', 'landed', 'getOut', 'trade', 'boatOut', 'build', 'powerUnlocked']);
 let worldSave = null;
 loadSave(SAVE_SLOT).then((s) => { worldSave = s; if (app.screen === 'title' && app.menu === 'world') syncTitleItems(); });
 function saveWorld() {
@@ -659,6 +660,7 @@ function startWorld(opts = {}) {
     if (e.type === 'tradeOpen' && app.screen === 'world') { worldUI.openTrade(e.npc, e.hero); goto('worldTrade'); }
     if (e.type === 'buildOpen' && app.screen === 'world') { worldUI.openBuild(e.hero); goto('worldTrade'); }
     if (e.type === 'warpOpen' && app.screen === 'world') { worldUI.openWarp(e.hero, e.from); goto('worldTrade'); }
+    if (e.type === 'powersOpen' && app.screen === 'world') { worldUI.openPowers(e.hero); goto('worldTrade'); }
   });
   setWorld(world);
   worldUI.start(world, app.wscene);
@@ -1098,6 +1100,44 @@ function toggleFullscreen() {
   else document.documentElement.requestFullscreen?.().catch(() => {});
 }
 
+// ------------------------------------------------------------------ pacing
+// Keeps laptops cool and their batteries going:
+// - at most ~60 frames a second (120 Hz screens would otherwise draw twice as
+//   often for no visible gain), and 20 while another app has focus;
+// - draw at most 1.5x the page's resolution (Retina is 2x: that's 44% fewer
+//   pixels, hard to tell apart), and drop lower while frames are too slow,
+//   coming back up when there's room again.
+const DPR = window.devicePixelRatio || 1;
+const RES_MAX = Math.min(DPR, 1.5), RES_MIN = Math.max(0.75, Math.min(DPR, 1.5) * 0.66);
+// (72, not 60: a 60 Hz screen's frames arrive a hair early sometimes and must not be skipped)
+const FRAME_MS = 1000 / 72, BACKGROUND_MS = 1000 / 20;
+const pace = { res: RES_MAX, slow: 0, fast: 0, wait: 8, last: 0 };
+
+function applyResolution() {
+  const gl = renderer && renderer.renderer;
+  if (!gl || Math.abs(gl.getPixelRatio() - pace.res) < 0.01) return;
+  gl.setPixelRatio(pace.res);
+  renderer.resize();   // the HD tier's composer and the scenes' filters follow the drawing size
+}
+
+// Called once per drawn frame with the time since the previous one.
+function adjustResolution(ms) {
+  if (ms > 250) return;                     // a hiccup (tab switch, loading), not a trend
+  const sec = ms / 1000;
+  if (ms > 22) { pace.slow += sec; pace.fast = 0; }           // under ~45 fps
+  else if (ms < 18) { pace.fast += sec; pace.slow = Math.max(0, pace.slow - sec); }
+  if (pace.slow > 1.5 && pace.res > RES_MIN) {
+    pace.res = Math.max(RES_MIN, +(pace.res - 0.25).toFixed(2));
+    pace.slow = pace.fast = 0;
+    pace.wait = Math.min(120, pace.wait * 2);   // the faster res was too much: wait longer before retrying it
+    applyResolution();
+  } else if (pace.fast > pace.wait && pace.res < RES_MAX) {
+    pace.res = Math.min(RES_MAX, +(pace.res + 0.25).toFixed(2));
+    pace.fast = 0;
+    applyResolution();
+  }
+}
+
 createRenderer();
 
 // ------------------------------------------------------------------ loop
@@ -1106,6 +1146,10 @@ let padShown = null;
 
 function frame(now) {
   requestAnimationFrame(frame);
+  // Skip screen refreshes we don't need (see "pacing" above)
+  const gap = now - last;
+  if (gap < (document.hasFocus() ? FRAME_MS : BACKGROUND_MS)) return;
+  if (document.hasFocus()) adjustResolution(gap);
   // Clamp: the first rAF timestamp can predate `last`, and a negative dt
   // would push the camera away and run physics backwards.
   const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));

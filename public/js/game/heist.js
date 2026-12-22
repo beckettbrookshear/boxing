@@ -24,6 +24,7 @@
 import { ISLANDS, groundAt } from './world.js';
 import { GOODS } from './ranch.js';
 import { SLEEP_COST } from './hunger.js';
+import { hasPower } from './orbs.js';
 
 export const STORE = { W: 14, D: 10, H: 3.4 };
 export const BANK = { W: 16, D: 15, H: 4.2 };
@@ -309,6 +310,7 @@ export class Heist {
 
   // Can the shopkeeper see hero h? (in their view, not hidden behind a shelf)
   sees(s, n, h) {
+    if (hasPower(h, 'invisible') || n.frozenT > 0) return false;   // power orbs (game/orbs.js)
     const dx = h.x - n.x, dz = h.z - n.z, d = Math.hypot(dx, dz);
     const range = (h.sneak ? SEE.sneak : SEE.range) * (s.mood.wary > 0 ? 1.4 : 1);
     if (d > range) return false;
@@ -374,7 +376,7 @@ export class Heist {
     n.mark = '!';
     const d = Math.hypot(h.x - n.x, h.z - n.z);
     // Caught!
-    if (d < CATCH && h.alive && !h.under && !h.inJet) {
+    if (d < CATCH && h.alive && !h.under && !h.inJet && !(n.frozenT > 0)) {
       const items = h.cart && h.cart.store === s.id ? h.cart.items : h.stolen && h.stolen.store === s.id ? h.stolen.items : {};
       if (h.stolen && h.stolen.store === s.id) for (const [k, q] of Object.entries(h.stolen.items)) w.ranch.bag[k] = Math.max(0, (w.ranch.bag[k] || 0) - q);
       for (const [k, q] of Object.entries(items)) { const sp = s.spots.find((x) => x.good === k && x.stock < x.max); if (sp) sp.stock = Math.min(sp.max, sp.stock + q); }
@@ -426,7 +428,7 @@ export class Heist {
       for (const g of b.guards) {
         g.mark = '!';
         walkTo(w, g, thief.x, thief.z, GUARD_SPEED, dt, b);
-        if (Math.hypot(g.x - thief.x, g.z - thief.z) < CATCH) { this.bust(thief, b, g); break; }
+        if (Math.hypot(g.x - thief.x, g.z - thief.z) < CATCH && !(g.frozenT > 0)) { this.bust(thief, b, g); break; }
       }
     } else {
       A.calm += dt;
@@ -494,7 +496,7 @@ export class Heist {
         const h = want.h, bld = this.buildingAt(c.x, c.z, 0.2) || this.buildingAt(h.x, h.z, 0.2) || p;
         c.mark = '!';
         walkTo(w, c, h.x, h.z, COP_SPEED, dt, bld);
-        if (Math.hypot(c.x - h.x, c.z - h.z) < CATCH && !h.under && !h.inJet) { this.copCatch(h, want, c); break; }
+        if (Math.hypot(c.x - h.x, c.z - h.z) < CATCH && !h.under && !h.inJet && !(c.frozenT > 0)) { this.copCatch(h, want, c); break; }
       } else {
         c.mark = null;
         walkTo(w, c, c.post.x, c.post.z, 3, dt, this.buildingAt(c.x, c.z, 0.2) || p);
@@ -627,6 +629,7 @@ function segBox(x1, z1, x2, z2, o) {
 // Walk a staff member toward a spot: out through the front door first if the
 // spot is outside the building (and back in the same way)
 function walkTo(w, n, tx, tz, speed, dt, b) {
+  if (n.frozenT > 0) { n.moving = false; return; }   // Freeze Blast (game/orbs.js)
   const inN = b.inside(n.x, n.z, 0.2), inT = b.inside(tx, tz, 0.2);
   if (inN !== inT) {
     const doorIn = b.toW(0, b.D / 2 - 1), doorOut = b.toW(0, b.D / 2 + 1.2), p = b.toL(n.x, n.z);

@@ -1,11 +1,34 @@
 import Foundation
 import Combine
+#if os(macOS)
+import AppKit
+#endif
 
 final class ServerRunner: ObservableObject {
     @Published private(set) var url: URL?
     @Published private(set) var message: String?
     @Published private(set) var accessCode: String?
     private var process: Process?
+    private var quitObserver: NSObjectProtocol?
+
+    init() {
+        #if os(macOS)
+        // deinit doesn't run when the app quits, so stop the server here;
+        // otherwise it keeps port 8080 and the next launch can't start.
+        quitObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: nil
+        ) { [weak self] _ in self?.stop() }
+        #endif
+    }
+
+    func stop() {
+        guard let child = process else { return }
+        if child.isRunning {
+            child.terminate()
+            child.waitUntilExit()
+        }
+        process = nil
+    }
 
     func start() {
         guard process == nil else { return }
