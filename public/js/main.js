@@ -15,6 +15,8 @@ import { AirDesigner, loadDesign } from './airdesign.js';
 import { DungeonGame } from './game/dungeon.js';
 import { DungeonScene } from './render/dungeon.js';
 import { DungeonUI } from './dungeonui.js';
+import { allAddons, isOn, onCount, customCount, setAddon, importAddon, removeCustom, loadAddons, lookFilter, EXAMPLE } from './game/addons.js';
+import { MAPS, MAP_IDS, mapOf, saveSlotFor } from './game/maps.js';
 import { World, CRAFT_IDS as WORLD_CRAFTS, CAMP_IDS, MELEE as WORLD_MELEE, RANGED as WORLD_RANGED } from './game/world.js';
 import { WorldScene } from './render/world.js';
 import { WorldUI } from './worldui.js';
@@ -96,11 +98,14 @@ if (![1, 2].includes(settings.dgPlayers)) settings.dgPlayers = 1;
 if (![1, 2].includes(settings.worldPlayers)) settings.worldPlayers = 1;
 // Mega Mix: what each player starts with ('jet' or 'quad').
 for (const k of ['worldCraft', 'worldCraft2']) if (!WORLD_CRAFTS.includes(settings[k])) settings[k] = 'jet';
+settings.worldMap = mapOf(settings.worldMap);   // which ready-made Mega Mix world (game/maps.js)
 // Army: which of the four guns you start with.
 if (!GUNS[settings.armyGun]) settings.armyGun = 'classic';
 // Army: 1 sniper, or 2 snipers playing together (split screen).
 if (![1, 2].includes(settings.armyPlayers)) settings.armyPlayers = 1;
 const saveSettings = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+// Mega Mix add-ons (game/addons.js): which are on, and your own ones
+loadAddons(settings.addons, (a) => { settings.addons = a; saveSettings(); });
 const cycle = (arr, cur, d) => arr[(arr.indexOf(cur) + d + arr.length) % arr.length];
 // -1 is your custom fighter; 0..n are the roster.
 const fighterDef = (i) => (i === -1 ? customDef() : OPPONENTS[i]);
@@ -559,7 +564,7 @@ window.addEventListener('keydown', (e) => {
 });
 const worldUI = new WorldUI({
   ui, sound, input,
-  actions: { resume: () => goto('world'), commands: () => { goto('world'); commands.open(); }, closeTrade: () => { if (app.screen === 'worldTrade') goto('world'); }, quit: () => { setWorld(null); toMenu('world'); } },
+  actions: { resume: () => goto('world'), commands: () => { goto('world'); commands.open(); }, addons: () => { worldUI.openAddons(); goto('worldTrade'); }, closeTrade: () => { if (app.screen === 'worldTrade') goto('world'); }, quit: () => { setWorld(null); toMenu('world'); } },
 });
 
 // A mission from a 2-player Mega Mix starts that game with both players on
@@ -579,16 +584,18 @@ function setWorld(world) {
 // ------------------------------------------------------------------ saving
 // Mega Mix saves itself (game/save.js, stored by savestore.js): every
 // SAVE_EVERY seconds while you play, soon after anything big happens, and when
-// you quit or close the window. "Continue Adventure" picks it back up.
-const SAVE_SLOT = 'megamix', SAVE_EVERY = 15;
+// you quit or close the window. "Continue Adventure" picks it back up. Each
+// map (game/maps.js) has its own save.
+const SAVE_EVERY = 15;
 const SAVE_SOON = new Set(['chest', 'questStart', 'questDone', 'liberated', 'trophy', 'warWon', 'zoneSecured', 'swapCraft', 'landed', 'getOut', 'trade', 'boatOut', 'build', 'powerUnlocked']);
-let worldSave = null;
-loadSave(SAVE_SLOT).then((s) => { worldSave = s; if (app.screen === 'title' && app.menu === 'world') syncTitleItems(); });
+const worldSaves = {};   // map id -> its saved game
+const mapSave = () => worldSaves[settings.worldMap] || null;   // the save for the map picked on the menu
+for (const id of MAP_IDS) loadSave(saveSlotFor(id)).then((s) => { worldSaves[id] = s; if (app.screen === 'title' && app.menu === 'world') syncTitleItems(); });
 function saveWorld() {
   const w = app.world;
   if (!w || w.demo || w.noSave) return;
-  worldSave = snapshot(w);
-  writeSave(SAVE_SLOT, worldSave);
+  worldSaves[w.map] = snapshot(w);
+  writeSave(saveSlotFor(w.map), worldSaves[w.map]);
 }
 window.addEventListener('pagehide', saveWorld);
 document.addEventListener('visibilitychange', () => { if (document.hidden) saveWorld(); });
@@ -637,7 +644,7 @@ function startWorld(opts = {}) {
   setArmy(null);
   app.match = null;
   app.mode = settings.worldPlayers === 2 ? '1v1' : '1vCPU';   // who plays on what (input slots)
-  const world = new World({ input, players: settings.worldPlayers, crafts: [settings.worldCraft, settings.worldCraft2] });
+  const world = new World({ input, players: settings.worldPlayers, crafts: [settings.worldCraft, settings.worldCraft2], map: settings.worldMap });
   world.war = new WarZones(world);   // the battles all over the countryside
   world.citizen = new Citizen(world);   // peacetime once the war is won: businesses and jobs
   // Continue a saved game, or start over (the old save is kept as a backup)
@@ -649,7 +656,7 @@ function startWorld(opts = {}) {
     });
     world.jet = world.jets[0];
   }
-  else if (worldSave && !opts.skipWar) writeSave(SAVE_SLOT + '-backup', worldSave);
+  else if (mapSave() && !opts.skipWar) writeSave(saveSlotFor(settings.worldMap) + '-backup', mapSave());
   world.noSave = !!opts.skipWar;   // a dev shortcut game never replaces your real save
   if (testMode()) { world.testMode = true; world.noSave = true; world.topUp(); }
   app.saveT = 2;
@@ -661,6 +668,8 @@ function startWorld(opts = {}) {
     if (e.type === 'buildOpen' && app.screen === 'world') { worldUI.openBuild(e.hero); goto('worldTrade'); }
     if (e.type === 'warpOpen' && app.screen === 'world') { worldUI.openWarp(e.hero, e.from); goto('worldTrade'); }
     if (e.type === 'powersOpen' && app.screen === 'world') { worldUI.openPowers(e.hero); goto('worldTrade'); }
+    // Teleport (game/orbs.js): the big map to pick a spot (from the powers menu, or /power teleport)
+    if (e.type === 'teleportMapOpen' && (app.screen === 'world' || app.screen === 'worldTrade')) { worldUI.openTeleportMap(e.hero); if (app.screen === 'world') goto('worldTrade'); }
   });
   setWorld(world);
   worldUI.start(world, app.wscene);
@@ -668,11 +677,19 @@ function startWorld(opts = {}) {
   goto('world');
   if (world.testMode) ui.flash('🧪 TEST MODE', 'Infinite everything · this game won\'t be saved', 2600, 'fight');
   else if (opts.save) ui.flash('🌍 WELCOME BACK', describe(opts.save), 2600, 'fight');
+  else if (world.map !== 'classic') ui.flash(`${MAPS[world.map].icon} ${MAPS[world.map].name.toUpperCase()}`, 'Win the 4 trophies: 🥊 ✈️ ⚔️ 🎯', 2600, 'fight');
   else ui.flash('🌍 MEGA MIX', 'Win the 4 trophies: 🥊 ✈️ ⚔️ 🎯', 2600, 'fight');
 }
 
 // Background for the Mega Mix menu: the camera circles Home Island.
-function worldDemo() { setWorld(new World({ demo: true })); }
+function worldDemo() { setWorld(new World({ demo: true, map: settings.worldMap })); }
+// Pick another map on the menu: its save, and its world behind the menu
+function pickMap(dir) {
+  settings.worldMap = cycle(MAP_IDS, settings.worldMap, dir);
+  saveSettings();
+  syncTitleItems();
+  if (app.screen === 'title' && app.menu === 'world') worldDemo();
+}
 
 // info: extra details from the world (a camp dungeon has `level` and `camp`)
 function startMission(kind, info = {}) {
@@ -746,6 +763,7 @@ const WORLD_CRAFT_LABELS = {
   car: '🚗 Car <small>Drives on land only: stick up to go, down to brake / reverse</small>',
   digger: '🚜 Excavator <small>Slow, on tracks: A scoops a hole down into a tunnel</small>',
   mech: '🤖 Battle Mech <small>A giant robot you ride: arm cannons, jump jets and a huge stomp</small>',
+  dragon: '🐉 Dragon <small>Ride it anywhere, takes off and lands like a helicopter: breathes fire and spits fireballs</small>',
 };
 const worldCraftItem = (label, key) => ({
   label: () => `${label()}: ${WORLD_CRAFT_LABELS[settings[key]]}`,
@@ -753,12 +771,53 @@ const worldCraftItem = (label, key) => ({
   right: () => { settings[key] = cycle(WORLD_CRAFTS, settings[key], 1); saveSettings(); },
 });
 
+// ------------------------------------------------------------------ add-ons
+// Your own add-ons are .json files (game/addons.js says what goes in one)
+const addonFile = document.createElement('input');
+addonFile.type = 'file'; addonFile.accept = '.json,application/json'; addonFile.style.display = 'none';
+document.body.appendChild(addonFile);
+addonFile.addEventListener('change', async () => {
+  const f = addonFile.files[0];
+  addonFile.value = '';
+  if (!f) return;
+  try {
+    if (f.size > 50000) throw new Error('That file is too big to be an add-on');
+    const a = importAddon(await f.text());
+    ui.flash(`${a.icon} ${a.name.toUpperCase()}`, 'Added, and switched on!', 2400, 'fight');
+  } catch (err) { ui.flash('🧩 THAT DIDN\'T WORK', err.message, 3600); }
+  if (app.screen === 'title' && app.menu === 'addons') syncAddonItems();
+});
+function exampleAddon() {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(EXAMPLE, null, 2)], { type: 'application/json' }));
+  a.download = 'my-addon.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+function addonItems() {
+  return [
+    ...allAddons().map((a) => {
+      const flip = () => { setAddon(a.id); };
+      return { label: () => `${isOn(a.id) ? '🟢' : '⚪'} ${esc(a.icon)} ${esc(a.name)} <small>${esc(a.description)}</small>`, action: flip };
+    }),
+    { label: '📥 Add your own <small>(pick a .json file)</small>', action: () => addonFile.click() },
+    { label: '📄 Get an example <small>(a .json file to change and add)</small>', action: exampleAddon },
+    { show: () => customCount() > 0, label: () => `🗑️ Remove the ${customCount()} you added`, action: () => { removeCustom(); syncAddonItems(); } },
+    { label: '◀ Back to Mega Mix', action: () => openMenu('world') },
+  ];
+}
+function syncAddonItems() { MENUS.addons.items = addonItems(); const i = titleMenu.index; syncTitleItems(); titleMenu.index = Math.min(i, titleMenu.items.length - 1); titleMenu.render(); }
+
 const MENUS = {
+  addons: { heading: '🧩 ADD-ONS', items: [] },   // filled in each time it opens
   world: {
     heading: '🌍 MEGA MIX',
     items: [
-      { show: () => !!worldSave, label: () => `▶ Continue Adventure <small>(${describe(worldSave)})</small>`, action: () => startWorld({ save: worldSave }) },
-      { label: () => (worldSave ? 'New Adventure <small>(starts over; your old save is kept as a backup)</small>' : 'Start Adventure'), action: () => startWorld() },
+      { show: () => !!mapSave(), label: () => `▶ Continue Adventure <small>(${describe(mapSave())})</small>`, action: () => startWorld({ save: mapSave() }) },
+      { label: () => (mapSave() ? 'New Adventure <small>(starts over; your old save is kept as a backup)</small>' : 'Start Adventure'), action: () => startWorld() },
+      { label: () => `🗺️ Map: ${MAPS[settings.worldMap].icon} ${MAPS[settings.worldMap].name} <small>${MAPS[settings.worldMap].blurb}</small>`,
+        action: () => pickMap(1), left: () => pickMap(-1), right: () => pickMap(1) },
+      { label: () => `🧩 Add-ons <small>(${onCount() ? `${onCount()} on` : 'change the rules and the look of your world'})</small>`, action: () => openMenu('addons') },
       // Local only (see LOCAL_DEV): start with the war already won
       { show: () => LOCAL_DEV, label: '🛠️ Dev: Skip the war → peacetime <small>(only on this computer / home network; F9 in game)</small>', action: () => startWorld({ skipWar: true }) },
       { label: () => (settings.worldPlayers === 2 ? 'Players: 2 (together, split screen)' : 'Players: 1'),
@@ -860,7 +919,7 @@ const MENUS = {
     ],
   },
 };
-const titleMenu = new Menu(document.getElementById('title-menu'), [], { onBack: () => { if (app.menu !== 'pick') openMenu('pick'); } });
+const titleMenu = new Menu(document.getElementById('title-menu'), [], { onBack: () => { if (app.menu !== 'pick') openMenu(app.menu === 'addons' ? 'world' : 'pick'); } });
 const visibleItems = () => MENUS[app.menu].items.filter((it) => !it.show || it.show());
 
 function syncTitleItems() {
@@ -874,6 +933,7 @@ function syncTitleItems() {
 function openMenu(which) {
   const was = app.menu;
   app.menu = which;
+  if (which === 'addons') MENUS.addons.items = addonItems();
   document.getElementById('title-heading').textContent = MENUS[which].heading;
   titleMenu.items = visibleItems();
   titleMenu.index = 0;
@@ -882,7 +942,8 @@ function openMenu(which) {
   if (which !== 'air' && was === 'air') setAir(null);
   if (which !== 'dungeon' && was === 'dungeon') setDungeon(null);
   if (which !== 'army' && was === 'army') setArmy(null);
-  if (which !== 'world' && was === 'world') setWorld(null);
+  const mega = (m) => m === 'world' || m === 'addons';   // both show the world behind them
+  if (!mega(which) && mega(was)) setWorld(null);
   syncTier();
   if (which === 'air' && !app.air) airDemo();
   if (which === 'dungeon' && !app.dungeon) dungeonDemo();
@@ -1299,10 +1360,15 @@ function frame(now) {
     case 'worldTrade':
       // Trading with a townsperson: the world waits (worldui.js tradeMenu)
       if (s.pause) { worldUI.closeTrade(); break; }
-      worldUI.tradeMenu.handle(s);
+      if (worldUI.tpMap) worldUI.handleTeleportMap(s, dt);   // picking a spot to teleport to
+      else worldUI.tradeMenu.handle(s);
       break;
   }
 
+  // Add-ons that change how Mega Mix looks (game/addons.js). Each graphics
+  // tier makes a new canvas, so remember which one has it
+  const cv = document.getElementById('game'), filter = app.wscene ? lookFilter() : '';
+  if (app.filter !== filter || app.filterOn !== cv) { app.filter = filter; app.filterOn = cv; cv.style.filter = filter; }
   if (app.sky) {
     app.sky.render(app.screen === 'airPause' ? 0 : dt);
     if (app.screen === 'air' || app.screen === 'airPause') airUI.update();
@@ -1373,7 +1439,7 @@ if (auto === 'army' || auto === 'army2') {
   if (air) startAir(); else startFight();
 }
 // Dev hook for automated tests: index.html?debug exposes the app state.
-if (new URLSearchParams(location.search).has('debug')) window.dbg = { app, startMission, endMission, goto };
+if (new URLSearchParams(location.search).has('debug')) window.dbg = { app, startMission, endMission, goto, startWorld, settings, openMenu, pickMap };
 requestAnimationFrame(frame);
 
 // Offline / installable app support (needs https or localhost)

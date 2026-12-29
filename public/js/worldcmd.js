@@ -9,6 +9,7 @@ import { GOODS, BUILDS } from './game/ranch.js';
 import { esc } from './ui.js';
 import { HUNGER_MAX } from './game/hunger.js';
 import { POWERS, POWER_IDS, findKind } from './game/orbs.js';
+import { allAddons, findAddon, setAddon, isOn } from './game/addons.js';
 import { centerOf, resetPlan, describePlan, losesStuff, resetApply } from './game/reset.js';
 
 const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -25,7 +26,7 @@ function find(list, typed) {
 
 const COMMANDS = {
   help:    { args: '[command]', desc: 'List the commands (or explain one)' },
-  give:    { args: '<thing> [how many]', desc: 'gold, any goods (wheat, diamond, steel...), weapons (sword, bow, rifle...), arrows, or a power to keep forever without beating its dungeon (ghost, teleport, speed, invisible, shield, strength, magnet, freeze, shockwave, heal, or powers for all of them)', ex: '/give gold 1000 · /give diamond 50 · /give sword · /give ghost · /give powers' },
+  give:    { args: '<thing> [how many]', desc: 'elytra, fireworks, gold, any goods (wheat, diamond, steel...), weapons (sword, bow, rifle...), arrows, or a power to keep forever without beating its dungeon (ghost, teleport, speed, invisible, shield, strength, magnet, freeze, shockwave, heal, or powers for all of them)', ex: '/give gold 1000 · /give diamond 50 · /give sword · /give ghost · /give powers' },
   tp:      { args: '<place | x z>', desc: 'Teleport: home, a town, a war zone, a forest, a maze, your mine, plot 2, p2, or map coordinates', ex: '/tp home · /tp windmill · /tp 100 -250' },
   time:    { args: '<day | night | sunrise | sunset | 0-24>', desc: 'Set the time of day', ex: '/time night · /time 18' },
   day:     { args: '', desc: 'Same as /time day' },
@@ -39,17 +40,18 @@ const COMMANDS = {
   spawn:   { args: '<monster | orb [kind]> [how many]', desc: 'zombie, skeleton, spider, soldier, swordsman: in front of you. Or a power orb: walk into it and its power is yours (like winning its dungeon)', ex: '/spawn zombie 5 · /spawn orb shield' },
   kill:    { args: '[all]', desc: 'Knock out every monster and soldier near you (all: everywhere)' },
   summon:  { args: '<robot | animal> [how many]', desc: 'Free Battle Robots, Work Robots, Farm Robots, or animals for your land', ex: '/summon battle robot 3 · /summon cow 2' },
-  vehicle: { args: '<jet | quad | rocket | heli | car | digger>', desc: 'Your vehicle, parked right next to you', ex: '/vehicle heli' },
+  vehicle: { args: '<jet | quad | rocket | heli | car | digger | mech | dragon>', desc: 'Your vehicle, parked right next to you', ex: '/vehicle heli · /vehicle dragon' },
   bomb:    { args: '[seconds] [big]', desc: 'A sundial time bomb in front of you: its shadow goes round the dial, then BOOM (only hurts enemies)', ex: '/bomb · /bomb 5 · /bomb 20 big' },
   sundial: { args: '[seconds]', desc: 'THE SUNDIAL: the world-ending bomb. Leaves a giant crater (everything in it destroyed) and its shockwave knocks out everyone on the map. Hide in your tunnels!', ex: '/sundial · /sundial 30' },
   rebuild: { args: '', desc: 'Fill in the Sundial\'s craters: everything it destroyed comes back', ex: '/rebuild' },
+  addon:   { args: '[name] [on | off]', desc: 'Switch an add-on on or off (no name: list them all)', ex: '/addon giant monsters · /addon moon off' },
   ammo:    { args: '', desc: 'Refill bombs, artillery, missiles and arrows' },
   peace:   { args: '', desc: 'Win the war at once: every camp freed (can\'t be undone!)' },
   sphere:  { args: '<size> [confirm]', desc: 'Put everything in a sphere around you (its size: how many meters out from you it goes) back the way the world began: tunnels, pits, buildings, chests, monsters... Shows what will change first', ex: '/sphere 20 · then /sphere confirm' },
   where:   { args: '', desc: 'Where you are (map coordinates)' },
   clear:   { args: '', desc: 'Clear the messages' },
 };
-const ALIASES = { powers: 'power', timebomb: 'bomb', tnt: 'bomb', doom: 'sundial', nuke: 'sundial', teleport: 'tp', goto: 'tp', go: 'tp', gm: 'god', health: 'heal', pos: 'where', coords: 'where', car: 'vehicle', ride: 'vehicle', '?': 'help', killall: 'kill', reset: 'sphere' };
+const ALIASES = { addons: 'addon', pack: 'addon', powers: 'power', timebomb: 'bomb', tnt: 'bomb', doom: 'sundial', nuke: 'sundial', teleport: 'tp', goto: 'tp', go: 'tp', gm: 'god', health: 'heal', pos: 'where', coords: 'where', car: 'vehicle', ride: 'vehicle', '?': 'help', killall: 'kill', reset: 'sphere' };
 
 export class Commands {
   constructor({ getWorld, onOpen, onClose }) {
@@ -121,7 +123,7 @@ export class Commands {
     d.className = cls;
     d.innerHTML = text;
     this.log.appendChild(d);
-    while (this.log.children.length > 8) this.log.firstChild.remove();
+    while (this.log.children.length > 40) this.log.firstChild.remove();
     setTimeout(() => d.classList.add('old'), 9000);
   }
 
@@ -191,6 +193,9 @@ export class Commands {
     if (!what) this.fail('Give what? e.g. /give gold 500');
     if (/^(gold|coins?|money|cash)$/i.test(what)) { w.gold += k; return `+${k} 🪙 gold (you have ${w.gold})`; }
     if (/^arrows?$/i.test(what)) { h.arrows += k; if (!h.ranged) h.ranged = 'bow'; return `+${k} arrows`; }
+    // Glider wings (game/elytra.js)
+    if (/^(elytras?|wings?|glider)$/i.test(what)) { h.elytra = true; h.fireworks = Math.max(h.fireworks || 0, 20); return '🪽 You\'ve got an elytra! Space / LT to take off'; }
+    if (/^(fireworks?|rockets?|firework rockets?)$/i.test(what)) { h.fireworks = (h.fireworks || 0) + (args.length > 1 && isFinite(+args[args.length - 1]) ? k : 20); return `🎆 You have ${h.fireworks} fireworks`; }
     // Powers, yours forever (game/orbs.js): as if you'd beaten their dungeons
     if (/^(all )?(powers?|orbs?|power orbs?)$/i.test(what)) {
       for (const o of POWER_IDS) w.orbs.unlock(o, null, true);
@@ -207,6 +212,16 @@ export class Commands {
     if (gear && (!good || norm(gear.g.name) === norm(what) || gear.key === norm(what))) { w.giveGear(h, gear.key); return `${gear.g.icon} You've got the ${gear.g.name}`; }
     if (good) { w.ranch.bag[good.key] = (w.ranch.bag[good.key] || 0) + k; return `+${k} ${good.g.icon} ${k === 1 ? good.g.one : good.g.name} in your bag`; }
     this.fail(`There's no "${what}". Try gold, wheat, diamond, steel, sword, bow, rifle, arrows`);
+  }
+
+  // Add-ons (game/addons.js)
+  addon(w, h, args) {
+    let want;
+    if (args.length > 1 && /^(on|off)$/i.test(args[args.length - 1])) want = args.pop().toLowerCase() === 'on';
+    if (!args.length) { for (const a of allAddons()) this.say(`${isOn(a.id) ? '🟢' : '⚪'} ${esc(a.icon)} <b>${esc(a.name)}</b> · ${esc(a.description)}`); return ''; }
+    const a = findAddon(args.join(' '));
+    if (!a) this.fail(`There's no add-on called "${args.join(' ')}". Type /addon to see them all`);
+    return `🧩 ${esc(a.icon)} ${esc(a.name)} is ${setAddon(a.id, want) ? 'ON' : 'OFF'}`;
   }
 
   // A power orb typed out in full ("ghost", "super speed", "tp"), not just the start of one
@@ -253,7 +268,7 @@ export class Commands {
     if (h.inBoat) { h.inBoat.rider = null; h.inBoat = null; }
     const s = this.landNear(w, to.x, to.z);
     if (!s) this.fail('Couldn\'t find dry land there');
-    h.x = s.x; h.z = s.z; h.elev = 0; h.tower = null; h.lift = null; h.scope = null; h.placing = null; h.safeT = Math.max(h.safeT || 0, 2);
+    h.x = s.x; h.z = s.z; h.elev = 0; h.glide = null; h.tower = null; h.lift = null; h.scope = null; h.placing = null; h.safeT = Math.max(h.safeT || 0, 2);
     w.emit('teleport', { hero: h, at: { x: s.x, z: s.z } });
     return `🌀 Teleported to ${esc(to.label)}${to.forest ? ' (the forest edge: only a helicopter gets into the clearing)' : ''}`;
   }
@@ -385,7 +400,7 @@ export class Commands {
 
   vehicle(w, h, args) {
     const v = norm(args.join(''));
-    const list = CRAFT_IDS.map((id) => ({ key: id, names: [id, CRAFT[id].label, ...(id === 'digger' ? ['excavator'] : []), ...(id === 'heli' ? ['helicopter', 'chopper'] : []), ...(id === 'quad' ? ['drone', 'quadcopter'] : []), ...(id === 'jet' ? ['plane', 'fighter'] : [])] }));
+    const list = CRAFT_IDS.map((id) => ({ key: id, names: [id, CRAFT[id].label, ...(id === 'digger' ? ['excavator'] : []), ...(id === 'heli' ? ['helicopter', 'chopper'] : []), ...(id === 'quad' ? ['drone', 'quadcopter'] : []), ...(id === 'jet' ? ['plane', 'fighter'] : []), ...(id === 'dragon' ? ['dragons', 'drake', 'wyvern'] : [])] }));
     const c = find(list, v || 'jet');
     if (!c) this.fail(`/vehicle ${CRAFT_IDS.join(' | ')}`);
     if (h.inJet) this.fail('Get out of your vehicle first');

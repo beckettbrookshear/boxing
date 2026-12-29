@@ -437,7 +437,7 @@ export class WarZones {
     // Target: the nearest enemy soldier, or (for red) a player on foot if closer
     let target = null, td = SHOT_RANGE;
     for (const e of enemies) { if (!e.alive) continue; const d = Math.hypot(e.x - s.x, e.z - s.z); if (d < td) { td = d; target = e; } }
-    if (red) for (const h of w.heroes) { if (!h.alive || h.inJet || hasPower(h, 'invisible')) continue; const d = Math.hypot(h.x - s.x, h.z - s.z); if (d < td + 4) { td = d; target = h; } }
+    if (red) for (const h of w.heroes) { if (!h.alive || h.inJet || h.glide || hasPower(h, 'invisible')) continue; const d = Math.hypot(h.x - s.x, h.z - s.z); if (d < td + 4) { td = d; target = h; } }
     // Where to stand: your post on the line, creeping forward while the enemy thins out
     const push = red ? 0.3 : zn.control;
     const post = this.linePoint(zn, red ? 1 : -1, s.post, 13 - push * 9);

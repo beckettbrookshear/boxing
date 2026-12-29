@@ -135,7 +135,9 @@ export function surface(name, opts = {}) {
 // Grass, sand, forest dirt and mud blended by the ground's `surf` attribute
 // (x grass, y sand, z dirt, w mud). Vertex colors (near white) shade it in
 // big soft patches.
-export function groundMaterial() {
+// `holes` (the Sky Islands map, render/skyislands.js voidMask): a map of where
+// the ground is open sky, cut out of it.
+export function groundMaterial(holes = null) {
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 1, metalness: 0 });
   const u = {
     uG: { value: map('grass') }, uS: { value: map('sand') }, uD: { value: map('dirt') }, uM: { value: map('mud') },
@@ -151,6 +153,7 @@ export function groundMaterial() {
   const bores = { value: Array.from({ length: 8 }, () => new THREE.Vector3(0, 0, 0)) }, boreN = { value: 0 };
   Object.assign(u, { uPitMask: { value: pitTex }, uPitN: { value: PN }, uPitCell: { value: 3.5 }, uBores: bores, uBoreN: boreN });
   mat.userData.pits = { data: pitData, tex: pitTex, N: PN, bores, boreN };
+  if (holes) Object.assign(u, { uHoles: { value: holes.tex }, uHolesH: { value: holes.half } });
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u);
     sh.vertexShader = sh.vertexShader
@@ -163,6 +166,7 @@ export function groundMaterial() {
         uniform vec3 uBores[8];
         uniform int uBoreN;
         varying vec4 vSurf;
+        ${holes ? 'uniform sampler2D uHoles;\nuniform float uHolesH;' : ''}
         ${PROJ_FRAG_COMMON}
         // Two scales, so the repeat doesn't show across a big field
         vec4 twoScale(sampler2D t, vec2 p, float s) {
@@ -174,6 +178,7 @@ export function groundMaterial() {
         float pitM = texture2D(uPitMask, (pitC + uPitN * 0.5 + 0.5) / uPitN).r;
         if (pitM > 0.75 || (pitM > 0.25 && length(gp - (pitC + 0.5) * uPitCell) < 1.2)) discard;
         for (int k = 0; k < 8; k++) { if (k >= uBoreN) break; if (length(gp - uBores[k].xy) < uBores[k].z) discard; }
+        ${holes ? 'if (texture2D(uHoles, gp / (2.0 * uHolesH) + 0.5).r > 0.5) discard;' : ''}
         vec4 sw = vSurf / max(1e-3, vSurf.x + vSurf.y + vSurf.z + vSurf.w);
         // Grass: the photo, pushed a little greener to match the blades
         vec3 gC = twoScale(uG, gp, 3.2).rgb * vec3(0.72, 1.12, 0.5);
@@ -184,7 +189,7 @@ export function groundMaterial() {
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         normal = normalize((viewMatrix * vec4(normalize(vRealN + vec3(gb.x, 0.0, -gb.y) * 0.9), 0.0)).xyz);`);
   };
-  mat.customProgramCacheKey = () => 'real-ground';
+  mat.customProgramCacheKey = () => (holes ? 'real-ground-holes' : 'real-ground');
   return mat;
 }
 

@@ -8,6 +8,7 @@ import { cityPlanFrom, foundCity, cityDone, rentOf, CITY_PRICE } from './game/wo
 import { BUILDS, BUILD_IDS, GOODS, underOk, landArea, growPrice, plotPrice, GROW_R, GROW_MAX, PLOT_MAX, PLOT_R, BARTER_BONUS, HAGGLE_MIN } from './game/ranch.js';
 import { BOATS } from './game/boats.js';
 import { HUNGRY, WELL_FED, hungerLabel, foodName, FILL } from './game/hunger.js';
+import { allAddons, isOn, setAddon, onCount, rules } from './game/addons.js';
 import { POWERS, POWER_IDS, TIER_NAME, activePowers, hex as orbHex } from './game/orbs.js';
 
 // "340 m north-east" from (x, z) to a spot (the map's up is north: -z)
@@ -44,6 +45,13 @@ const CSS = `
 #wd-hud .heisttip.hidden { display: none; }
 #wd-hud .landtip { position: absolute; left: 50%; bottom: 27%; transform: translateX(-50%); font-size: clamp(13px, 1.3vw, 20px); opacity: 0.85; white-space: nowrap; }
 #wd-trade .panel { min-width: min(620px, 92vw); max-height: 92vh; overflow-y: auto; }
+#wd-trade .tpwrap { display: none; position: relative; margin: 0.6vh auto 0; width: min(68vh, 86vw); }
+#wd-trade.mapmode .tpwrap { display: block; }
+#wd-trade.mapmode .menu, #wd-trade.mapmode .purse { display: none; }
+#wd-trade .tpwrap canvas { display: block; width: 100%; aspect-ratio: 1; border-radius: 50%; background: #1d5a8a; cursor: crosshair;
+  box-shadow: 0 0 0 4px #c070ff, 0 0 28px #c070ffaa; }
+#wd-trade .tpwhere { margin-top: 0.8vh; text-align: center; font-size: clamp(14px, 1.7vw, 22px); font-weight: 800; min-height: 1.4em; }
+#wd-trade .tpwhere .bad { color: #ff9a8a; }
 #wd-trade h2 { margin: 0 0 0.6vh; }
 #wd-trade .says { font-size: clamp(14px, 1.5vw, 22px); color: #ffe9a8; min-height: 1.4em; margin-bottom: 1vh; font-style: italic; }
 #wd-trade .purse { font-size: clamp(14px, 1.5vw, 22px); margin-bottom: 1vh; }
@@ -132,14 +140,24 @@ export class WorldUI {
     this.tradeEl.id = 'wd-trade';
     this.tradeEl.className = 'screen hidden';
     this.tradeEl.innerHTML = `<div class="panel"><h2></h2><div class="says"></div><div class="purse"></div><div class="menu"></div>
+      <div class="tpwrap"><canvas width="720" height="720"></canvas><div class="tpwhere"></div></div>
       <div class="tip">🎮 A trade · B done &nbsp; ⌨ ↑↓ choose · Enter trade · Esc done · or click</div></div>`;
     this.tradeMenu = new Menu(this.tradeEl.querySelector('.menu'), [], { onBack: () => this.closeTrade() });
+    // The teleport map: point with the mouse, click to go (openTeleportMap)
+    const tpc = this.tradeEl.querySelector('.tpwrap canvas');
+    const toWorld = (e) => {
+      const r = tpc.getBoundingClientRect(), S = tpc.width, k = (S / 2 - 8) / (WORLD_R * 0.88);
+      return { x: ((e.clientX - r.left) / r.width * S - S / 2) / k, z: ((e.clientY - r.top) / r.height * S - S / 2) / k };
+    };
+    tpc.addEventListener('mousemove', (e) => { if (this.tpMap) Object.assign(this.tpMap, toWorld(e), { mouse: true }); });
+    tpc.addEventListener('click', (e) => { if (this.tpMap) { Object.assign(this.tpMap, toWorld(e)); this.teleportGo(); } });
     this.actions = actions;
     const before = document.getElementById('pad-status');
     for (const el of [this.hud, this.pauseEl, this.tradeEl]) document.body.insertBefore(el, before);
     this.pauseMenu = new Menu(this.pauseEl.querySelector('.menu'), [
       { label: 'Resume', action: actions.resume },
       ...(actions.commands ? [{ label: '⌨️ Commands <small>(or press ⌘ Command + Control, or /, in the game)</small>', action: actions.commands }] : []),
+      ...(actions.addons ? [{ label: () => `🧩 Add-ons <small>(${onCount()} on)</small>`, action: actions.addons }] : []),
       { label: 'Quit to Menu', action: actions.quit },
     ], { onBack: actions.resume });
     this.nums = [];
@@ -173,7 +191,7 @@ export class WorldUI {
         <div class="card">${world.heroes.length > 1 ? `<div class="who" style="color:${hex(h.color)}">${h.name}</div>` : ''}<div class="bar hp"><div class="fill"></div></div>
           <div class="food"><span class="ico">🍗</span><div class="bar fd"><div class="fill"></div></div><span class="txt"></span></div>
           <div class="powers hidden"></div>
-          <div class="gear"><span class="melee"></span><span class="ranged"></span></div>
+          <div class="gear"><span class="melee"></span><span class="ranged"></span><span class="wings hidden"></span></div>
           <div class="fly hidden"></div><div class="state hidden"></div><div class="down hidden"></div></div>
         <div class="prompt hidden"></div></div>`).join('')}
       <canvas class="map${world.heroes.length > 1 ? ' mid' : ''}" width="240" height="240"></canvas>
@@ -197,7 +215,7 @@ export class WorldUI {
     const g = groundAt(h0.inJet ? j0.x : h0.x, h0.inJet ? j0.z : h0.z);
     const px = h0.inJet ? j0.x : h0.x, pz = h0.inJet ? j0.z : h0.z;
     const lake = LAKES.find((l) => Math.hypot(px - l.x, pz - l.z) < l.r);
-    this.set(this.q('.place'), 'place', g.island ? esc(g.island.name) : g.forest ? esc(g.forest.name) : g.maze ? esc(g.maze.name) : g.river ? esc(g.river.name) : g.kind === 'sea' ? (lake ? lake.name : 'Over the sea') : 'Countryside');
+    this.set(this.q('.place'), 'place', g.island ? esc(g.island.name) : g.forest ? esc(g.forest.name) : g.maze ? esc(g.maze.name) : g.river ? esc(g.river.name) : g.kind === 'sea' ? (lake ? lake.name : w.map === 'sky' ? 'Above the clouds' : 'Over the sea') : 'Countryside');
     for (const el of this.hud.querySelectorAll('.trophies span')) el.classList.toggle('won', !!w.trophies[el.dataset.k]);
     const freed = CAMP_IDS.filter((c) => w.liberated[c]).length;
     const zones = w.war ? ` &nbsp; ⚔️ Zones ${w.war.securedCount} / ${w.war.zones.length}` : '';
@@ -273,7 +291,11 @@ export class WorldUI {
       this.set($('.melee'), k + 'm', h.under ? digLabel : `${m.icon} ${m.name}${T && T.hasShovel ? ' · 🪏' : ''}${T && T.hasJack ? ' · ⚒️' : ''}`);
       this.set($('.ranged'), k + 'r', r ? `${r.icon} ${r.name} ${r.infinite ? '∞' : '×' + h.arrows}` : '🏹 No bow yet');
       const fly = $('.fly'), st = $('.state');
-      fly.classList.toggle('hidden', !h.inJet);
+      const wg = $('.wings'), forever = rules.endlessFireworks || w.testMode;
+      wg.classList.toggle('hidden', !h.elytra);
+      if (h.elytra) this.set(wg, k + 'wg', `🪽 ${this.wingKey(h)} · 🎆 ${forever ? '∞' : h.fireworks || 0}`);
+      fly.classList.toggle('hidden', !h.inJet && !h.glide);
+      if (h.glide) this.set(fly, k + 'fly', `🪽 Height ${Math.round(h.glide.agl)} m · Speed ${Math.round(h.glide.speed * 3.6)} km/h · ${h.glide.boostT > 0 ? '🎆 WHOOSH!' : `${this.wingKey(h)}: firework`}`);
       const onWheels = CRAFT[j.craft] && CRAFT[j.craft].ground;
       const A = ARTY[j.arty || (onWheels ? 'rockets' : 'bomb')], ammo = !j.arty || j.arty === 'bomb' ? (j.bombs ?? 8) : j.ammo ? j.ammo[j.arty] : A.ammo;
       const bombs = j.craft === 'digger' ? '' : ` · <b>${A.icon} ${A.name} ${ammo}/${A.ammo}</b> <small>(X fire · View/C switch)</small>`;
@@ -286,14 +308,14 @@ export class WorldUI {
       down.classList.toggle('hidden', h.alive);
       if (!h.alive) this.set(down, k + 'down', `Knocked out · back home in ${Math.max(0, 3 - h.deadT).toFixed(1)}s`);
       // Building on your land (game/ranch.js): what you're placing, and the hint
-      const bt = $('.buildtip'), pl = h.placing, onLand = !h.inJet && !h.inBuilding && h.alive && !h.under && w.ranch.inLand(h.x, h.z, -2);
+      const bt = $('.buildtip'), pl = h.placing, onLand = !h.inJet && !h.glide && !h.inBuilding && h.alive && !h.under && w.ranch.inLand(h.x, h.z, -2);
       bt.classList.toggle('hidden', !pl);
       if (pl) {
         const d = BUILDS[pl.type];
         this.set(bt, k + 'bt', `${d.icon} <b>${esc(d.name)}</b>${d.price ? ` · ${d.price} 🪙` : ''} ${pl.ok ? '✅' : `<span class="bad">✖ ${esc(pl.why)}</span>`}${pl.type === 'tube' ? `<br>${pl.laying ? '🟢 <b>Laying tubes</b>: walk and they go down · A stop' : 'A: start laying tubes as you walk'}` : ''}<br><small>🎮 A ${d.tool ? 'pick up' : pl.type === 'tube' ? 'lay on/off' : 'place'} · LB/RB turn · B stop · View menu &nbsp; ⌨ click / J · Q/E · K · C</small>`);
       }
       const lt = $('.landtip'), deep = !!h.under && h.alive;
-      const wild = !onLand && !deep && !pl && !h.inBuilding && !h.jail && w.ranch.barterSpot(h);
+      const wild = !h.glide && !onLand && !deep && !pl && !h.inBuilding && !h.jail && w.ranch.barterSpot(h);
       lt.classList.toggle('hidden', !(onLand || deep || wild) || !!pl);
       if ((onLand || deep || wild) && !pl) this.set(lt, k + 'lt', deep ? '⛏️ Your tunnels · 🔨 View button / C: build' : onLand ? '🏡 Your land · 🔨 View button / C: build' : '🤝 Like this spot? View button / C: barter for the land');
       // In a grocery store or bank, or on the run (game/heist.js)
@@ -320,13 +342,16 @@ export class WorldUI {
     this.set(this.q('.help'), 'help', w.heroes.length > 1
       ? '🎮 On foot: left stick walk · right stick look · A attack · X shoot · B roll · Y use · LB eat · Aircraft: A guns · X artillery (View: switch) · B scope · RS missile · ⌨ Missile U, or V / Enter on split keyboard'
       : h.tower ? '🎯 Sniper tower: stick aim · A shoot · Y / B climb down · ⌨ WASD · J · I'
+      : h.glide ? '🪽 Elytra: stick / look to steer · down = fast, up = climb · LT / RT firework · View: camera · ⌨ mouse, arrows or WASD · Space firework · C camera · fly down gently to land'
       : h.inJet && CRAFT[w.jets[0].craft].digger
         ? `🎮 Excavator: stick drive · A ${w.jets[0].under ? 'dig' : 'dig your mine'} · X ${w.jets[0].under ? 'drive up out of the tunnels' : 'drive down into a tunnel'} · RS warp · LB/RB stop · Y get out · ⌨ WASD · J · L · U warp · Q/E · I`
       : h.inJet && CRAFT[w.jets[0].craft].mech
         ? '🎮 Battle Mech: stick walk & turn · A arm cannons · X heavy weapon (View: switch) · RS jump & stomp · B scope · LT/RT run · LB/RB stop · Y get out · ⌨ WASD · J · L · U jump · Space run · I'
+      : h.inJet && CRAFT[w.jets[0].craft].dragon
+        ? '🎮 Dragon: stick steer (up = climb) · hold A breathe fire · X fireball · RS missile · LB/RB hover · LT/RT fly fast · Y land & get off · ⌨ WASD · J · L · U · Q/E · Space · I'
       : h.inJet
         ? `🎮 Stick steer (up = climb) · A guns · X artillery · View switch · B scope${CRAFT[w.jets[0].craft].ground ? '' : ' · RS missile'} · LB/RB stop & hover · LT/RT boost · Y engines (landed: get out) · ⌨ WASD · J · L · K${CRAFT[w.jets[0].craft].ground ? '' : ' · U'} · Q/E · Space · I`
-        : `🎮 Left stick walk · right stick look · A punch / swing · X ${h.ranged === 'rifle' ? 'rifle' : h.ranged === 'sniper' ? 'sniper' : h.ranged === 'pistol' ? 'pistol' : 'bow'} · B roll · Y use${w.noHunger ? '' : ' · LB eat'} · ⌨ WASD · double-click for mouse look · arrows look · click · right-click · K · I${w.noHunger ? '' : ' · Q eat'}`);
+        : `🎮 Left stick walk · right stick look · A punch / swing · X ${h.ranged === 'rifle' ? 'rifle' : h.ranged === 'sniper' ? 'sniper' : h.ranged === 'pistol' ? 'pistol' : 'bow'} · B roll · Y use${w.noHunger ? '' : ' · LB eat'}${h.elytra ? ' · LT / Space fly' : ''} · ⌨ WASD · double-click for mouse look · arrows look · click · right-click · K · I${w.noHunger ? '' : ' · Q eat'}`);
 
     this.drawMap();
 
@@ -344,20 +369,25 @@ export class WorldUI {
 
   // North-up map of the whole world: islands, landmarks (gold once won), the
   // jet and you.
-  drawMap() {
+  // The map: the little one in the corner, or (c, S, f) the big one for
+  // picking where to teleport (f: how much bigger its icons are)
+  drawMap(c = this.map, S = 240, f = 1) {
     // (out far enough to show the offshore islands)
-    const c = this.map, w = this.world, S = 240, k = (S / 2 - 8) / (WORLD_R * 0.88);
+    const w = this.world, k = (S / 2 - 8) / (WORLD_R * 0.88);
     const X = (x) => S / 2 + x * k, Z = (z) => S / 2 + z * k;
     c.clearRect(0, 0, S, S);
+    // On the Sky Islands map (game/maps.js) the water is open sky: pale blue
+    const sky = w.map === 'sky', water = sky ? '#bfe0f5' : '#2a78b0';
+    if (sky) { c.fillStyle = water; c.fillRect(0, 0, S, S); }
     // The continent, its lakes, and the islands in them
     c.fillStyle = '#5a9a42';
     c.beginPath();
     for (let i = 0; i <= 72; i++) { const a = (i / 72) * Math.PI * 2, r = coastR(Math.cos(a), Math.sin(a)); c.lineTo(X(Math.cos(a) * r), Z(Math.sin(a) * r)); }
     c.fill();
-    c.fillStyle = '#2a78b0';
+    c.fillStyle = water;
     for (const l of LAKES) { c.beginPath(); c.arc(X(l.x), Z(l.z), l.r * k, 0, 7); c.fill(); }
     // Rivers, with their bridges, and the Wildwoods (with their clearings)
-    c.strokeStyle = '#2a78b0'; c.lineCap = 'round'; c.lineJoin = 'round';
+    c.strokeStyle = water; c.lineCap = 'round'; c.lineJoin = 'round';
     for (const rv of RIVERS) { c.lineWidth = Math.max(2, rv.w * k); c.beginPath(); for (const p of rv.pts) c.lineTo(X(p.x), Z(p.z)); c.stroke(); }
     c.fillStyle = '#c89a62';
     for (const rv of RIVERS) for (const b of rv.bridges) c.fillRect(X(b.x) - 2, Z(b.z) - 2, 4, 4);
@@ -381,7 +411,7 @@ export class WorldUI {
       if (!is.island) continue;
       c.fillStyle = '#e8d49a'; c.beginPath(); c.arc(X(is.x), Z(is.z), Math.max(3, is.r * k), 0, 7); c.fill();
     }
-    c.font = '18px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.font = `${18 * f}px sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle';
     for (const is of ISLANDS) {
       if (is.town) c.fillText('🏠', X(is.x), Z(is.z));
       if (is.mine) {   // a little grey mountain with a gold dot of ore
@@ -395,28 +425,28 @@ export class WorldUI {
     for (const q of w.activeQuests) {
       const tgt = q.type === 'fetch' ? (w.carrying === q.id ? ISLANDS.find((i) => i.id === q.town) : ISLANDS.find((i) => i.id === q.where))
         : q.type === 'liberate' ? ISLANDS.find((i) => i.id === q.camp) : ISLANDS.find((i) => i.id === q.town);
-      if (tgt) { c.strokeStyle = '#ffd23f'; c.lineWidth = 3; c.beginPath(); c.arc(X(tgt.x), Z(tgt.z), 11 + Math.sin(performance.now() / 200) * 2, 0, 7); c.stroke(); }
+      if (tgt) { c.strokeStyle = '#ffd23f'; c.lineWidth = 3; c.beginPath(); c.arc(X(tgt.x), Z(tgt.z), (11 + Math.sin(performance.now() / 200) * 2) * f, 0, 7); c.stroke(); }
     }
     // War zones: crossed swords, red while the battle's on, blue once secured
     if (w.war) for (const zn of w.war.zones) {
       c.fillStyle = zn.secured ? '#3a6ae0' : '#d03020';
-      c.beginPath(); c.arc(X(zn.x), Z(zn.z), 7, 0, 7); c.fill();
-      c.fillStyle = '#fff'; c.font = '10px sans-serif'; c.fillText('⚔', X(zn.x), Z(zn.z) + 1);
-      c.font = '18px sans-serif';
+      c.beginPath(); c.arc(X(zn.x), Z(zn.z), 7 * f, 0, 7); c.fill();
+      c.fillStyle = '#fff'; c.font = `${10 * f}px sans-serif`; c.fillText('⚔', X(zn.x), Z(zn.z) + 1);
+      c.font = `${18 * f}px sans-serif`;
     }
     // The power dungeons' gates (game/orbs.js): a dot in the power's color,
     // with a tick once you've won it
     if (w.orbs) for (const v of w.orbs.vaults) {
       const p = POWERS[v.kind], won = w.orbs.owned[v.kind];
       c.fillStyle = won ? '#0008' : orbHex(p.color); c.strokeStyle = won ? orbHex(p.color) : '#000'; c.lineWidth = 2;
-      c.beginPath(); c.arc(X(v.x), Z(v.z), 6, 0, 7); c.fill(); c.stroke();
-      c.font = '9px sans-serif'; c.fillStyle = '#fff'; c.fillText(won ? '✓' : p.icon, X(v.x), Z(v.z) + 1);
-      c.font = '18px sans-serif';
+      c.beginPath(); c.arc(X(v.x), Z(v.z), 6 * f, 0, 7); c.fill(); c.stroke();
+      c.font = `${9 * f}px sans-serif`; c.fillStyle = '#fff'; c.fillText(won ? '✓' : p.icon, X(v.x), Z(v.z) + 1);
+      c.font = `${18 * f}px sans-serif`;
     }
     // Your boats (game/boats.js)
-    if (w.boats) { c.font = '13px sans-serif'; for (const b of w.boats.list) if (!b.rider) c.fillText(BOATS[b.kind].icon, X(b.x), Z(b.z)); c.font = '18px sans-serif'; }
+    if (w.boats) { c.font = `${13 * f}px sans-serif`; for (const b of w.boats.list) if (!b.rider) c.fillText(BOATS[b.kind].icon, X(b.x), Z(b.z)); c.font = `${18 * f}px sans-serif`; }
     for (const l of LANDMARKS) {
-      if (w.trophies[l.kind]) { c.fillStyle = '#ffd23f'; c.beginPath(); c.arc(X(l.x), Z(l.z), 12, 0, 7); c.fill(); }
+      if (w.trophies[l.kind]) { c.fillStyle = '#ffd23f'; c.beginPath(); c.arc(X(l.x), Z(l.z), 12 * f, 0, 7); c.fill(); }
       c.fillText(l.icon, X(l.x), Z(l.z));
     }
     w.heroes.forEach((h, i) => {
@@ -428,6 +458,7 @@ export class WorldUI {
       c.save();
       c.translate(X(px), Z(pz));
       c.rotate(ang);
+      c.scale(f, f);
       c.fillStyle = w.heroes.length > 1 ? hex(h.color) : '#ff3b2f'; c.strokeStyle = '#fff'; c.lineWidth = 2;
       c.beginPath(); c.moveTo(9, 0); c.lineTo(-6, -6); c.lineTo(-3, 0); c.lineTo(-6, 6); c.closePath(); c.fill(); c.stroke();
       c.restore();
@@ -447,6 +478,13 @@ export class WorldUI {
     const slot = h.slot == null ? null : this.input.slots[h.slot];
     if (!slot) return this.input.pads && this.input.pads.length ? 'RS / U' : 'U';
     return slot.power || 'U';
+  }
+
+  // The elytra button (game/elytra.js): a trigger, or Space
+  wingKey(h) {
+    const slot = h.slot == null ? null : this.input.slots[h.slot];
+    if (!slot) return this.input.pads && this.input.pads.length ? 'LT / Space' : 'Space';
+    return slot.pad ? 'LT' : slot.label.includes('right') ? 'M' : 'Space';
   }
 
   useKey(h) {
@@ -647,7 +685,7 @@ export class WorldUI {
         const v = O.vaultOf(k);
         const what = !have ? `🔒 Win it in ${esc(p.dungeon)} (${TIER_NAME[p.tier].toLowerCase()})${v ? ', ' + wayTo(hero, v) : ''}`
           : p.instant ? `${esc(p.desc)} · charges up in ${p.cd}s` : esc(p.desc);
-        const btn = !have ? '🔒' : p.instant ? (cd ? `⏳ ${cd}s` : '💥 Use') : on ? '<span style="color:#9f9">● ON</span>' : 'OFF';
+        const btn = !have ? '🔒' : p.instant ? (cd ? `⏳ ${cd}s` : p.map ? '🗺️ Pick' : '💥 Use') : on ? '<span style="color:#9f9">● ON</span>' : 'OFF';
         return {
           label: () => `<span class="row${have ? '' : ' no'}"><span><span class="orb" style="--c:${orbHex(p.color)}">${p.icon}</span> ${esc(p.name)}<small>${what}</small></span><span class="cost">${btn}</span></span>`,
           action: () => {
@@ -655,7 +693,7 @@ export class WorldUI {
             const i = this.tradeMenu.index;
             if (!O.use(hero, k)) return;
             // A blast: back to the game to watch it. A switch: stay, to flip others
-            if (p.instant) { this.closeTrade(); return; }
+            if (p.instant) { if (!p.map) this.closeTrade(); return; }   // (Teleport: the map is open now)
             if (this.sound.ok) this.sound.tone({ freq: on ? 500 : 700, endFreq: on ? 350 : 1000, dur: 0.1, gain: 0.07, type: 'triangle' });
             this.openPowers(hero, true);
             this.tradeMenu.index = i;
@@ -668,6 +706,111 @@ export class WorldUI {
     if (!keep) this.tradeMenu.index = 0;
     this.tradeMenu.index = Math.min(this.tradeMenu.index, this.tradeMenu.items.length - 1);
     this.tradeMenu.render();
+  }
+
+  // ---------------------------------------------------------------- add-ons
+  // Switch add-ons on and off while you play (game/addons.js)
+  openAddons(keep = false) {
+    this.trading = { addons: true, hero: this.world.heroes[0] };
+    this.tradeEl.querySelector('h2').textContent = '🧩 Add-ons';
+    this.tradeEl.querySelector('.says').textContent = 'Switch on as many as you like: they change your world right away.';
+    this.tradeEl.querySelector('.tip').innerHTML = '🎮 A on / off · B close &nbsp; ⌨ ↑↓ choose · Enter on / off · Esc close · or click';
+    this.tradeEl.querySelector('.purse').innerHTML = `🧩 <b>${onCount()}</b> on &nbsp; <small>(add your own .json ones from the Mega Mix menu)</small>`;
+    this.tradeMenu.items = [
+      ...allAddons().map((a) => ({
+        label: () => `<span class="row"><span>${esc(a.icon)} ${esc(a.name)}<small>${esc(a.description)}</small></span><span class="cost">${isOn(a.id) ? '<span style="color:#9f9">● ON</span>' : 'OFF'}</span></span>`,
+        action: () => {
+          const on = setAddon(a.id);
+          if (this.sound.ok) this.sound.tone({ freq: on ? 700 : 500, endFreq: on ? 1000 : 350, dur: 0.1, gain: 0.07, type: 'triangle' });
+          this.openAddons(true);
+        },
+      })),
+      { label: '👋 Done', action: () => this.closeTrade() },
+    ];
+    if (!keep) this.tradeMenu.index = 0;
+    this.tradeMenu.render();
+  }
+
+  // ---------------------------------------------------------------- the teleport map
+  // Teleport (game/orbs.js): the whole map, big, with a cursor to move (stick,
+  // WASD or arrows, or the mouse) and A / Enter / a click to zap there.
+  openTeleportMap(hero) {
+    this.trading = { tpMap: true, hero };
+    this.tpMap = { hero, x: hero.x, z: hero.z, t: 0 };
+    this.tradeEl.classList.add('mapmode');
+    this.tradeEl.querySelector('h2').textContent = '🌀 Teleport: where to?';
+    this.tradeEl.querySelector('.says').textContent = 'Move the target to any spot on the map, then go!';
+    this.tradeEl.querySelector('.tip').innerHTML = '🎮 Stick move · hold LT / RT slow · A teleport · B cancel &nbsp; ⌨ WASD / arrows move · Shift slow · Enter teleport · Esc cancel · 🖱️ click the map';
+    this.drawTeleportMap();
+  }
+
+  handleTeleportMap(s, dt) {
+    const m = this.tpMap;
+    if (!m) return;
+    m.t += dt;
+    const mx = (s.moveX || 0) + (s.lookX || 0), my = (s.moveY || 0) + (s.lookY || 0);
+    if (mx || my) {
+      // Speeds up the longer you hold it; hold block to aim carefully
+      m.hold = (m.hold || 0) + dt;
+      const sp = (s.block ? 60 : Math.min(900, 250 + m.hold * 500)) * dt;
+      m.x += mx * sp; m.z -= my * sp;
+      m.mouse = false;
+    } else m.hold = 0;
+    const R = WORLD_R * 0.88, d = Math.hypot(m.x, m.z);
+    if (d > R) { m.x *= R / d; m.z *= R / d; }
+    if (s.confirm) { this.teleportGo(); return; }
+    if (s.back) { this.closeTrade(); return; }
+    this.drawTeleportMap();
+  }
+
+  teleportGo() {
+    const m = this.tpMap;
+    if (!m) return;
+    if (this.world.orbs.teleportTo(m.hero, m.x, m.z)) { this.closeTrade(); return; }
+    if (this.sound.ok) this.sound.tone({ freq: 220, endFreq: 160, dur: 0.15, gain: 0.07 });
+    this.tradeEl.querySelector('.says').textContent = 'No land near there! Pick a spot on the land.';
+  }
+
+  // What's near a spot on the map, for the label under it
+  placeNear(x, z) {
+    const w = this.world, list = [];
+    for (const is of ISLANDS) if (is.name) list.push({ name: `${is.town ? '🏠 ' : is.camp ? '🚩 ' : is.mine ? '⛏️ ' : ''}${is.name}`, x: is.x, z: is.z, r: Math.max(30, is.r) });
+    for (const l of LANDMARKS) list.push({ name: `${l.icon} ${l.name}`, x: l.x, z: l.z, r: 40 });
+    if (w.orbs) for (const v of w.orbs.vaults) list.push({ name: `${POWERS[v.kind].icon} ${POWERS[v.kind].dungeon}`, x: v.x, z: v.z, r: 30 });
+    if (w.war) for (const zn of w.war.zones) list.push({ name: `⚔️ ${zn.name}`, x: zn.x, z: zn.z, r: 40 });
+    for (const f of WILDWOODS) list.push({ name: `🌲 ${f.name}`, x: f.x, z: f.z, r: f.r || 60 });
+    list.push({ name: '🏡 Home', x: -20, z: 12, r: 40 });
+    let best = null, bd = Infinity;
+    for (const p of list) { const d = Math.hypot(p.x - x, p.z - z) / p.r; if (d < bd) { bd = d; best = p; } }
+    return best && bd < 2.5 ? best.name : null;
+  }
+
+  drawTeleportMap() {
+    const m = this.tpMap, cv = this.tradeEl.querySelector('.tpwrap canvas'), c = cv.getContext('2d'), S = cv.width;
+    if (!m) return;
+    this.drawMap(c, S, 2.2);
+    const k = (S / 2 - 8) / (WORLD_R * 0.88), px = S / 2 + m.x * k, pz = S / 2 + m.z * k, h = m.hero;
+    // A dotted line from you to the target
+    c.save();
+    c.setLineDash([10, 8]); c.lineDashOffset = -m.t * 40; c.strokeStyle = '#ffffffcc'; c.lineWidth = 3;
+    c.beginPath(); c.moveTo(S / 2 + h.x * k, S / 2 + h.z * k); c.lineTo(px, pz); c.stroke();
+    c.restore();
+    // The target: a spinning purple ring with crosshairs
+    const land = groundAt(m.x, m.z).kind === 'land', col = land ? '#d890ff' : '#ff8a7a', r = 16 + Math.sin(m.t * 6) * 2;
+    c.save();
+    c.translate(px, pz);
+    c.shadowColor = '#c070ff'; c.shadowBlur = 14;
+    c.strokeStyle = col; c.lineWidth = 5;
+    c.rotate(m.t * 2);
+    for (let i = 0; i < 4; i++) { c.beginPath(); c.arc(0, 0, r, i * Math.PI / 2 + 0.25, (i + 1) * Math.PI / 2 - 0.25); c.stroke(); }
+    c.rotate(-m.t * 2);
+    c.lineWidth = 3; c.strokeStyle = '#fff';
+    c.beginPath(); c.moveTo(-r - 10, 0); c.lineTo(-6, 0); c.moveTo(6, 0); c.lineTo(r + 10, 0); c.moveTo(0, -r - 10); c.lineTo(0, -6); c.moveTo(0, 6); c.lineTo(0, r + 10); c.stroke();
+    c.restore();
+    const dist = Math.round(Math.hypot(m.x - h.x, m.z - h.z)), place = this.placeNear(m.x, m.z);
+    const g = groundAt(m.x, m.z);
+    const what = g.kind === 'land' ? (place || '🌾 Countryside') : '<span class="bad">🌊 Water: you\'ll land on the nearest shore</span>';
+    this.set(this.tradeEl.querySelector('.tpwhere'), 'tpwhere', `${what} &nbsp;·&nbsp; ${dist} m away`);
   }
 
   // ---------------------------------------------------------------- trading
@@ -702,6 +845,7 @@ export class WorldUI {
 
   closeTrade() {
     if (!this.trading) return;
+    if (this.tpMap) { this.tpMap = null; this.tradeEl.classList.remove('mapmode'); }
     this.tradeEl.querySelector('.tip').innerHTML = '🎮 A trade · B done &nbsp; ⌨ ↑↓ choose · Enter trade · Esc done · or click';   // (the tunnel list changes it)
     const { npc } = this.trading;
     this.trading = null;
@@ -742,6 +886,13 @@ export class WorldUI {
       case 'heroHit': this.number(e.at, '-' + e.dmg, 'hurt', 3.8, e.hero.index); if (ok) sound.punch(0.7); input.rumble(0.6, 0.6, 140, e.hero.slot); break;
       case 'kill': if (ok) sound.tone({ freq: 220, endFreq: 90, dur: 0.18, gain: 0.08, type: 'square' }); break;
       case 'roll': if (ok) sound.whoosh(); break;
+      // Flying on an elytra (game/elytra.js)
+      case 'glideStart': if (ok) sound.whoosh(); break;
+      case 'firework': if (ok) { sound.noiseBurst({ freq: 1600, q: 0.5, dur: 0.9, gain: 0.2, type: 'bandpass' }); sound.tone({ freq: 500, endFreq: 1500, dur: 0.5, gain: 0.05, type: 'triangle' }); } input.rumble(0.3, 0.6, 250, e.hero.slot); break;
+      case 'glideLand': if (e.hard) ui.popup('💥 OUCH! PULL UP BEFORE YOU LAND', side, 'counter'); if (ok) sound.noiseBurst({ freq: 200, q: 0.5, dur: 0.2, gain: e.hard ? 0.4 : 0.15, type: 'lowpass' }); break;
+      case 'glideBonk': ui.popup('💥 BONK!', side, 'counter'); if (ok) sound.punch(1); input.rumble(0.8, 0.6, 200, e.hero.slot); break;
+      case 'glideBounce': if (ok) sound.noiseBurst({ freq: 350, q: 0.5, dur: 0.18, gain: 0.2, type: 'lowpass' }); break;
+      case 'glideSplash': ui.popup(w.map === 'sky' ? '☁️ YOU FELL INTO THE CLOUDS! BACK ON LAND' : '💦 SPLASH! WASHED UP ON THE SHORE', side, 'counter'); if (ok) sound.noiseBurst({ freq: 900, q: 0.4, dur: 0.6, gain: 0.3 }); break;
       // Power orbs (game/orbs.js)
       case 'powerUnlocked':
         if (e.first) {
@@ -815,8 +966,9 @@ export class WorldUI {
       case 'mineEnter': ui.popup(`⛏️ ${e.mine.name.toUpperCase()} · HIT THE ORE ROCKS ${[...new Set([...e.mine.mine.ores, e.mine.mine.deep])].map((k) => GOODS[k].icon).join(' ')}`, side); break;
       case 'harvest': ui.popup(`+${e.n} ${e.good.icon} ${(e.n === 1 ? e.good.one : e.good.name).toUpperCase()}`, side); if (ok) sound.tone({ freq: 660, endFreq: 990, dur: 0.1, gain: 0.08 }); break;
       case 'nope': if (e.why === 'build') { ui.popup(e.text.toUpperCase(), side, 'counter'); break; }
+        if (e.why === 'fireworks') { ui.popup('🎆 OUT OF FIREWORKS: BUY SOME FROM A BOATWRIGHT IN ANY TOWN', side, 'counter'); break; }
         if (e.why === 'full') { ui.popup('YOU\'RE FULL', side, 'counter'); break; }
-        if (e.why === 'teleport') { ui.popup('🌀 NOWHERE TO TELEPORT THAT WAY', side, 'counter'); break; }
+        if (e.why === 'teleport') { ui.popup('🌀 CAN\'T TELEPORT THERE: NO LAND NEARBY', side, 'counter'); break; }
         if (e.why === 'noPower') { ui.popup(`🔒 WIN ${e.power.icon} ${e.power.name.toUpperCase()} IN ${e.power.dungeon.toUpperCase()} FIRST`, side, 'counter'); break; }
         if (e.why === 'powerCharging') { ui.popup(`${e.power.icon} ${e.power.name.toUpperCase()} IS CHARGING: ${e.left}s`, side, 'counter'); break; }
         if (e.why === 'noFood') { ui.popup('NO FOOD IN YOUR BAG: FARM SOME, OR BUY SOME FROM A COOK IN TOWN', side, 'counter'); break; }
@@ -855,7 +1007,8 @@ export class WorldUI {
       case 'artyPick': ui.popup(`${ARTY[e.arty].icon} ${ARTY[e.arty].name.toUpperCase()}`, side, 'counter'); if (ok) sound.tone({ freq: 700, endFreq: 900, dur: 0.08, gain: 0.06 }); break;
       case 'artyFire':
         if (ok) {
-          if (e.arty === 'rockets') sound.noiseBurst({ freq: 1800, q: 0.6, dur: 0.35, gain: e.bot ? 0.07 : 0.18, type: 'bandpass' });
+          if (e.arty === 'fireball') { sound.noiseBurst({ freq: 300, q: 0.5, dur: 0.6, gain: 0.35, type: 'lowpass' }); sound.tone({ freq: 220, endFreq: 70, dur: 0.5, gain: 0.1, type: 'sawtooth' }); }
+          else if (e.arty === 'rockets') sound.noiseBurst({ freq: 1800, q: 0.6, dur: 0.35, gain: e.bot ? 0.07 : 0.18, type: 'bandpass' });
           else sound.noiseBurst({ freq: e.arty === 'cannon' ? 70 : 140, q: 0.5, dur: e.arty === 'cannon' ? 0.9 : 0.5, gain: e.arty === 'cannon' ? 0.7 : 0.4, type: 'lowpass' });
         }
         if (e.arty === 'cannon' && !e.more) input.rumble(0.7, 0.5, 200, side === 1 ? 1 : w.heroes.length > 1 ? 0 : null);
@@ -919,6 +1072,7 @@ export class WorldUI {
         setTimeout(() => ui.flash('🟦 EVERY WAR ZONE SECURED! 🟦', 'The countryside is safe!', 3500, 'fight'), 2800);
         break;
       case 'chest': {
+        if (e.gear === 'elytra') { ui.flash('🪽 YOU FOUND AN ELYTRA!', `Glider wings! Press ${this.wingKey(e.hero)} to take off, then look where you want to fly`, 4200, 'fight'); if (ok) { sound.bell(1); sound.powerUp(); } break; }
         const g = GEAR[e.gear];
         ui.popup(!e.gear ? `🪙 +${e.gold} GOLD! TREASURE!` : e.gear === 'arrows' ? '+20 ARROWS!' : `${g.icon} ${g.name.toUpperCase()}!`, side);
         if (ok) sound.powerReady();
@@ -961,13 +1115,22 @@ export class WorldUI {
         if (ok) setTimeout(() => { sound.bell(3); sound.cheer(3); }, 3000);
         break;
       case 'heroDown': ui.popup('KNOCKED OUT!', side, 'counter'); input.rumble(1, 1, 400); break;
-      case 'board': ui.popup(w.jet.craft === 'mech' ? '🤖 BATTLE MECH ONLINE! A CANNONS · X HEAVY WEAPON · RS / U JUMP & STOMP' : 'ENGINES ON: PULL BACK TO TAKE OFF', side); if (ok) sound.tone({ freq: 80, endFreq: 220, dur: 1.2, gain: 0.12, type: 'sawtooth' }); break;
+      case 'board':
+        if (w.jet.craft === 'dragon') {
+          ui.popup('🐉 ON YOUR DRAGON! PULL BACK TO FLY · HOLD A: BREATHE FIRE · X: FIREBALL', side);
+          if (ok) { sound.noiseBurst({ freq: 180, q: 0.6, dur: 1.1, gain: 0.35, type: 'lowpass' }); sound.tone({ freq: 160, endFreq: 60, dur: 1.1, gain: 0.12, type: 'sawtooth' }); }
+          break;
+        }
+        ui.popup(w.jet.craft === 'mech' ? '🤖 BATTLE MECH ONLINE! A CANNONS · X HEAVY WEAPON · RS / U JUMP & STOMP' : 'ENGINES ON: PULL BACK TO TAKE OFF', side); if (ok) sound.tone({ freq: 80, endFreq: 220, dur: 1.2, gain: 0.12, type: 'sawtooth' }); break;
       case 'getOut': ui.popup('ON FOOT', side); break;
       case 'engine':
         ui.popup(e.on ? 'ENGINES ON' : 'ENGINES OFF', side);
         if (ok) sound.tone({ freq: e.on ? 80 : 220, endFreq: e.on ? 220 : 60, dur: e.on ? 1.2 : 0.6, gain: 0.12, type: 'sawtooth' });
         break;
-      case 'gun': if (ok && (e.mech || Math.random() < 0.5)) sound.noiseBurst({ freq: e.mech ? 500 : 900, q: 0.8, dur: e.mech ? 0.08 : 0.04, gain: e.mech ? 0.14 : 0.1 }); break;
+      case 'gun':
+        // Dragon fire: a roaring whoosh (not every puff, or it's a buzz)
+        if (e.fire) { if (ok && Math.random() < 0.18) sound.noiseBurst({ freq: 450 + Math.random() * 300, q: 0.4, dur: 0.3, gain: 0.16, type: 'bandpass' }); break; }
+        if (ok && (e.mech || Math.random() < 0.5)) sound.noiseBurst({ freq: e.mech ? 500 : 900, q: 0.8, dur: e.mech ? 0.08 : 0.04, gain: e.mech ? 0.14 : 0.1 }); break;
       // The Battle Mech (game/world.js mechWalk): heavy footsteps, the jump jets, the slam
       case 'mechStep': if (ok) sound.noiseBurst({ freq: 120, q: 0.6, dur: 0.18, gain: 0.22, type: 'lowpass' }); input.rumble(0.3, 0.1, 60, e.hero.slot); break;
       case 'mechJump': if (ok) sound.noiseBurst({ freq: 700, q: 0.4, dur: 0.6, gain: 0.2 }); input.rumble(0.2, 0.5, 200, e.hero.slot); break;

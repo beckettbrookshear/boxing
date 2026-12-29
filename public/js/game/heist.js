@@ -376,7 +376,7 @@ export class Heist {
     n.mark = '!';
     const d = Math.hypot(h.x - n.x, h.z - n.z);
     // Caught!
-    if (d < CATCH && h.alive && !h.under && !h.inJet && !(n.frozenT > 0)) {
+    if (d < CATCH && h.alive && !h.under && !h.inJet && !h.glide && !(n.frozenT > 0)) {
       const items = h.cart && h.cart.store === s.id ? h.cart.items : h.stolen && h.stolen.store === s.id ? h.stolen.items : {};
       if (h.stolen && h.stolen.store === s.id) for (const [k, q] of Object.entries(h.stolen.items)) w.ranch.bag[k] = Math.max(0, (w.ranch.bag[k] || 0) - q);
       for (const [k, q] of Object.entries(items)) { const sp = s.spots.find((x) => x.good === k && x.stock < x.max); if (sp) sp.stock = Math.min(sp.max, sp.stock + q); }
@@ -496,7 +496,7 @@ export class Heist {
         const h = want.h, bld = this.buildingAt(c.x, c.z, 0.2) || this.buildingAt(h.x, h.z, 0.2) || p;
         c.mark = '!';
         walkTo(w, c, h.x, h.z, COP_SPEED, dt, bld);
-        if (Math.hypot(c.x - h.x, c.z - h.z) < CATCH && !h.under && !h.inJet && !(c.frozenT > 0)) { this.copCatch(h, want, c); break; }
+        if (Math.hypot(c.x - h.x, c.z - h.z) < CATCH && !h.under && !h.inJet && !h.glide && !(c.frozenT > 0)) { this.copCatch(h, want, c); break; }
       } else {
         c.mark = null;
         walkTo(w, c, c.post.x, c.post.z, 3, dt, this.buildingAt(c.x, c.z, 0.2) || p);

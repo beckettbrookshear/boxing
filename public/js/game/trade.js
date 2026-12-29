@@ -11,6 +11,7 @@
 import { MELEE, RANGED } from './world.js';
 import { GOODS } from './ranch.js';
 import { BOATS } from './boats.js';
+import { PACK_FIREWORKS } from './elytra.js';
 import { feed, WARE_FILL } from './hunger.js';
 
 // What things cost (buying). Traders sell for these, give or take a little,
@@ -29,6 +30,9 @@ export const WARES = {
   pizza:    { price: 8,  name: 'Pizza', icon: '🍕', desc: 'Eat it now: full health', heal: 999 },
   burger:   { price: 7,  name: 'Burger', icon: '🍔', desc: 'Eat it now: +80 health', heal: 80 },
   cake:     { price: 30, name: 'Birthday Cake', icon: '🎂', desc: 'Eat it now: full health and +5 max health for good', heal: 999, maxHp: 5 },
+  // Glider wings (game/elytra.js)
+  elytra:   { price: 120, name: 'Elytra', icon: '🪽', desc: 'Glider wings! Space / LT to take off, then look where you want to fly' },
+  fireworks: { price: 8, name: `${PACK_FIREWORKS} Fireworks`, icon: '🎆', desc: 'Each one takes you off or gives you a big push on your elytra' },
   // Boats (game/boats.js): bought ones wait at the nearest water
   ...Object.fromEntries(Object.entries(BOATS).map(([id, b]) => [id, { price: b.price, name: b.name, icon: b.icon, desc: `${b.desc}. It'll be waiting at the nearest water`, boat: true }])),
 };
@@ -38,7 +42,7 @@ export const TRADES = {
   cook:     { title: 'Cook', icon: '🍳', stock: ['pie', 'apple', 'stew', 'sandwich', 'pizza', 'burger', 'cake', 'juice', 'fish'], hello: 'Hungry, hero? It\'s still warm!' },
   peddler:  { title: 'Peddler', icon: '🎒', stock: ['apple', 'arrows', 'daggers', 'bow', 'pie', 'spear', 'juice', 'sandwich'], hello: 'I\'ve got a little of everything. Let\'s haggle!' },
   // One in every town (setupTraders), selling every boat and a snack for the trip
-  boatwright: { title: 'Boatwright', icon: '⛵', stock: ['rowboat', 'sailboat', 'speedboat', 'fish'], all: true, hello: 'Fancy a boat? Rivers, lakes, the open sea: she\'ll take you anywhere!' },
+  boatwright: { title: 'Boatwright', icon: '⛵', stock: ['rowboat', 'sailboat', 'speedboat', 'fish', 'elytra', 'fireworks'], all: true, hello: 'Boats for the water, wings for the sky. I\'ll get you anywhere!' },
 };
 const KINDS = Object.keys(TRADES).filter((k) => k !== 'boatwright');
 const SELL_SHARE = 0.4, FRIEND_DISCOUNT = 0.8, DEAL_DISCOUNT = 0.6, LIKE_BONUS = 1.4;
@@ -100,6 +104,7 @@ export function offers(w, h, n) {
     const melee = !!MELEE[id], ranged = !!RANGED[id];
     let cost = price, why = '', extra = '';
     if ((melee && h.melee === id) || (ranged && h.ranged === id)) why = 'You already have one';
+    if (id === 'elytra' && h.elytra) why = 'You already have one';
     // Trading in the weapon you're holding for part of the price
     const old = melee ? h.melee : ranged ? h.ranged : null, back = tradeIn(old);
     if (!why && back > 0) { cost = Math.max(0, price - back); extra = ` (trade in your ${nameOf(old)})`; }
@@ -152,6 +157,8 @@ export function trade(w, h, n, row) {
   if (WARE_FILL[id]) feed(w, h, WARE_FILL[id]);   // it fills you up too (game/hunger.js)
   if (WARES[id].heal || WARES[id].maxHp) { h.maxHp += WARES[id].maxHp || 0; h.hp = Math.min(h.maxHp, h.hp + (WARES[id].heal || 0)); }
   else if (id === 'arrows') h.arrows += 20;
+  else if (id === 'elytra') h.elytra = true;
+  else if (id === 'fireworks') h.fireworks = (h.fireworks || 0) + PACK_FIREWORKS;
   else if (id === 'pie') h.hp = h.maxHp;
   else if (id === 'apple') h.hp = Math.min(h.maxHp, h.hp + 25);
   else if (id === 'stew') { h.maxHp += 10; h.hp = h.maxHp; }

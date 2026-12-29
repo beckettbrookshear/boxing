@@ -26,8 +26,11 @@ import { Tunnels, UNDER, SCOOP_T } from './tunnels.js';
 import { Boats } from './boats.js';
 import { Heist } from './heist.js';
 import { updateHunger, regenMul, feed, PICKUP_FILL, SLEEP_COST, HUNGER_MAX } from './hunger.js';
-import { Orbs, updatePowers, hasPower, POWERS, TIER_NAME, SPEED_MUL, TELEPORT_CD, STRENGTH_MUL, STRENGTH_PUSH } from './orbs.js';
+import { takeOff, startGlide, updateGlide, CHEST_FIREWORKS } from './elytra.js';
+import { rules, applyAddons } from './addons.js';
+import { Orbs, updatePowers, hasPower, POWERS, TIER_NAME, SPEED_MUL, STRENGTH_MUL, STRENGTH_PUSH } from './orbs.js';
 import { MOBS as DUNGEON_MOBS, MELEE as DUNGEON_MELEE, RANGED as DUNGEON_RANGED } from './dungeon.js';
+import { mapOf } from './maps.js';
 
 export const LAND_Y = 2;
 // The world is one big continent of solid ground (out to the coast at
@@ -349,6 +352,8 @@ const CHESTS = [
   ...WILDWOODS.map((f) => ({ x: f.x + 3, z: f.z + 4, gold: 80 })),
   ...MAZES.map((m) => ({ x: m.treasure.x, z: m.treasure.z, gold: 100 })),
   ...ISLANDS.filter((i) => i.offshore).map((i) => ({ x: i.x + 4, z: i.z + i.r * 0.35, gold: 50 })),
+  // (new ones go at the end: saves remember chests by their place in this list)
+  { x: 7, z: 21, gear: 'elytra' },          // glider wings, outside your home (game/elytra.js)
 ];
 
 // Monsters and soldiers that live in each area (they come back a while
@@ -470,7 +475,7 @@ const USE_R = 3.2;                          // how close to a door or the jet to
 //         cannons from both arms (A), heavy weapons (X), and RS / U fires its
 //         jump jets: it leaps up and slams down, flattening anything near
 //         where it lands (mechWalk).
-export const CRAFT_IDS = ['jet', 'quad', 'rocket', 'heli', 'car', 'digger', 'mech'];
+export const CRAFT_IDS = ['jet', 'quad', 'rocket', 'heli', 'car', 'digger', 'mech', 'dragon'];
 export const CRAFT = {
   jet: { label: 'Fighter Jet', cruise: 38, boost: 62, turn: 1.3, pitch: 1.1, bank: 0.85, gear: 1.0 },
   quad: { label: 'Quadcopter', cruise: 24, boost: 40, turn: 2.6, pitch: 2.2, bank: 0.35, gear: 0.75, hover: true, climb: 18 },
@@ -479,11 +484,16 @@ export const CRAFT = {
   car: { label: 'Car', cruise: 18, boost: 30, turn: 2.2, gear: 0.55, ground: true },
   digger: { label: 'Excavator', cruise: 7, boost: 11, turn: 1.3, gear: 0.5, ground: true, digger: true },
   mech: { label: 'Battle Mech', cruise: 8, boost: 14, turn: 1.7, gear: 2.7, ground: true, mech: true },
+  // A dragon you ride: takes off and lands anywhere like the helicopter,
+  // A breathes fire (fireGun), X spits fireballs (ARTY.fireball)
+  dragon: { label: 'Dragon', cruise: 30, boost: 52, turn: 2.2, pitch: 1.8, bank: 0.6, gear: 1.75, hover: true, climb: 18, dragon: true },
 };
+// Dragon fire breath: puffs of flame that spread out and burn whatever they touch
+const BREATH_SPEED = 42, BREATH_CD = 0.035, BREATH_LIFE = 0.45, BREATH_DMG = 4, BREATH_R = 1.6;
 // The mech's jump jets: how hard it leaps, the slam where it lands, and the wait between jumps
 const MECH_JUMP = 15, MECH_SLAM_R = 8, MECH_SLAM_DMG = 75, MECH_JUMP_CD = 2.5;
 // What "get in" says for each kind
-const BOARD_VERB = { jet: 'Fly the jet', quad: 'Fly the quadcopter', rocket: 'Fly the rocket', heli: 'Fly the helicopter', car: 'Drive the car', digger: 'Drive the excavator', mech: 'Climb into the mech' };
+const BOARD_VERB = { jet: 'Fly the jet', quad: 'Fly the quadcopter', rocket: 'Fly the rocket', heli: 'Fly the helicopter', car: 'Drive the car', digger: 'Drive the excavator', mech: 'Climb into the mech', dragon: '🐉 Ride the dragon' };
 const ROCKET_DECK_HEIGHT = 2.2, ROCKET_ROOM_X = 1.75, ROCKET_ROOM_Z = 2.35;
 const FLOOR = 8, CEILING = 160;
 const SPOOL_UP = 0.6, SPOOL_DOWN = 1.6, GRAVITY = 9.8, LAND_MAX_SINK = 11;
@@ -507,10 +517,11 @@ export const ARTY = {
   cannon:  { name: 'Artillery Cannon', icon: '💥', ammo: 6, cd: 1.6, reload: 2, r: 10, dmg: 160, speed: 85, lift: 0.22 },
   cluster: { name: 'Cluster Bombs', icon: '☄️', ammo: 3, cd: 1.5, reload: 3, air: true, r: 4, dmg: 60, bits: 12 },
   mortar:  { name: 'Mortar', icon: '🎯', ammo: 9, cd: 2.2, reload: 1.5, r: 6, dmg: 90, salvo: 3, range: 70 },
+  fireball: { name: 'Fireballs', icon: '🔥', ammo: 12, cd: 0.7, reload: 0.8, r: 7, dmg: 110, speed: 70, dragon: true },   // the dragon's only heavy weapon
 };
 export const ARTY_IDS = Object.keys(ARTY);
 // What a vehicle can fire: ground vehicles can't drop bombs
-export const artyFor = (craft) => ARTY_IDS.filter((k) => !(ARTY[k].air && CRAFT[craft] && CRAFT[craft].ground));
+export const artyFor = (craft) => ARTY_IDS.filter((k) => (craft === 'dragon') === !!ARTY[k].dragon && !(ARTY[k].air && CRAFT[craft] && CRAFT[craft].ground));
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -663,7 +674,9 @@ export const TREES = (() => {
 export class World {
   // players: 1, or 2 (split screen: each hero has their own controls and jet).
   // crafts: what each player starts with, 'jet' or 'quad'.
-  constructor({ input = null, demo = false, players = 1, crafts = ['jet', 'jet'] } = {}) {
+  // map: which ready-made world (game/maps.js); only the look differs.
+  constructor({ input = null, demo = false, players = 1, crafts = ['jet', 'jet'], map = 'classic' } = {}) {
+    this.map = mapOf(map);
     // A new game starts at war: undo the last game's peacetime (game/citizen.js
     // turns some camps into cities by renaming them in the shared ISLANDS list).
     for (const is of ISLANDS) if (is.city) { is.name = is.oldName || is.name; is.town = false; is.city = false; }
@@ -772,7 +785,7 @@ export class World {
   nearestHero(x, z) {
     let best = this.heroes[0], bd = Infinity;
     for (const h of this.heroes) {
-      if (!h.alive || h.inJet || h.under || hasPower(h, 'invisible')) continue;
+      if (!h.alive || h.inJet || h.under || h.glide || hasPower(h, 'invisible')) continue;
       const d = Math.hypot(h.x - x, h.z - z);
       if (d < bd) { bd = d; best = h; }
     }
@@ -1039,6 +1052,7 @@ export class World {
     dt = Math.min(dt, 0.05);
     this.time += dt;
     if (this.testMode) this.topUp();
+    if (!this.demo) applyAddons(this);   // add-ons that are on (game/addons.js)
     // Each player in turn, with this.hero / this.jet pointing at theirs
     this.heroes.forEach((hero, i) => {
       this.hero = hero;
@@ -1051,6 +1065,7 @@ export class World {
       else if (hero.inRocket) this.updateRocketInterior(s, dt);
       else if (hero.inJet) this.flyJet(s, dt);
       else if (hero.inBoat) this.boats.sail(hero, s, dt);
+      else if (hero.glide && hero.alive) updateGlide(this, hero, s, dt);   // flying on your elytra (game/elytra.js)
       else this.updateHero(s, dt);
       if (!hero.inJet && !hero.inRocket && this.jet.alive) this.parkedJet(dt);
       if (!this.jet.alive) {
@@ -1110,6 +1125,7 @@ export class World {
     this.gold = Math.max(this.gold, 99999);
     for (const h of this.heroes) {
       h.arrows = Math.max(h.arrows, 999);
+      h.elytra = true; h.fireworks = Math.max(h.fireworks || 0, 64);
       if (h.alive) { h.hp = h.maxHp; h.hunger = HUNGER_MAX; h.safeT = Math.max(h.safeT, 0.2); }   // nothing can hurt you (or make you hungry)
     }
     for (const j of this.jets) {
@@ -1132,7 +1148,11 @@ export class World {
     const h = this.hero;
     h.hurtT = Math.max(0, h.hurtT - dt);
     h.safeT = Math.max(0, h.safeT - dt);
+    // Space / LT: take off with your elytra (game/elytra.js)
+    const wing = !!s.block && !h.wingWas;
+    h.wingWas = !!s.block;
     if (!h.alive) {
+      if (h.glide) { h.glide = null; h.elev = -this.dipAt(h.x, h.z); }   // knocked out in the air: down you go
       h.deadT += dt;
       if (h.deadT > RESPAWN_TIME) this.respawnHero();
       return;
@@ -1149,6 +1169,11 @@ export class World {
         h.snipeCD = SNIPE_CD;
         const r = this.snipeFrom({ x: h.x, y: LAND_Y + h.elev + 1.5, z: h.z }, h.scope, h);
         if (r.kill && r.kill.zone && this.war) this.war.towerKill(h.tower);
+      }
+      if (wing && h.elytra) {   // jump off the tower and glide
+        h.tower = null; h.face = Math.PI / 2 - h.scope.yaw; h.pitch = 0;
+        startGlide(this, h, 0.3);
+        return;
       }
       if (s.upper || s.cross) this.climbDown(h);
       return;
@@ -1169,15 +1194,14 @@ export class World {
     const building = this.ranch.handle(h, s);
     // RS / U: your powers (game/orbs.js, worldui.js openPowers)
     if (s.power && !building) this.emit('powersOpen', { hero: h });
-    // With the Teleport power (game/orbs.js), B zaps you ahead instead of rolling
-    if (!building && s.cross && h.rollCD <= 0 && h.rollT <= 0 && hasPower(h, 'teleport') && this.orbs.teleport(h)) h.rollCD = TELEPORT_CD;
-    else if (!building && s.cross && h.rollCD <= 0 && h.rollT <= 0) {
+    if (wing && !building && takeOff(this, h)) return;
+    if (!building && s.cross && h.rollCD <= 0 && h.rollT <= 0) {
       // Dodge roll the way you're walking (forward if you're standing still)
       h.rollT = ROLL_TIME; h.rollCD = ROLL_CD;
       h.rollDir = mag > 0.15 ? Math.atan2(mz, mx) : h.face;
       this.emit('roll', { hero: h });
     }
-    let speed = HERO_SPEED * (h.speedMul || 1) * (h.slowMul || 1);   // /speed (worldcmd.js); sneaking, heavy money bags (game/heist.js)
+    let speed = HERO_SPEED * rules.heroSpeed * (h.speedMul || 1) * (h.slowMul || 1);   // /speed (worldcmd.js); sneaking, heavy money bags (game/heist.js)
     if (hasPower(h, 'speed')) speed *= SPEED_MUL;   // Super Speed (game/orbs.js)
     if (h.swingT > 0) speed *= 0.5;
     if (h.rollT > 0) { h.rollT -= dt; mx = Math.cos(h.rollDir); mz = Math.sin(h.rollDir); speed = ROLL_SPEED; } else if (mag > 1) { mx /= mag; mz /= mag; }
@@ -1274,20 +1298,22 @@ export class World {
       if (c.open || Math.hypot(c.x - h.x, c.z - h.z) > 1.5) continue;
       c.open = true;
       if (c.gear) this.giveGear(h, c.gear);
-      if (c.gold) this.gold += c.gold;
-      this.emit('chest', { chest: c, hero: h, gear: c.gear, gold: c.gold });
+      const gold = c.gold ? Math.round(c.gold * rules.gold) : c.gold;
+      if (gold) this.gold += gold;
+      this.emit('chest', { chest: c, hero: h, gear: c.gear, gold });
     }
   }
 
   giveGear(h, gear) {
     if (gear === 'arrows') { h.arrows += 20; if (!h.ranged) h.ranged = 'bow'; return; }
+    if (gear === 'elytra') { h.elytra = true; h.fireworks = (h.fireworks || 0) + CHEST_FIREWORKS; return; }
     if (RANGED[gear]) { h.ranged = gear; h.arrows += 15; } else h.melee = gear;
   }
 
   respawnHero() {
     const h = this.hero;
     if (h.inBoat) h.inBoat.rider = null;
-    Object.assign(h, { under: false, inBoat: null, tower: null, lift: null, scope: null, placing: null, elev: 0, x: SPAWN.x + h.index * 2, z: SPAWN.z + h.index, alive: true, hp: h.maxHp, hunger: Math.max(h.hunger ?? HUNGER_MAX, 50), deadT: 0, safeT: 2, rollT: 0, inJet: false, inRocket: false });
+    Object.assign(h, { under: false, glide: null, inBoat: null, tower: null, lift: null, scope: null, placing: null, elev: 0, x: SPAWN.x + h.index * 2, z: SPAWN.z + h.index, alive: true, hp: h.maxHp, hunger: Math.max(h.hunger ?? HUNGER_MAX, 50), deadT: 0, safeT: 2, rollT: 0, inJet: false, inRocket: false });
     this.emit('respawn', { hero: h });
   }
 
@@ -1360,6 +1386,7 @@ export class World {
       dmg *= 0.25;
       this.emit('blocked', { mob: m, at: { x: m.x, z: m.z } });
     }
+    if (by && by.kind === 'hero') dmg *= rules.heroDamage;
     dmg = Math.round(dmg);
     m.hp -= dmg;
     m.hurtT = 0.18;
@@ -1373,7 +1400,7 @@ export class World {
     if (m.hp <= 0) {
       m.alive = false; m.deadT = 0;
       if (by && by.kind === 'hero') by.kills++;
-      const gold = m.challenger ? 15 + this.challengesWon * 5 : m.kind === 'duelist' ? 10 : m.kind === 'soldier' ? 2 : 1;
+      const gold = Math.round((m.challenger ? 15 + this.challengesWon * 5 : m.kind === 'duelist' ? 10 : m.kind === 'soldier' ? 2 : 1) * rules.gold);
       this.gold += gold;
       if (m.challenger) { this.challengesWon++; this.emit('challengeWon', { name: m.name, gold }); }
       if (Math.random() < 0.3) this.items.push({ id: this.nextId++, type: 'food', x: m.x, z: m.z, t: 0 });
@@ -1384,6 +1411,11 @@ export class World {
 
   hurtHero(dmg, from, h = this.hero) {
     if (!h.alive || h.inJet || h.rollT > 0 || h.safeT > 0 || h.god) return false;   // h.god: /god (worldcmd.js)
+    if (from) {
+      if (h.glide) return false;                  // up in the air on your elytra: nothing reaches you
+      dmg = Math.round(dmg * rules.monsterDamage);   // add-ons (game/addons.js)
+      if (dmg <= 0) return false;
+    }
     if (hasPower(h, 'shield')) {   // the Shield power (game/orbs.js)
       if (!h.shieldT || this.time - h.shieldT > 0.3) { h.shieldT = this.time; this.emit('shieldHit', { hero: h, at: { x: h.x, z: h.z } }); }
       return false;
@@ -1406,7 +1438,7 @@ export class World {
     // Knockback
     if (m.vx || m.vz) { this.walkTo(m, m.x + m.vx * dt, m.z + m.vz * dt); const fr = Math.exp(-8 * dt); m.vx *= fr; m.vz *= fr; if (Math.abs(m.vx) + Math.abs(m.vz) < 0.05) m.vx = m.vz = 0; }
     // (The land is all joined up now: anyone on foot nearby counts.)
-    const sameIsland = !h.inJet && h.alive && !hasPower(h, 'invisible') && groundAt(h.x, h.z).kind === 'land';
+    const sameIsland = !h.inJet && !h.glide && h.alive && !hasPower(h, 'invisible') && groundAt(h.x, h.z).kind === 'land';
     const d = Math.hypot(h.x - m.x, h.z - m.z);
     const toward = Math.atan2(h.z - m.z, h.x - m.x);
     let move = 0, dir = toward;
@@ -1461,14 +1493,14 @@ export class World {
       }
     }
     if (move > 0) {
-      const sp = def.speed * move * (m.hurtT > 0 ? 0.4 : 1);
+      const sp = def.speed * rules.monsterSpeed * move * (m.hurtT > 0 ? 0.4 : 1);
       const ox = m.x, oz = m.z;
       this.walkTo(m, m.x + Math.cos(dir) * sp * dt, m.z + Math.sin(dir) * sp * dt);
       m.walk += Math.hypot(m.x - ox, m.z - oz) * 2.2;
     }
     m.moving = move > 0;
     // Bump into the hero instead of standing inside them
-    if (h.alive && !h.inJet && d < h.r + m.r && d > 1e-6) { m.x = h.x - Math.cos(toward) * (h.r + m.r); m.z = h.z - Math.sin(toward) * (h.r + m.r); }
+    if (h.alive && !h.inJet && !h.glide && d < h.r + m.r && d > 1e-6) { m.x = h.x - Math.cos(toward) * (h.r + m.r); m.z = h.z - Math.sin(toward) * (h.r + m.r); }
   }
 
   // Sword fighters close in, strike after a short wind-up, and raise their guard
@@ -1520,8 +1552,8 @@ export class World {
     if (this.demo) return;
     this.roamT -= dt;
     if (this.roamT > 0) return;
-    this.roamT = this.isNight ? rand(1.2, 2.5) : rand(3, 6);
-    const cap = this.isNight ? ROAM_CAP.night : ROAM_CAP.day;
+    this.roamT = (this.isNight ? rand(1.2, 2.5) : rand(3, 6)) / Math.max(1, rules.monsterCount);
+    const cap = Math.round((this.isNight ? ROAM_CAP.night : ROAM_CAP.day) * rules.monsterCount);
     const pos = (h) => (h.inJet ? this.jets[h.index] : h);
     const people = this.heroes.filter((h) => h.alive);
     // Wander off: far from everyone, or a night monster still out after
@@ -1529,12 +1561,12 @@ export class World {
     for (const m of this.mobs) {
       if (!m.roamer || !m.alive) continue;
       const d = Math.min(...people.map((h) => Math.hypot(pos(h).x - m.x, pos(h).z - m.z)), Infinity);
-      if (d > ROAM_GONE || (!this.isNight && m.night && d > 30 && m.state === 'idle')) m.gone = true;
+      if (!rules.monsterCount || d > ROAM_GONE || (!this.isNight && m.night && d > 30 && m.state === 'idle')) m.gone = true;
     }
     // New ones turn up around whoever is on foot (not while flying, and not
     // in towns or at home).
     for (const h of people) {
-      if (h.inJet) continue;
+      if (h.inJet || h.glide) continue;
       const near = this.mobs.filter((m) => m.roamer && m.alive && !m.gone && Math.hypot(m.x - h.x, m.z - h.z) < ROAM_FAR + 20).length;
       if (near >= cap) continue;
       for (let tries = 0; tries < 12; tries++) {
@@ -1614,7 +1646,7 @@ export class World {
       it.t += dt;
       if (it.t > 30 && !it.keep) it.taken = true;
       const h = this.nearestHero(it.x, it.z);
-      if (!h.alive || h.inJet || it.t < 0.4 || Math.hypot(it.x - h.x, it.z - h.z) > 0.9) continue;
+      if (!h.alive || h.inJet || h.glide || it.t < 0.4 || Math.hypot(it.x - h.x, it.z - h.z) > 0.9) continue;
       if (it.type === 'food') { if (h.hp >= h.maxHp && (h.hunger ?? HUNGER_MAX) > HUNGER_MAX - 5) continue; h.hp = Math.min(h.maxHp, h.hp + 25); feed(this, h, PICKUP_FILL); }
       if (it.type === 'arrows') h.arrows += it.n;
       if (it.type === 'parcel') this.carrying = it.quest;
@@ -1745,6 +1777,7 @@ export class World {
     if (!j.alive) return;
     h.x = j.x; h.z = j.z;
     j.gunCD -= dt;
+    j.breathT = Math.max(0, (j.breathT || 0) - dt);
     if (s.upper) {
       if (j.landed && Math.abs(j.speed) < 4) { this.getOut(); return; }
       // Hovering in the rocket (LB / RB): leave the pilot seat and walk around the cabin
@@ -1815,7 +1848,7 @@ export class World {
       if (s.hook && Math.abs(j.speed) < 3 && !(j.scoopT > 0)) this.tunnels.excavatorDownUp(h, j);   // X / L: down into the tunnels, or back up
       if (s.power && Math.abs(j.speed) < 3 && !(j.scoopT > 0)) this.tunnels.chooseWarp(h, this.tunnels.excavatorSpot(j));   // RS / U: warp to a tunnel exit
     }
-    else if (s.fireHeld && j.gunCD <= 0 && (!j.landed || C.ground)) this.fireGun();
+    else if (s.fireHeld && j.gunCD <= 0 && (!j.landed || C.ground || C.dragon)) this.fireGun();   // (a dragon breathes fire on the ground too)
     if (j.landed) this.jetGround(s, dt); else this.jetAir(s, dt);
   }
 
@@ -1903,7 +1936,11 @@ export class World {
     const f = forwardOf(j.yaw, j.landed ? 0 : j.pitch), base = { owner: this.hero, t: 0, kind: k, r: A.r, dmg: A.dmg };
     const add = (o) => this.bombs.push({ id: this.nextId++, ...base, ...o });
     const top = j.y + (j.landed ? 1.6 : -0.6);
-    if (k === 'rockets') {
+    if (k === 'fireball') {
+      // The dragon spits a big ball of fire straight ahead, out of its mouth
+      const sp = A.speed + Math.max(0, j.speed), dy = j.landed ? -0.05 : f.y;   // (on the ground: lands a way ahead)
+      add({ x: j.x + f.x * 5.5, y: j.y + 1.3 + dy * 5.5, z: j.z + f.z * 5.5, vx: f.x * sp, vy: dy * sp, vz: f.z * sp, g: 2, life: 6, fast: true });
+    } else if (k === 'rockets') {
       // A salvo, one after another from the left and right pods
       for (let i = 0; i < shots; i++) {
         const side = (i % 2 ? 1 : -1) * 1.3, sp = A.speed + Math.max(0, j.speed);
@@ -1942,7 +1979,7 @@ export class World {
     const A = ARTY[k], f = forwardOf(j.yaw, j.landed ? 0 : j.pitch), top = j.y + (j.landed ? 1.6 : -0.6);
     let x = j.x, y = top, z = j.z, vx, vy, vz, g;
     if (k === 'cannon') { const up = j.landed ? A.lift : Math.max(-0.6, j.pitch + A.lift * 0.5); vx = Math.sin(j.yaw) * Math.cos(up) * A.speed + j.vel.x * 0.5; vy = Math.sin(up) * A.speed; vz = Math.cos(j.yaw) * Math.cos(up) * A.speed + j.vel.z * 0.5; g = BOMB_G; }
-    else { const sp = A.speed + Math.max(0, j.speed); vx = f.x * sp; vy = (j.landed ? 0.04 : f.y) * sp; vz = f.z * sp; g = 3; }
+    else { const sp = A.speed + Math.max(0, j.speed); vx = f.x * sp; vy = (j.landed ? (k === 'fireball' ? -0.05 : 0.04) : f.y) * sp; vz = f.z * sp; g = k === 'fireball' ? 2 : 3; }
     for (let i = 0; i < 400; i++) {
       const dt = 0.05;
       vy -= g * dt; x += vx * dt; y += vy * dt; z += vz * dt;
@@ -2009,7 +2046,7 @@ export class World {
         h.inJet = false; h.inRocket = false;
       }
       if (h.inBoat) { h.inBoat.rider = null; h.inBoat = null; }
-      h.inBuilding = false; h.tower = null; h.lift = null; h.scope = null; h.elev = 0;
+      h.inBuilding = false; h.tower = null; h.lift = null; h.scope = null; h.glide = null; h.elev = 0;
       h.hp = 0; h.alive = false; h.deadT = 0;
       this.emit('heroDown', { hero: h, doom: true });
     });
@@ -2065,9 +2102,11 @@ export class World {
       let plane = null;
       if (b.kind && this.war) for (const p of this.war.planes || []) if (p.alive && Math.hypot(p.x - b.x, p.y - b.y, p.z - b.z) < 4.5) { plane = p; break; }
       if (plane) { this.war.hurtPlane(plane, b.dmg * 0.6, b.owner); this.emit('missileBoom', { at: { x: b.x, y: b.y, z: b.z }, hero: b.owner, hit: true }); b.done = true; continue; }
-      if (b.life != null && b.t > b.life) { b.done = true; continue; }
+      // The dragon's fireball bursts on anyone it flies into, or at the end of its flight
+      const boomNow = b.kind === 'fireball' && (b.t > b.life || this.mobs.some((m) => m.alive && Math.hypot(m.x - b.x, m.z - b.z) < m.r + 1.2 && Math.abs(b.y - groundAt(m.x, m.z).h - 1) < 2));
+      if (!boomNow && b.life != null && b.t > b.life) { b.done = true; continue; }
       const g = groundAt(b.x, b.z);
-      if (b.y > g.h) continue;
+      if (b.y > g.h && !boomNow) continue;
       b.done = true;
       if (g.kind === 'sea') { this.emit('bombSplash', { at: { x: b.x, y: g.h, z: b.z } }); continue; }
       const at = { x: b.x, z: b.z }, R = b.r ?? BOMB_R, D = b.dmg ?? BOMB_DMG;
@@ -2412,6 +2451,19 @@ export class World {
     const j = this.jet;
     j.gunCD = GUN_CD;
     const f = forwardOf(j.yaw, j.pitch);
+    if (CRAFT[j.craft].dragon) {
+      // Dragon fire: a stream of flame from its mouth that spreads as it goes
+      j.gunCD = BREATH_CD;
+      j.breathT = 0.25;   // its jaw stays open a moment (render/world.js)
+      const mouth = { x: j.x + f.x * 5.2, y: j.y + 1.3 + f.y * 5.2, z: j.z + f.z * 5.2 };
+      const down = j.landed ? -0.12 : 0;   // on the ground: aimed down at people
+      const a = j.yaw + rand(-0.12, 0.12), up = Math.asin(clamp(f.y + down, -1, 1)) + rand(-0.1, 0.1);
+      const sp = BREATH_SPEED * rand(0.85, 1.1);
+      this.bullets.push({ id: this.nextId++, ...mouth, fire: true, hitIds: new Set(),
+        vx: Math.sin(a) * Math.cos(up) * sp + j.vel.x, vy: Math.sin(up) * sp + j.vel.y * 0.5, vz: Math.cos(a) * Math.cos(up) * sp + j.vel.z, life: BREATH_LIFE });
+      this.emit('gun', { fire: true, hero: this.hero });
+      return;
+    }
     if (CRAFT[j.craft].mech) {
       // The mech's arm cannons, left and right in turn
       j.gunSide = -(j.gunSide || 1);
@@ -2430,6 +2482,20 @@ export class World {
     for (const b of this.bullets) {
       b.life -= dt;
       b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
+      if (b.fire) {
+        // Dragon fire: slows and spreads, burns everyone it passes through
+        // (once each), and licks along the ground where it lands
+        const g = groundAt(b.x, b.z).h;
+        if (b.y < g + 0.3) { b.y = g + 0.3; b.vy = Math.abs(b.vy) * 0.1; b.vx *= 0.6; b.vz *= 0.6; if (!b.grounded) { b.grounded = true; this.emit('bulletGround', { at: { x: b.x, y: g, z: b.z }, fire: true }); } }
+        const drag = Math.exp(-2.2 * dt); b.vx *= drag; b.vy *= drag; b.vz *= drag;
+        if (this.war && this.war.bulletHitsPlane(b)) { b.life = 0; continue; }
+        for (const m of this.mobs) {
+          if (!m.alive || b.hitIds.has(m.id) || Math.abs(b.y - (groundAt(m.x, m.z).h + 1)) > 2.5 || Math.hypot(m.x - b.x, m.z - b.z) > m.r + BREATH_R) continue;
+          b.hitIds.add(m.id);
+          this.hurtMob(m, BREATH_DMG, null, 0.6);
+        }
+        continue;
+      }
       if (b.y < groundAt(b.x, b.z).h) { b.life = 0; this.emit('bulletGround', { at: { x: b.x, y: b.y, z: b.z } }); continue; }
       if (this.war && this.war.bulletHitsPlane(b)) { b.life = 0; continue; }
       for (const m of this.mobs) {

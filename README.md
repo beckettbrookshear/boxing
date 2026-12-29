@@ -346,6 +346,12 @@ landmarks to play the other games as missions for trophies.
 Small blue and Red Army skirmishes break out across the land, with larger battles at the named
 war zones. Skirmishes continue to receive reinforcements while players are nearby.
 
+- **Maps:** pick a ready-made world under **🗺️ Map** on the Mega Mix menu. Each map has its own
+  saved adventure.
+  | Map | What it's like |
+  |---|---|
+  | 🌳 Countryside | Fields, lakes and rivers on a big island in the sea |
+  | ☁️ Sky Islands | The same land floating high above a sea of clouds. The sea, lakes and rivers are open sky, so the rivers split the land into floating islands joined by bridges |
 - **On foot:** use the arrow keys or WASD to walk. Double-click the game to look around with the
   mouse; double-click again to get the regular cursor back. Press **C** to switch between first-
   and third-person views.

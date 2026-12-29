@@ -18,6 +18,7 @@ import { MineArt } from './mine.js';
 import { TunnelArt } from './tunnels.js';
 import { Look } from './look.js';
 import { FarCull } from './farcull.js';
+import { SkyIslands, voidMask } from './skyislands.js';
 import { SCOOP_T } from '../game/tunnels.js';
 import { loadPeople, peopleReady, realFigure, poseReal } from './people.js';
 import { Grass, groundDetailTexture } from './grass.js';
@@ -27,6 +28,8 @@ import { CRATERS, CRATER_RIM, CRATER_LIP, FILLS_MAX } from '../game/world.js';
 import { ISLANDS, LANDMARKS, TREES, HOUSES, WELLS, LAKES, RIVERS, WILDWOODS, MAZES, mazeAt,HOME, LAND_Y, CONTINENT_R, CAMP_DUNGEONS, campDoor, coastR, insideHome, forwardOf, groundAt, ARTY } from '../game/world.js';
 import { LEVELS } from '../game/dungeon.js';
 import { POWERS } from '../game/orbs.js';
+import { poseElytra } from './elytra.js';
+import { rules } from '../game/addons.js';
 import { Sky, Environment, PALETTE, waterNormalTexture, waterMaterial, treeGeometries, hillGeometry, smoothHumanoid, smoothEyes, firstPersonArms, GEAR as LOOK } from './cozy.js';
 
 const v = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -80,9 +83,12 @@ export class WorldScene {
     this.gl.toneMapping = THREE.NeutralToneMapping;
     this.look = new Look(this.gl);   // the finishing photo filter: brighter, more colorful, a soft glow (render/look.js)
     this.buildLight();
+    // The Sky Islands map (game/maps.js): the land floats, the water is open sky (render/skyislands.js)
+    this.skyMap = world.map === 'sky';
     this.buildSea();
     this.buildIslands();
     this.buildRivers();
+    if (this.skyMap) this.skyIsles = new SkyIslands(this);
     this.buildWildwoods();
     this.buildTrees();
     this.buildWasteland();
@@ -141,6 +147,7 @@ export class WorldScene {
       cluster: { geo: new THREE.CapsuleGeometry(0.4, 1.2, 4, 10).rotateX(Math.PI / 2), mat: metal(0x4a5a2a) },
       bomblet: { geo: new THREE.SphereGeometry(0.18, 8, 6), mat: metal(0x6a6a50) },
       mortar:  { geo: new THREE.CapsuleGeometry(0.18, 0.5, 4, 8).rotateX(Math.PI / 2), mat: metal(0x3a4a3a) },
+      fireball: { geo: new THREE.IcosahedronGeometry(0.75, 1), mat: new THREE.MeshBasicMaterial({ color: 0xffa020 }) },   // the dragon's
     };
     this.artySmokeT = 0;
     this.missileMeshes = new Map();
@@ -161,6 +168,7 @@ export class WorldScene {
     if (this.env) this.env.dispose();
     if (this.oldToneMapping != null) this.gl.toneMapping = this.oldToneMapping;
     if (this.look) this.look.dispose();
+    if (this.skyIsles) this.skyIsles.dispose();
     this.scene.traverse((o) => {
       if (o.geometry) o.geometry.dispose();
       const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
@@ -196,6 +204,7 @@ export class WorldScene {
     tex.repeat.set(9000 / 14, 9000 / 14);
     this.seaTex = tex;
     this.waterTex = [tex];
+    if (this.skyMap) { this.seaMesh = null; return; }   // no sea: a sea of clouds far below (render/skyislands.js)
     const sea = new THREE.Mesh(new THREE.PlaneGeometry(9000, 9000).rotateX(-Math.PI / 2), waterMaterial(tex, PALETTE.water));
     sea.receiveShadow = true;
     this.seaMesh = sea;
@@ -243,11 +252,11 @@ export class WorldScene {
     const surf = new Float32Array(gp.count * 4), surfWar = new Float32Array(gp.count * 4);
     for (let k = 0; k < gp.count; k++) {
       const x = gp.getX(k), z = gp.getZ(k), d = Math.hypot(x, z), coast = coastR(x, z);
-      gp.setY(k, d < coast ? LAND_Y : Math.max(-3, LAND_Y - (d - coast) * 0.25));
+      gp.setY(k, d < coast || this.skyMap ? LAND_Y : Math.max(-3, LAND_Y - (d - coast) * 0.25));
       // The photo textures (render/real.js groundMaterial) blended by `surf`
       // (grass, sand, dirt, mud), shaded in big soft patches by the colors
       // (near white), so it isn't one flat field.
-      const sandy = clamp((d - (coast - 24)) / 8, 0, 1);
+      const sandy = this.skyMap ? 0 : clamp((d - (coast - 24)) / 8, 0, 1);   // (no beach on the edge of a sky island)
       const n = Math.sin(x * 0.013 + Math.sin(z * 0.009) * 2.3) * Math.cos(z * 0.011 - Math.sin(x * 0.007) * 1.7);
       // and, much bigger, whole fields a little yellower or deeper green
       const n2 = Math.sin(x * 0.0041 + 1.3 + Math.sin(z * 0.0033) * 2.1) * Math.cos(z * 0.0037 - Math.sin(x * 0.0029) * 1.9);
@@ -271,14 +280,15 @@ export class WorldScene {
     const uv = gg.attributes.uv;
     for (let k = 0; k < gp.count; k++) uv.setXY(k, gp.getX(k) / 4, gp.getZ(k) / 4);
     gg.computeVertexNormals();
-    const groundMat = groundMaterial();
+    if (this.skyMap) this.voidMask = voidMask();   // where the ground is open sky
+    const groundMat = groundMaterial(this.voidMask || null);
     this.groundMat = groundMat;   // render/tunnels.js cuts pits and tunnel shafts in it
     if (this.seaMesh) cutByPits(this.seaMesh.material, groundMat);   // and in the sea under the land
     const ground = new THREE.Mesh(gg, groundMat);
     ground.receiveShadow = true;
     s.add(ground);
     // Lakes: water with a sandy shore
-    for (const l of LAKES) {
+    for (const l of this.skyMap ? [] : LAKES) {
       const shore = new THREE.Mesh(new THREE.CircleGeometry(l.r + 6, 64).rotateX(-Math.PI / 2), sand);
       shore.position.set(l.x, LAND_Y + 0.02, l.z);
       shore.receiveShadow = true;
@@ -294,7 +304,13 @@ export class WorldScene {
     this.hillMat = hillMat;
     const rock = surface('rock', { mode: 'tri', scale: 5, bump: 1.3 });
     for (const [i, is] of ISLANDS.entries()) {
-      if (is.island) {
+      if (is.island && this.skyMap) {
+        // A floating island: a lawn on top (the rock under it: render/skyislands.js)
+        const lawn = new THREE.Mesh(new THREE.CylinderGeometry(is.r, is.r * 0.97, 0.5, 48), is.id === 'beach' ? sand : grass);
+        lawn.position.set(is.x, LAND_Y + 0.01, is.z);
+        lawn.receiveShadow = true;
+        s.add(lawn);
+      } else if (is.island) {
         // Islands sit in a lake (or out at sea, rising from the sea floor): a
         // sandy beach with grass on top
         const tall = is.offshore ? LAND_Y + 4 : 0.3;
@@ -407,13 +423,16 @@ export class WorldScene {
     };
     const wood = surface('planks', { scale: 2.5, color: 0xd0a878 }), dark = surface('planks', { scale: 2.5, color: 0x8a6448 });
     for (const rv of RIVERS) {
-      const bank = new THREE.Mesh(ribbon(rv.pts, rv.w + 9, LAND_Y + 0.02, 14), sand);
-      const lt = this.seaTex.clone();
-      lt.repeat.set(1, 1);
-      this.waterTex.push(lt);
-      const water = new THREE.Mesh(ribbon(rv.pts, rv.w, LAND_Y + 0.045, 14), waterMaterial(lt, PALETTE.lake));
-      bank.receiveShadow = water.receiveShadow = true;
-      this.scene.add(bank, water);
+      // (on the Sky Islands map a river is a gap in the land: just the bridges)
+      if (!this.skyMap) {
+        const bank = new THREE.Mesh(ribbon(rv.pts, rv.w + 9, LAND_Y + 0.02, 14), sand);
+        const lt = this.seaTex.clone();
+        lt.repeat.set(1, 1);
+        this.waterTex.push(lt);
+        const water = new THREE.Mesh(ribbon(rv.pts, rv.w, LAND_Y + 0.045, 14), waterMaterial(lt, PALETTE.lake));
+        bank.receiveShadow = water.receiveShadow = true;
+        this.scene.add(bank, water);
+      }
       for (const b of rv.bridges) {
         // The deck runs across the river (local z), with a rail and posts on each side
         const g = new THREE.Group();
@@ -1140,6 +1159,13 @@ export class WorldScene {
   buildJet(i) {
     const kind = this.w.jets[i].craft;
     const color = [0x2a6ae0, 0x2a9a4a][i];
+    if (kind === 'dragon') {
+      const parts = this.buildDragon(i);
+      parts.kind = kind;
+      parts.root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+      this.scene.add(parts.root);
+      return parts;
+    }
     if (kind === 'heli' || kind === 'car' || kind === 'digger' || kind === 'mech') {
       const parts = kind === 'heli' ? this.buildHeli(color) : kind === 'digger' ? this.buildExcavator(color) : kind === 'mech' ? this.buildMech(color) : this.buildCar(color);
       parts.kind = kind;
@@ -1387,6 +1413,146 @@ export class WorldScene {
     room.upperDeck = upperDeck;
     room.ladder = ladder;
     return room;
+  }
+
+  // Dragon (nose +z), for riding: a scaly body with a paler belly, a long
+  // neck up to a horned head with glowing eyes and a jaw that opens to
+  // breathe fire, big bat wings that flap, a swaying tail with a spade at
+  // the end, spikes down its back, four clawed legs (tucked up in flight),
+  // and a saddle with you sitting on it. P1 rides a red dragon, P2 a green one.
+  buildDragon(i) {
+    const PAL = [{ skin: 0xb8322a, dark: 0x6e1a16, belly: 0xe8b860, wing: 0x8a2420 }, { skin: 0x2f8f4a, dark: 0x16502a, belly: 0xd8d070, wing: 0x226a38 }][i] || { skin: 0xb8322a, dark: 0x6e1a16, belly: 0xe8b860, wing: 0x8a2420 };
+    const M = (c, extra = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.62, metalness: 0.08, flatShading: true, ...extra });
+    const skin = M(PAL.skin), dark = M(PAL.dark), belly = M(PAL.belly), horn = M(0xf0e6c8, { roughness: 0.4 });
+    const wingMat = M(PAL.wing, { side: THREE.DoubleSide, transparent: true, opacity: 0.92, roughness: 0.75 });
+    const eye = new THREE.MeshBasicMaterial({ color: 0xffe040 }), pupil = new THREE.MeshBasicMaterial({ color: 0x111111 });
+    const leather = M(0x7a4a26), gold = M(0xd8ad40, { metalness: 0.6, roughness: 0.3 });
+    const ball = (r, sx, sy, sz, mat, x, y, z, parent) => {
+      const m = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 1).scale(sx, sy, sz), mat);
+      m.position.set(x, y, z); (parent || root).add(m); return m;
+    };
+    const cone = (r, h, mat, x, y, z, rx, rz, parent) => {
+      const m = new THREE.Mesh(new THREE.ConeGeometry(r, h, 6), mat);
+      m.position.set(x, y, z); m.rotation.set(rx, 0, rz); (parent || root).add(m); return m;
+    };
+    const root = new THREE.Group();
+    root.rotation.order = 'YXZ';
+    // Body and belly
+    ball(1, 1.05, 0.95, 2.1, skin, 0, 0.25, 0);
+    ball(1, 0.85, 0.6, 1.8, belly, 0, -0.15, 0.1);
+    // Spikes down the back
+    for (let k = 0; k < 6; k++) cone(0.16, 0.5, horn, 0, 1.15 - k * 0.04, 1.3 - k * 0.6, -0.5, 0);
+    // Neck: a group that bobs, curving up to the head
+    const neck = new THREE.Group();
+    neck.position.set(0, 0.55, 1.7);
+    root.add(neck);
+    for (let k = 0; k < 4; k++) {
+      const r = 0.55 - k * 0.06;
+      ball(r, 1, 1, 1.2, skin, 0, k * 0.28, 0.35 + k * 0.5, neck);
+      ball(r * 0.8, 0.8, 0.7, 1.1, belly, 0, k * 0.28 - r * 0.45, 0.45 + k * 0.5, neck);
+      cone(0.1, 0.35, horn, 0, k * 0.28 + r * 0.95, 0.35 + k * 0.5, -0.6, 0, neck);
+    }
+    // Head
+    const head = new THREE.Group();
+    head.position.set(0, 1.05, 2.35);
+    neck.add(head);
+    ball(0.5, 1.1, 0.95, 1.25, skin, 0, 0, 0, head);                 // skull
+    ball(0.38, 1.05, 0.7, 1.5, skin, 0, -0.05, 0.62, head);          // snout
+    for (const x of [-0.12, 0.12]) ball(0.05, 1, 1, 1, dark, x, 0.12, 1.12, head);   // nostrils
+    for (const x of [-0.3, 0.3]) {
+      ball(0.11, 1, 1, 1, eye, x, 0.22, 0.25, head);
+      ball(0.05, 0.6, 1.4, 1, pupil, x * 1.22, 0.23, 0.32, head);
+      cone(0.08, 0.15, dark, x * 1.05, 0.36, 0.28, 0, -x, head);       // brows
+      const hn = cone(0.11, 0.85, horn, x * 0.9, 0.42, -0.35, -1.0, -x * 0.9, head);   // horns, swept back
+      hn.scale.set(1, 1, 1);
+    }
+    // The jaw: hinged at the back, opens to breathe fire (a glow inside)
+    const jaw = new THREE.Group();
+    jaw.position.set(0, -0.22, 0.05);
+    head.add(jaw);
+    ball(0.3, 1.05, 0.38, 1.9, belly, 0, -0.05, 0.62, jaw);
+    for (const x of [-0.18, 0.18]) for (const z of [0.55, 0.85]) cone(0.04, 0.14, horn, x, 0.08, z, 0, 0, jaw);   // teeth
+    const glow = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffa020, transparent: true, opacity: 0.9 }));
+    glow.position.set(0, -0.12, 0.85);
+    head.add(glow);
+    // Wings: a bony arm with a webbed membrane between the fingers. Each
+    // flaps at the shoulder; the left one is the right one mirrored.
+    const wings = [-1, 1].map((side) => {
+      const w = new THREE.Group();
+      w.position.set(side * 0.75, 0.95, 0.55);
+      w.scale.x = side;
+      w.userData.side = side;
+      const sh = new THREE.Shape();
+      sh.moveTo(0, 0.5); sh.lineTo(2.4, 0.6); sh.lineTo(5.2, 0.2);
+      sh.quadraticCurveTo(4.4, -1.0, 4.0, -2.4); sh.quadraticCurveTo(3.3, -1.7, 2.7, -2.9);
+      sh.quadraticCurveTo(2.0, -2.0, 1.4, -2.7); sh.quadraticCurveTo(0.8, -1.7, 0, -1.5); sh.lineTo(0, 0.5);
+      const mem = new THREE.Mesh(new THREE.ShapeGeometry(sh, 6).rotateX(-Math.PI / 2), wingMat);   // shape y -> world -z (back)
+      w.add(mem);
+      const bone = (x0, z0, x1, z1, r) => {
+        const len = Math.hypot(x1 - x0, z1 - z0);
+        const b = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.6, r, len, 6).rotateZ(Math.PI / 2), dark);
+        b.position.set((x0 + x1) / 2, 0.02, -(z0 + z1) / 2);
+        b.rotation.y = Math.atan2(z1 - z0, x1 - x0);
+        w.add(b);
+      };
+      bone(0, 0.5, 2.4, 0.6, 0.11); bone(2.4, 0.6, 5.2, 0.2, 0.08);
+      bone(2.4, 0.6, 4.0, -2.4, 0.05); bone(2.4, 0.6, 2.7, -2.9, 0.05); bone(2.4, 0.6, 1.4, -2.7, 0.05);
+      cone(0.07, 0.3, horn, 2.4, 0.08, -0.6, 0, 0, w);   // the claw at the wing's elbow
+      root.add(w);
+      return w;
+    });
+    // Tail: segments, each hung on the one before, so the whole tail sways
+    const tail = [];
+    let parent = root, z = -1.9, y = 0.15;
+    for (let k = 0; k < 7; k++) {
+      const seg = new THREE.Group();
+      seg.position.set(0, k ? -0.04 : y, k ? -0.62 : z);
+      parent.add(seg);
+      const r = 0.5 - k * 0.06;
+      ball(r, 1, 0.9, 1.25, skin, 0, 0, -0.3, seg);
+      if (k % 2 === 0) cone(0.1, 0.32, horn, 0, r * 0.85, -0.3, -0.5, 0, seg);
+      tail.push(seg);
+      parent = seg;
+    }
+    const spade = new THREE.Mesh(new THREE.ConeGeometry(0.4, 0.8, 4).rotateX(-Math.PI / 2).scale(1, 0.25, 1), dark);
+    spade.position.set(0, 0, -0.85);
+    parent.add(spade);
+    // Legs: thigh, shin and a clawed foot. Groups at the hips so they can tuck.
+    const legs = [[-0.75, 1.1], [0.75, 1.1], [-0.8, -1.0], [0.8, -1.0]].map(([x, lz], n) => {
+      const L = new THREE.Group();
+      L.position.set(x, -0.1, lz);
+      root.add(L);
+      const back = n > 1;
+      ball(0.36, 1, back ? 1.5 : 1.25, 1.1, skin, 0, -0.35, back ? -0.1 : 0, L);
+      const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.19, 0.9, 6), skin);
+      shin.position.set(0, -1.05, back ? 0.05 : 0.08);
+      L.add(shin);
+      ball(0.22, 1, 0.5, 1.4, dark, 0, -1.55, 0.22, L);
+      for (const cx of [-0.12, 0, 0.12]) cone(0.05, 0.2, horn, cx, -1.6, 0.52, Math.PI / 2, 0, L);   // claws
+      return L;
+    });
+    // The saddle (with stirrups) and you, riding (shown while you're on it)
+    ball(0.5, 1.15, 0.28, 1.2, leather, 0, 1.1, 0.75);
+    ball(0.2, 1.4, 0.9, 0.7, leather, 0, 1.28, 1.25);                  // the saddle's front horn
+    for (const x of [-0.62, 0.62]) WorldScene.box(root, 0.06, 0.5, 0.06, gold, x, 0.8, 0.75);
+    const rider = new THREE.Group();
+    rider.position.set(0, 1.25, 0.7);
+    root.add(rider);
+    const shirt = M([0x2f7de0, 0x30b050][i] || 0x2f7de0), skinM = M(0xffcc99), pants = M(0x3a3048);
+    WorldScene.box(rider, 0.5, 0.62, 0.3, shirt, 0, 0.42, 0);
+    ball(0.2, 1, 1.05, 1, skinM, 0, 0.94, 0.02, rider);
+    for (const x of [-0.24, 0.24]) {
+      WorldScene.box(rider, 0.16, 0.16, 0.6, pants, x, 0.08, 0.2);           // thighs
+      WorldScene.box(rider, 0.14, 0.5, 0.14, pants, x * 1.5, -0.2, 0.45);    // legs down the sides
+      const arm = WorldScene.box(rider, 0.13, 0.13, 0.55, shirt, x * 1.15, 0.55, 0.3);   // reaching for the reins
+      arm.rotation.x = 0.4;
+    }
+    for (const x of [-0.25, 0.25]) {                                         // the reins
+      const rein = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.4, 4).rotateX(Math.PI / 2 - 0.35), leather);
+      rein.position.set(x * 0.6, 1.5, 1.45);
+      root.add(rein);
+    }
+    return { root, dragon: { wings, tail, neck, head, jaw, glow, legs, rider }, interior: new THREE.Group() };
   }
 
   // Helicopter (nose +z): a rounded cabin, tail boom, a big main rotor on a
@@ -1965,6 +2131,11 @@ export class WorldScene {
         dg.burst(e.at, 0x6a4a2a, e.broke ? 26 : e.jack ? 5 : 9, { speed: e.broke ? 3 : 2, up: 3, size: e.broke ? 0.16 : 0.11, life: 0.8 });
         if (e.broke) this.shakeFor(e.hero, 0.12); else if (e.jack) this.shakeFor(e.hero, 0.04);
         break;
+      // Flying on an elytra (game/elytra.js)
+      case 'firework': dg.burst({ x: e.hero.x, y: LAND_Y + (e.hero.elev || 0) + 0.3, z: e.hero.z }, 0xffe080, 26, { speed: 4, up: 1, size: 0.16, life: 0.7 }); break;
+      case 'glideBonk': case 'glideBounce': dg.burst({ x: e.at.x, y: e.y + 0.4, z: e.at.z }, 0x8fb060, 16, { speed: 3, up: 2 }); this.shakeFor(e.hero, 0.3); break;
+      case 'glideLand': dg.burst(at(e.at, LAND_Y + (e.hero.elev || 0) + 0.15), 0xb8a888, 16, { speed: 2.5, up: 1.2, size: 0.2, life: 0.7 }); if (e.hard) this.shakeFor(e.hero, 0.6); break;
+      case 'glideSplash': dg.burst({ x: e.splash.x, y: 0.4, z: e.splash.z }, 0xd8f0ff, 40, { speed: 4, up: 6, size: 0.18 }); break;
       case 'chest': dg.burst(at(e.chest, LAND_Y + 0.6), 0xffd040, 24, { speed: 2.5, up: 4 }); break;
       // Power orbs (game/orbs.js): sparkles when you collect one, and at both ends of a teleport
       case 'power':
@@ -1984,7 +2155,8 @@ export class WorldScene {
         break;
       case 'respawn': dg.burst(at(e.hero, LAND_Y + 0.5), 0xffffff, 24, { speed: 2, up: 4 }); break;
       case 'shotWall': dg.burst(at(e.shot, LAND_Y + 0.8), 0xaaaaaa, 4, { speed: 1.5, up: 1.5, size: 0.08 }); break;
-      case 'bulletGround': dg.burst({ x: e.at.x, y: Math.max(e.at.y, 0.2), z: e.at.z }, groundAt(e.at.x, e.at.z).kind === 'sea' ? 0xd0e8ff : 0xb09a70, 3, { speed: 2, up: 3, size: 0.15 }); break;
+      case 'bulletGround': if (e.fire) { dg.burst({ x: e.at.x, y: e.at.y + 0.2, z: e.at.z }, 0xff8a20, 3, { speed: 1.5, up: 1.5, size: 0.35, life: 0.5 }); break; }
+        dg.burst({ x: e.at.x, y: Math.max(e.at.y, 0.2), z: e.at.z }, groundAt(e.at.x, e.at.z).kind === 'sea' ? 0xd0e8ff : 0xb09a70, 3, { speed: 2, up: 3, size: 0.15 }); break;
       case 'jetCrash': {
         const sea = e.how === 'splash';
         dg.burst(e.at, sea ? 0xffffff : 0xff8020, 60, { speed: 9, up: sea ? 14 : 7, size: 0.5, life: 1.4 });
@@ -2167,6 +2339,20 @@ export class WorldScene {
       if (fig && fig.placeholder && peopleReady(WorldScene.roleOf(e), e.id)) { WorldScene.dropFigure(this.scene, fig); fig = null; }
       if (!fig) { fig = this.buildFigure(e); this.figures.set(e.id, fig); }
       this.poseFigure(fig, e, dt);
+      // Add-ons (game/addons.js): giant or tiny monsters
+      if (e.addSize && (e.addSize !== 1 || fig.sized)) {
+        if (!fig.sized) fig.sized = fig.root.scale.x;
+        fig.root.scale.setScalar(fig.sized * e.addSize);
+      }
+      if (e.kind === 'hero') {
+        poseElytra(fig, e, t, dt);
+        if (e.glide) {
+          fig.shadow.position.y = groundAt(e.x, e.z).h + 0.03;
+          const at = { x: e.x, y: LAND_Y + e.elev + 0.3, z: e.z };
+          if (dt > 0 && e.glide.boostT > 0) this.dg.burst(at, Math.random() < 0.5 ? 0xffc040 : 0xff6a30, 3, { speed: 1.5, up: 0.5, size: 0.14, life: 0.6, grav: 2 });
+          else if (dt > 0 && e.glide.speed > 22 && Math.random() < 0.3) this.dg.burst(at, 0xffffff, 1, { speed: 0.5, up: 0.3, size: 0.07, life: 0.7, grav: 0 });
+        }
+      }
     }
     for (const [id, fig] of this.figures) {
       if (seen.has(id)) continue;
@@ -2235,11 +2421,11 @@ export class WorldScene {
       this.updateFirstPersonArms(view, dt);
       // Looking through the scope: hide your own vehicle in your own view
       const own = this.jetParts[view.hero.index], j = w.jets[view.hero.index];
-      const firstPerson = view.hero.cameraMode === 'first';
+      const firstPerson = view.hero.cameraMode === 'first' && !(view.hero.glide && !view.hero.glideEyes);   // on your elytra: from behind (View / C switches)
       const scoping = view.hero.inJet && !view.hero.inRocket && j.alive && j.scope;
       // First person in a vehicle hides it (you're looking out of it), except the
       // excavator: you sit in its cab and watch the arm dig in front of you
-      if (own) own.root.visible = j.alive && !scoping && !view.hero.inRocket && !(firstPerson && view.hero.inJet && j.craft !== 'digger' && j.craft !== 'mech');
+      if (own) own.root.visible = j.alive && !scoping && !view.hero.inRocket && !(firstPerson && view.hero.inJet && j.craft !== 'digger' && j.craft !== 'mech' && j.craft !== 'dragon');   // (on a dragon you see its neck and wings)
       for (const hero of w.heroes) {
         const figure = this.figures.get(hero.id);
         if (figure) figure.root.visible = hero.alive && (!hero.inJet || hero.inRocket) && !(hero.id === view.hero.id && (firstPerson || hero.scope));
@@ -2598,6 +2784,12 @@ export class WorldScene {
       m.position.set(b.x, b.y, b.z);
       m.lookAt(b.x + b.vx, b.y + b.vy, b.z + b.vz);
       // Smoke trails: rockets stream fire and smoke, shells a thin grey wisp
+      if (m.visible && b.kind === 'fireball') {
+        // A ball of fire: it churns, and leaves a trail of flame and smoke
+        m.rotation.z += 0.3; m.scale.setScalar(0.9 + Math.random() * 0.25);
+        this.dg.burst({ x: b.x, y: b.y, z: b.z }, Math.random() < 0.5 ? 0xff7a10 : 0xffd040, 2, { speed: 1.2, up: 0.5, size: 0.45, life: 0.35, grav: 0 });
+        if (this.artySmokeT <= 0) this.dg.burst({ x: b.x, y: b.y, z: b.z }, 0x555555, 1, { speed: 0.4, up: 0.8, size: 0.6, life: 0.9 });
+      }
       if (m.visible && b.t > 0.2 && this.artySmokeT <= 0 && (b.kind === 'rockets' || b.kind === 'cannon' || b.kind === 'mortar')) {
         const sp = Math.hypot(b.vx, b.vy, b.vz) || 1, back = { x: b.x - b.vx / sp, y: b.y - b.vy / sp, z: b.z - b.vz / sp };
         if (b.kind === 'rockets') this.dg.burst(back, 0xffa030, 1, { speed: 0.3, up: 0, size: 0.3, life: 0.25, grav: 0 });
@@ -2698,6 +2890,32 @@ export class WorldScene {
       p.cabinRoof.material.depthWrite = !stationary;
     }
     if (p.wheels) p.wheels.forEach((w) => { w.rotation.x += j.speed / 0.45 * (1 / 60); });
+    if (p.dragon) {
+      // The dragon flaps (faster climbing or flying fast, slow glides when
+      // cruising, folded on the ground), sways its tail, bobs its head, tucks
+      // its legs up in flight and opens its jaw to breathe fire
+      const D = p.dragon, t = this.time, air = !j.landed, fast = j.boosting ? 1.5 : 1;
+      D.flap = (D.flap || 0) + (air ? (3.2 + Math.max(0, j.vel.y) * 0.25) * fast : 0) * (1 / 60);
+      const beat = air ? Math.sin(D.flap * Math.PI * 2) : 0;
+      const fold = air ? 0 : 1;
+      D.wings.forEach((w) => {
+        // Flying: up and down. Landed: folded back along its sides, tips a little raised
+        const k = D.fold = (D.fold ?? 1) + ((air ? 0 : 1) - (D.fold ?? 1)) * 0.08;
+        w.rotation.z = (beat * 0.75 + 0.1) * (1 - k) + 0.3 * k;
+        w.rotation.y = -0.05 * (1 - k) + 1.25 * k;
+        w.scale.set(w.userData.side * (1 - 0.45 * k), 1, 1 - 0.35 * k);
+      });
+      if (air) p.root.position.y += -beat * 0.18;             // bobs with each beat
+      D.tail.forEach((seg, n) => { seg.rotation.y = Math.sin(t * 2.2 - n * 0.6) * (0.12 + fold * 0.05); seg.rotation.x = air ? 0.04 : -0.05 + (n > 3 ? 0.08 : 0); });
+      D.neck.rotation.x = Math.sin(t * 1.6) * 0.05 + (air ? 0.12 : -0.05) + j.pitch * 0.2;
+      D.head.rotation.y = air ? -j.roll * 0.3 : Math.sin(t * 0.7) * 0.25;
+      const fire = (j.breathT || 0) > 0;
+      D.jaw.rotation.x += ((fire ? 0.55 : 0.04) - D.jaw.rotation.x) * 0.35;
+      D.glow.visible = fire;
+      if (fire) D.glow.scale.setScalar(0.8 + Math.random() * 0.5);
+      D.legs.forEach((L, n) => { L.rotation.x += ((air ? (n > 1 ? 0.9 : -0.7) : 0) - L.rotation.x) * 0.15; });
+      D.rider.visible = !!(hero && hero.inJet && hero.cameraMode !== 'first');
+    }
     if (p.mech) {
       // The mech walks: legs swing from the hips, knees bend as each foot
       // comes forward, feet stay flat; the body dips with every step. In a
@@ -2956,6 +3174,13 @@ export class WorldScene {
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), one = v(1, 1, 1), Z = v(0, 0, 1);
     let n = 0;
     for (const b of this.w.bullets) {
+      // Dragon fire: flames (yellow near the mouth, red and smoky as it dies)
+      if (b.fire) {
+        const k = 1 - b.life / 0.45;
+        this.dg.burst({ x: b.x, y: b.y, z: b.z }, k < 0.35 ? 0xffd040 : k < 0.7 ? 0xff7a10 : 0xd0301a, 1, { speed: 0.8, up: 0.6, size: 0.28 + k * 0.55, life: 0.22, grav: -1 });
+        if (k > 0.75 && Math.random() < 0.15) this.dg.burst({ x: b.x, y: b.y, z: b.z }, 0x444444, 1, { speed: 0.3, up: 1, size: 0.7, life: 0.8, grav: -0.5 });
+        continue;
+      }
       if (n >= 120) break;
       q.setFromUnitVectors(Z, v(b.vx, b.vy, b.vz).normalize());
       m4.compose(v(b.x, b.y, b.z), q, one);
@@ -2977,7 +3202,7 @@ export class WorldScene {
       if (!view.camera.parent) this.scene.add(view.camera);
     }
     const fp = view.fp, j = this.w.jets[h.index];
-    const show = !this.w.demo && h.cameraMode === 'first' && h.alive && !h.scope && !h.tower && (!h.inJet || h.inRocket) && !(h.inJet && j && j.scope);
+    const show = !this.w.demo && !h.glide && h.cameraMode === 'first' && h.alive && !h.scope && !h.tower && (!h.inJet || h.inRocket) && !(h.inJet && j && j.scope);
     fp.root.visible = show;
     if (!show) return;
     const [left, right] = fp.arms;
@@ -3044,7 +3269,7 @@ export class WorldScene {
   // jet: a chase camera. The demo (menu background) circles Home Island.
   updateCamera(view, dt) {
     const w = this.w, h = view.hero, j = w.jets[h.index], cam = view.camera;
-    const firstPerson = h.cameraMode === 'first';
+    const firstPerson = h.cameraMode === 'first' && !(h.glide && !h.glideEyes);
     let pos, look, fov = 50, snap = false;
     // First person on foot: your eyes, looking where you've turned (and up / down)
     const eyes = (height) => {
@@ -3089,8 +3314,9 @@ export class WorldScene {
         fov = 78;
         snap = true;
       } else if (firstPerson) {
-        const eye = j.craft === 'car' ? 0.88 : j.craft === 'digger' ? 1.55 : j.craft === 'mech' ? 1.2 : j.craft === 'heli' ? 0.45 : 0.32;
-        pos = v(j.x + f.x * 0.65, j.y + eye + f.y * 0.5, j.z + f.z * 0.65);
+        const eye = j.craft === 'car' ? 0.88 : j.craft === 'digger' ? 1.55 : j.craft === 'mech' ? 1.2 : j.craft === 'heli' ? 0.45 : j.craft === 'dragon' ? 3.0 : 0.32;
+        const sit = j.craft === 'dragon' ? 0.55 : 0.65;   // on the dragon: in the saddle, behind its neck
+        pos = v(j.x + f.x * sit, j.y + eye + f.y * 0.5, j.z + f.z * sit);
         look = v(pos.x + f.x * 36, pos.y + f.y * 36, pos.z + f.z * 36);
         fov = 76;
       } else {
@@ -3102,7 +3328,7 @@ export class WorldScene {
           look = v(j.x + chase.x * 3, j.y + 0.5, j.z + chase.z * 3);
           fov = 62;
         } else {
-        const back = j.craft === 'digger' ? 9 : j.craft === 'mech' ? 12 : 16, lift = j.craft === 'digger' ? 4.5 : j.craft === 'mech' ? 6 : 5;   // closer behind the slow excavator
+        const back = j.craft === 'digger' ? 9 : j.craft === 'mech' ? 12 : j.craft === 'dragon' ? 14 : 16, lift = j.craft === 'digger' ? 4.5 : j.craft === 'mech' ? 6 : 5;   // closer behind the slow excavator
         pos = v(j.x - chase.x * back, j.y - chase.y * back + lift, j.z - chase.z * back);
         look = v(j.x + chase.x * 25, j.y + chase.y * 25 + 1.5, j.z + chase.z * 25);
         fov = j.boosting ? 72 : 62;
@@ -3110,7 +3336,16 @@ export class WorldScene {
         }
       }
     } else {
-      if (firstPerson) eyes(h.alive ? 1.5 : 0.4);
+      if (firstPerson) eyes(h.glide ? 0.5 : h.alive ? 1.5 : 0.4);
+      else if (h.glide) {
+        // Flying on your elytra: close behind and a little above your wings
+        const p = (h.pitch || 0) * 0.75, cp = Math.cos(p), c = Math.cos(h.face) * cp, s = Math.sin(h.face) * cp, y = LAND_Y + h.elev + 0.4;
+        pos = v(h.x - c * 5.5, y - Math.sin(p) * 5.5 + 1.7, h.z - s * 5.5);
+        look = v(h.x + c * 12, y + Math.sin(p) * 12 + 0.8, h.z + s * 12);
+        pos.y = Math.max(pos.y, groundAt(pos.x, pos.z).h + 1);
+        fov = h.glide.boostT > 0 ? 84 : 66 + Math.min(12, h.glide.speed * 0.35);
+        snap = h.glide.t > 0.6;   // (swings round behind you as you take off, then no lag: you're fast)
+      }
       else if (h.lift) {
         // In the deep drill's lift: just behind you in the cage, looking past
         // you at the shaft wall going by (no lag: it moves fast)

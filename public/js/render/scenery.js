@@ -310,6 +310,7 @@ export class Scenery {
   // Waves of white foam rolling up the beach all around the coast, and a soft
   // ripple of foam at the edge of each lake.
   buildFoam() {
+    if (this.ws.skyMap) return;   // the Sky Islands map has no water to foam (render/skyislands.js)
     const mat = new THREE.ShaderMaterial({
       uniforms: { uTime: this.time },
       transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide,

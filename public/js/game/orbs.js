@@ -9,13 +9,13 @@
 // controller (worldui.js openPowers):
 //   lasting powers switch ON and OFF, and stay on as long as you like:
 //     👻 Ghost           walk through walls, trees, houses, stores, even bank vaults
-//     🌀 Teleport        B / K (roll) zaps you ahead instead, right through walls
 //     ⚡ Super Speed     run twice as fast
 //     🫥 Invisible       monsters, soldiers and guards can't see you
 //     🛡️ Shield          nothing can hurt you
 //     💪 Super Strength  your hits do 3x damage and knock enemies flying
 //     🧲 Magnet          pulls in food and ammo from far away
 //   blast powers go off at once, then need a while to charge up again:
+//     🌀 Teleport        pick any spot on the big map and zap there (worldui.js openTeleportMap)
 //     ❄️ Freeze Blast    every enemy near you frozen solid for 10 seconds
 //     💥 Shockwave       a blast that knocks out enemies around you
 //     💚 Mega Heal       full health and a full belly
@@ -31,7 +31,7 @@ import { LEVELS } from './dungeon.js';
 export const POWERS = {
   ghost:     { name: 'Ghost',          icon: '👻', color: 0xa8f0ff, tier: 2, desc: 'Walk through walls, trees and buildings',
     dungeon: 'The Haunted Crypt', layout: 'crypt', mobs: ['zombie', 'skeleton', 'zombie', 'skeleton', 'spider'] },
-  teleport:  { name: 'Teleport',       icon: '🌀', color: 0xc070ff, tier: 2, desc: 'B / K zaps you 14 steps ahead, even through walls',
+  teleport:  { name: 'Teleport',       icon: '🌀', color: 0xc070ff, tier: 2, instant: true, map: true, cd: 8, desc: 'Pick any spot on the map and zap straight there',
     dungeon: 'The Warp Maze', layout: 'maze', mobs: ['spider', 'blastbug', 'skeleton', 'spider'] },
   speed:     { name: 'Super Speed',    icon: '⚡', color: 0xffe040, tier: 1, desc: 'Run twice as fast',
     dungeon: 'The Lightning Run', layout: 'lava', mobs: ['spider', 'spider', 'zombie', 'blastbug'] },
@@ -55,7 +55,7 @@ export const hex = (c) => '#' + c.toString(16).padStart(6, '0');
 export const TIER_NAME = { 1: 'Easy', 2: 'Hard', 3: 'Very hard' };
 
 export const SPEED_MUL = 2, STRENGTH_MUL = 3, STRENGTH_PUSH = 8;
-export const TELEPORT_DIST = 14, TELEPORT_CD = 0.5;
+const TP_LAND_R = 600;                     // picked the sea: you land on the nearest shore within this
 const FREEZE_R = 30, FREEZE_T = 10;
 const SHOCK_R = 12, SHOCK_DMG = 90, SHOCK_PUSH = 16;
 const MAGNET_R = 30, MAGNET_SPEED = 16;
@@ -172,7 +172,7 @@ export class Orbs {
   update(dt) {
     const w = this.w;
     if (w.demo) return;
-    const out = w.heroes.filter((h) => h.alive && !h.inJet && !h.inRocket && !h.under && !h.inBuilding && !h.inBoat);
+    const out = w.heroes.filter((h) => h.alive && !h.inJet && !h.inRocket && !h.under && !h.inBuilding && !h.inBoat && !h.glide);
     for (const h of out) {
       if (!hasPower(h, 'magnet')) continue;
       const pull = (it) => {
@@ -227,6 +227,8 @@ export class Orbs {
     if (!p.instant) return this.toggle(h, kind);
     h.powerCD = h.powerCD || {};
     if (h.powerCD[kind] > 0) { this.w.emit('nope', { why: 'powerCharging', hero: h, power: p, left: Math.ceil(h.powerCD[kind]) }); return false; }
+    // Teleport: open the big map to pick where (it charges up once you go: teleportTo)
+    if (p.map) { this.w.emit('teleportMapOpen', { hero: h }); return true; }
     this.activate(h, kind);
     h.powerCD[kind] = p.cd;
     return true;
@@ -236,7 +238,8 @@ export class Orbs {
   activate(h, kind) {
     const w = this.w, p = POWERS[kind];
     if (p.instant) {
-      if (kind === 'heal') {
+      if (p.map) w.emit('teleportMapOpen', { hero: h });
+      else if (kind === 'heal') {
         h.hp = h.maxHp;
         if (h.hunger != null) h.hunger = 100;
         w.emit('power', { hero: h, kind, power: p, text: `❤️ ${h.maxHp} · 🍗 FULL` });
@@ -262,22 +265,27 @@ export class Orbs {
     return true;
   }
 
-  // Teleport: zap ahead (the way you're facing) to the farthest open spot,
-  // straight through anything in between. False if there's nowhere to go.
-  teleport(h) {
-    const w = this.w;
-    const ghost = hasPower(h, 'ghost');
-    for (let d = TELEPORT_DIST; d >= 3; d -= 0.5) {
-      const x = h.x + Math.cos(h.face) * d, z = h.z + Math.sin(h.face) * d;
-      if (groundAt(x, z).kind !== 'land') continue;
-      if (!ghost && w.blocked(x, z, h.r + 0.05)) continue;
-      const from = { x: h.x, z: h.z };
-      h.x = x; h.z = z;
-      w.emit('powerTeleport', { hero: h, from, to: { x, z } });
-      return true;
+  // Teleport to a spot picked on the map: the nearest open land to it (if
+  // you picked the sea, the nearest shore). False if there's no land near.
+  teleportTo(h, x, z) {
+    const w = this.w, ghost = hasPower(h, 'ghost');
+    if (!h.alive || h.inJet || h.inRocket || h.under || h.inBuilding || h.inBoat || h.tower || h.lift) { w.emit('nope', { why: 'teleport', hero: h }); return false; }
+    const ok = (px, pz) => groundAt(px, pz).kind === 'land' && !insideHome(px, pz) && (ghost || !w.blocked(px, pz, h.r + 0.1));
+    let to = null;
+    for (let r = 0; r <= TP_LAND_R && !to; r += r < 20 ? 1 : 4) {
+      const n = r ? Math.max(8, Math.round(r * 0.8)) : 1;
+      for (let i = 0; i < n; i++) {
+        const a = i / n * Math.PI * 2, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
+        if (ok(px, pz)) { to = { x: px, z: pz }; break; }
+      }
     }
-    w.emit('nope', { why: 'teleport', hero: h });
-    return false;
+    if (!to) { w.emit('nope', { why: 'teleport', hero: h }); return false; }
+    const from = { x: h.x, z: h.z };
+    h.x = to.x; h.z = to.z; h.elev = 0; h.glide = null; h.rollT = 0; h.safeT = Math.max(h.safeT || 0, 1.5);
+    h.powerCD = h.powerCD || {};
+    h.powerCD.teleport = POWERS.teleport.cd;
+    w.emit('powerTeleport', { hero: h, from, to, dist: Math.round(Math.hypot(to.x - from.x, to.z - from.z)) });
+    return true;
   }
 
   // For the save (game/save.js): what you own, and what each player has on

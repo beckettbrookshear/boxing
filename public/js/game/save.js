@@ -19,6 +19,7 @@ export function snapshot(w) {
     v: SAVE_VERSION,
     savedAt: Date.now(),
     players: w.heroes.length,
+    map: w.map,   // which ready-made world (game/maps.js); each one has its own save
     gold: w.gold,
     carrying: w.carrying,
     trophies: { ...w.trophies },
@@ -34,10 +35,12 @@ export function snapshot(w) {
     crafts: [...w.crafts],
     heroes: w.heroes.map((h, i) => {
       const j = w.jets[i];
-      const g = onFoot(h) && groundAt(h.x, h.z);
+      const p = h.glide ? h.glide.from : h;   // in the air on your elytra: back where you took off
+      const g = onFoot(h) && groundAt(p.x, p.z);
       return {
         melee: h.melee, ranged: h.ranged, arrows: h.arrows, maxHp: h.maxHp, hp: h.alive ? h.hp : h.maxHp, hunger: Math.round(h.hunger ?? 100),
-        at: g && g.kind === 'land' && !insideHome(h.x, h.z) ? { x: h.x, z: h.z, face: h.face } : null,
+        elytra: !!h.elytra, fireworks: h.fireworks | 0,   // glider wings (game/elytra.js)
+        at: g && g.kind === 'land' && !insideHome(p.x, p.z) ? { x: p.x, z: p.z, face: h.face } : null,
         // A vehicle sitting on the ground stays where you left it (one in the air goes home)
         jet: j && j.alive && j.landed && !j.roof && !j.under && groundAt(j.x, j.z).kind === 'land' ? { x: j.x, z: j.z, yaw: j.yaw } : null,
       };
@@ -102,6 +105,7 @@ export function restore(w, s) {
     if (MELEE[d.melee]) h.melee = d.melee;
     if (RANGED[d.ranged]) h.ranged = d.ranged;
     h.arrows = Math.max(0, d.arrows | 0);
+    h.elytra = !!d.elytra; h.fireworks = Math.max(0, d.fireworks | 0);
     h.maxHp = Math.max(h.maxHp, d.maxHp | 0);
     if (Number.isFinite(d.hunger)) h.hunger = Math.max(20, Math.min(100, d.hunger));   // never back to a starving game
     h.hp = Math.min(h.maxHp, Math.max(1, d.hp | 0));
