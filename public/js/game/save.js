@@ -18,7 +18,7 @@ export function snapshot(w) {
   return {
     v: SAVE_VERSION,
     savedAt: Date.now(),
-    players: w.heroes.length,
+    players: w.locals.length,   // (friends playing online aren't saved)
     map: w.map,   // which ready-made world (game/maps.js); each one has its own save
     gold: w.gold,
     carrying: w.carrying,
@@ -33,7 +33,7 @@ export function snapshot(w) {
     chests: w.chests.map((c) => (c.open ? 1 : 0)),
     quests: Object.fromEntries(w.quests.map((q) => [q.id, q.status])),
     crafts: [...w.crafts],
-    heroes: w.heroes.map((h, i) => {
+    heroes: w.locals.map((h, i) => {
       const j = w.jets[i];
       const p = h.glide ? h.glide.from : h;   // in the air on your elytra: back where you took off
       const g = onFoot(h) && groundAt(p.x, p.z);
@@ -47,6 +47,7 @@ export function snapshot(w) {
     }),
     war: war ? { zones: war.zones.map((zn) => ({ id: zn.id, secured: zn.secured, tower: zn.tower ? zn.tower.kills : 0, crypt: !!(zn.crypt && zn.crypt.cleared), ring: !!(zn.ring && zn.ring.won) })) } : null,
     ranch: w.ranch ? w.ranch.save() : null,   // your land: what you built, your animals, your bag (game/ranch.js)
+    smith: w.smith ? w.smith.save() : null,   // custom weapons you forged (game/smith.js)
     boats: w.boats ? w.boats.save() : [],
     craters: CRATERS.list.map((c) => (c.fills && c.fills.length ? [c.x, c.z, c.r, c.d, c.fills] : [c.x, c.z, c.r, c.d])),   // craters the Sundial blew (/rebuild fills them)
     heist: w.heist ? w.heist.save() : null,   // what's left in each bank vault (game/heist.js)
@@ -99,6 +100,7 @@ export function restore(w, s) {
     cz.earned = s.citizen.earned | 0;
     cz.bought = s.citizen.bought || {};
   }
+  if (w.smith) w.smith.load(s.smith);   // (before the heroes: they may be holding one)
   w.heroes.forEach((h, i) => {
     const d = (s.heroes || [])[i];
     if (!d) return;

@@ -9,6 +9,7 @@ import { BUILDS, BUILD_IDS, GOODS, underOk, landArea, growPrice, plotPrice, GROW
 import { BOATS } from './game/boats.js';
 import { HUNGRY, WELL_FED, hungerLabel, foodName, FILL } from './game/hunger.js';
 import { allAddons, isOn, setAddon, onCount, rules } from './game/addons.js';
+import { SmithUI } from './smithui.js';
 import { POWERS, POWER_IDS, TIER_NAME, activePowers, hex as orbHex } from './game/orbs.js';
 
 // "340 m north-east" from (x, z) to a spot (the map's up is north: -z)
@@ -143,6 +144,7 @@ export class WorldUI {
       <div class="tpwrap"><canvas width="720" height="720"></canvas><div class="tpwhere"></div></div>
       <div class="tip">🎮 A trade · B done &nbsp; ⌨ ↑↓ choose · Enter trade · Esc done · or click</div></div>`;
     this.tradeMenu = new Menu(this.tradeEl.querySelector('.menu'), [], { onBack: () => this.closeTrade() });
+    this.smith = new SmithUI(this);   // smelting and forging (smithui.js)
     // The teleport map: point with the mouse, click to go (openTeleportMap)
     const tpc = this.tradeEl.querySelector('.tpwrap canvas');
     const toWorld = (e) => {
@@ -157,6 +159,7 @@ export class WorldUI {
     this.pauseMenu = new Menu(this.pauseEl.querySelector('.menu'), [
       { label: 'Resume', action: actions.resume },
       ...(actions.commands ? [{ label: '⌨️ Commands <small>(or press ⌘ Command + Control, or /, in the game)</small>', action: actions.commands }] : []),
+      ...(actions.weapons ? [{ label: '🗡️ My weapons <small>(the ones you forged)</small>', action: actions.weapons }] : []),
       ...(actions.addons ? [{ label: () => `🧩 Add-ons <small>(${onCount()} on)</small>`, action: actions.addons }] : []),
       { label: 'Quit to Menu', action: actions.quit },
     ], { onBack: actions.resume });
@@ -184,17 +187,17 @@ export class WorldUI {
         <div class="stats"></div><div class="zone hidden"></div><div class="quests"></div></div>
       <div class="boss hidden"><div class="name"></div><div class="bar"><div class="fill"></div></div></div>
       <div class="talk hidden"></div>
-      ${world.heroes.map((h, i) => `<div class="player" data-i="${i}">
+      ${world.locals.map((h, i) => `<div class="player" data-i="${i}">
         <div class="pwtint"></div>
         <div class="scope hidden"><div class="dot"></div><div class="tip">🎯 Stick aim · A shoot · B close scope</div></div>
         <div class="warn hidden"></div><div class="buildtip hidden"></div><div class="landtip hidden"></div><div class="heisttip hidden"></div>
-        <div class="card">${world.heroes.length > 1 ? `<div class="who" style="color:${hex(h.color)}">${h.name}</div>` : ''}<div class="bar hp"><div class="fill"></div></div>
+        <div class="card">${world.locals.length > 1 ? `<div class="who" style="color:${hex(h.color)}">${h.name}</div>` : ''}<div class="bar hp"><div class="fill"></div></div>
           <div class="food"><span class="ico">🍗</span><div class="bar fd"><div class="fill"></div></div><span class="txt"></span></div>
           <div class="powers hidden"></div>
           <div class="gear"><span class="melee"></span><span class="ranged"></span><span class="wings hidden"></span></div>
           <div class="fly hidden"></div><div class="state hidden"></div><div class="down hidden"></div></div>
         <div class="prompt hidden"></div></div>`).join('')}
-      <canvas class="map${world.heroes.length > 1 ? ' mid' : ''}" width="240" height="240"></canvas>
+      <canvas class="map${world.locals.length > 1 ? ' mid' : ''}" width="240" height="240"></canvas>
       <div class="help"></div>`;
     this.q = (sel) => this.hud.querySelector(sel);
     this.players = [...this.hud.querySelectorAll('.player')];
@@ -251,7 +254,7 @@ export class WorldUI {
     talk.classList.toggle('hidden', !(this.talkT > 0));
 
     // Each player's card (health and gear on foot, or the jet's readouts) and prompt
-    w.heroes.forEach((h, i) => {
+    w.locals.forEach((h, i) => {
       const el = this.players[i], view = sc.views[i], j = w.jets[i], k = `${i}:`;
       el.style.left = view.rect.x + 'px';
       el.style.width = view.rect.w + 'px';
@@ -339,10 +342,10 @@ export class WorldUI {
       }
     });
     const h = h0;
-    this.set(this.q('.help'), 'help', w.heroes.length > 1
+    this.set(this.q('.help'), 'help', w.locals.length > 1
       ? '🎮 On foot: left stick walk · right stick look · A attack · X shoot · B roll · Y use · LB eat · Aircraft: A guns · X artillery (View: switch) · B scope · RS missile · ⌨ Missile U, or V / Enter on split keyboard'
       : h.tower ? '🎯 Sniper tower: stick aim · A shoot · Y / B climb down · ⌨ WASD · J · I'
-      : h.glide ? '🪽 Elytra: stick / look to steer · down = fast, up = climb · LT / RT firework · View: camera · ⌨ mouse, arrows or WASD · Space firework · C camera · fly down gently to land'
+      : h.glide ? '🪽 Elytra: steer down = fast, up = climb · LT firework · View camera · ⌨ mouse / arrows / WASD · Space firework · C camera · land gently'
       : h.inJet && CRAFT[w.jets[0].craft].digger
         ? `🎮 Excavator: stick drive · A ${w.jets[0].under ? 'dig' : 'dig your mine'} · X ${w.jets[0].under ? 'drive up out of the tunnels' : 'drive down into a tunnel'} · RS warp · LB/RB stop · Y get out · ⌨ WASD · J · L · U warp · Q/E · I`
       : h.inJet && CRAFT[w.jets[0].craft].mech
@@ -451,7 +454,7 @@ export class WorldUI {
     }
     w.heroes.forEach((h, i) => {
       const j = w.jets[i];
-      if (j.alive && !h.inJet) { c.fillStyle = '#ffffff'; c.fillText('✈', X(j.x), Z(j.z)); }
+      if (j.alive && !h.inJet && !h.remote) { c.fillStyle = '#ffffff'; c.fillText('✈', X(j.x), Z(j.z)); }
       // Each player: an arrow pointing where they're heading
       const px = h.inJet ? j.x : h.x, pz = h.inJet ? j.z : h.z;
       const ang = h.inJet ? Math.atan2(Math.cos(j.yaw), Math.sin(j.yaw)) : h.face;
@@ -459,7 +462,7 @@ export class WorldUI {
       c.translate(X(px), Z(pz));
       c.rotate(ang);
       c.scale(f, f);
-      c.fillStyle = w.heroes.length > 1 ? hex(h.color) : '#ff3b2f'; c.strokeStyle = '#fff'; c.lineWidth = 2;
+      c.fillStyle = w.locals.length > 1 || h.remote ? hex(h.color) : '#ff3b2f'; c.strokeStyle = '#fff'; c.lineWidth = 2;
       c.beginPath(); c.moveTo(9, 0); c.lineTo(-6, -6); c.lineTo(-3, 0); c.lineTo(-6, 6); c.closePath(); c.fill(); c.stroke();
       c.restore();
     });
@@ -847,6 +850,7 @@ export class WorldUI {
     if (!this.trading) return;
     if (this.tpMap) { this.tpMap = null; this.tradeEl.classList.remove('mapmode'); }
     this.tradeEl.querySelector('.tip').innerHTML = '🎮 A trade · B done &nbsp; ⌨ ↑↓ choose · Enter trade · Esc done · or click';   // (the tunnel list changes it)
+    if (this.trading.smith) this.smith.closed();
     const { npc } = this.trading;
     this.trading = null;
     if (npc) this.say(npc.name, 'Come back any time!');
@@ -998,7 +1002,7 @@ export class WorldUI {
       case 'starve': if (ok) sound.tone({ freq: 140, endFreq: 100, dur: 0.2, gain: 0.05, type: 'sawtooth' }); break;
       case 'resetSphere': if (ok) { sound.tone({ freq: 300, endFreq: 1400, dur: 0.6, gain: 0.08, type: 'sine' }); sound.noiseBurst({ freq: 900, q: 0.5, dur: 0.8, gain: 0.12, type: 'bandpass' }); } break;
       case 'botZap': {
-        const d = Math.min(...w.heroes.map((h) => Math.hypot(h.x - e.from.x, h.z - e.from.z)));
+        const d = Math.min(...w.locals.map((h) => Math.hypot(h.x - e.from.x, h.z - e.from.z)));
         if (ok && d < 40) sound.tone({ freq: 1400, endFreq: 500, dur: 0.09, gain: 0.035 * (1 - d / 40), type: 'sawtooth' });
         break;
       }
@@ -1011,7 +1015,7 @@ export class WorldUI {
           else if (e.arty === 'rockets') sound.noiseBurst({ freq: 1800, q: 0.6, dur: 0.35, gain: e.bot ? 0.07 : 0.18, type: 'bandpass' });
           else sound.noiseBurst({ freq: e.arty === 'cannon' ? 70 : 140, q: 0.5, dur: e.arty === 'cannon' ? 0.9 : 0.5, gain: e.arty === 'cannon' ? 0.7 : 0.4, type: 'lowpass' });
         }
-        if (e.arty === 'cannon' && !e.more) input.rumble(0.7, 0.5, 200, side === 1 ? 1 : w.heroes.length > 1 ? 0 : null);
+        if (e.arty === 'cannon' && !e.more) input.rumble(0.7, 0.5, 200, side === 1 ? 1 : w.locals.length > 1 ? 0 : null);
         break;
       case 'bigBoom': if (ok) sound.noiseBurst({ freq: 60, q: 0.4, dur: 1.4, gain: 0.8, type: 'lowpass' }); break;
       case 'clusterOpen': if (ok) sound.noiseBurst({ freq: 2400, q: 0.8, dur: 0.15, gain: 0.12, type: 'bandpass' }); break;
@@ -1025,7 +1029,7 @@ export class WorldUI {
         if (e.hit) input.rumble(0.5, 0.4, 150, e.hero.slot);
         break;
       case 'sundialSet':
-        if (e.doom) for (let k = 0; k < (w.heroes.length > 1 ? 2 : 1); k++) ui.popup(`☢️ THE SUNDIAL IS SET · THE WORLD ENDS IN ${Math.round(e.secs)} S · HIDE IN YOUR TUNNELS!`, k, 'counter');
+        if (e.doom) for (let k = 0; k < (w.locals.length > 1 ? 2 : 1); k++) ui.popup(`☢️ THE SUNDIAL IS SET · THE WORLD ENDS IN ${Math.round(e.secs)} S · HIDE IN YOUR TUNNELS!`, k, 'counter');
         else ui.popup(`☀️💣 SUNDIAL BOMB SET · BOOM IN ${Math.round(e.secs)} S · RUN!`, side, 'counter');
         break;
       case 'doom':
@@ -1033,27 +1037,27 @@ export class WorldUI {
           sound.noiseBurst({ freq: 60, q: 0.3, dur: 4, gain: 1, type: 'lowpass' });
           sound.tone({ freq: 55, endFreq: 25, dur: 4, gain: 0.5, type: 'sawtooth' });
         }
-        for (let k = 0; k < w.heroes.length; k++) input.rumble(1, 1, 2500, w.heroes.length > 1 ? k : null);
+        for (let k = 0; k < w.locals.length; k++) input.rumble(1, 1, 2500, w.locals.length > 1 ? k : null);
         ui.flash('☢️ THE SUNDIAL', 'The world is ending...', 3500, 'fight');
         break;
       case 'doomOver': ui.flash('🌍 THE WORLD SURVIVED', 'Only just. The sky will clear soon.', 3000, 'fight'); break;
       case 'sundialTick':
         if (ok) {
-          const d = Math.min(...w.heroes.map((h) => Math.hypot(h.x - e.at.x, h.z - e.at.z)));
+          const d = Math.min(...w.locals.map((h) => Math.hypot(h.x - e.at.x, h.z - e.at.z)));
           if (e.doom) sound.tone({ freq: 440, endFreq: 880, dur: 0.45, gain: 0.12, type: 'sawtooth' });   // the air-raid siren, heard everywhere
           else if (d < 60) sound.tone({ freq: e.left < 3 ? 1400 : 950, endFreq: e.left < 3 ? 1300 : 900, dur: 0.05, gain: 0.12 * (1 - d / 60), type: 'square' });
         }
         break;
       case 'warBoom':
         if (ok) {
-          const d = Math.min(...w.heroes.map((h) => Math.hypot(h.x - e.at.x, h.z - e.at.z)));
+          const d = Math.min(...w.locals.map((h) => Math.hypot(h.x - e.at.x, h.z - e.at.z)));
           if (d < 120) sound.noiseBurst({ freq: 110, q: 0.4, dur: e.bomb ? 0.9 : 0.6, gain: (e.bomb ? 0.8 : 0.5) * Math.max(0.15, 1 - d / 120), type: 'lowpass' });
         }
-        if (e.bomb) input.rumble(0.5, 0.4, 150, side === 1 ? 1 : w.heroes.length > 1 ? 0 : null);
+        if (e.bomb) input.rumble(0.5, 0.4, 150, side === 1 ? 1 : w.locals.length > 1 ? 0 : null);
         break;
       case 'warShot':
         if (ok && Math.random() < 0.35) {
-          const d = Math.min(...w.heroes.map((h) => Math.hypot(h.x - e.at.x, h.z - e.at.z)));
+          const d = Math.min(...w.locals.map((h) => Math.hypot(h.x - e.at.x, h.z - e.at.z)));
           if (d < 80) sound.noiseBurst({ freq: e.red ? 1300 : 1000, q: 0.8, dur: 0.04, gain: 0.08 * (1 - d / 80) });
         }
         break;
@@ -1072,7 +1076,7 @@ export class WorldUI {
         setTimeout(() => ui.flash('🟦 EVERY WAR ZONE SECURED! 🟦', 'The countryside is safe!', 3500, 'fight'), 2800);
         break;
       case 'chest': {
-        if (e.gear === 'elytra') { ui.flash('🪽 YOU FOUND AN ELYTRA!', `Glider wings! Press ${this.wingKey(e.hero)} to take off, then look where you want to fly`, 4200, 'fight'); if (ok) { sound.bell(1); sound.powerUp(); } break; }
+        if (e.gear === 'elytra') { ui.flash('🪽 ELYTRA!', `${this.wingKey(e.hero)} to take off · look where you want to fly`, 4200, 'fight'); if (ok) { sound.bell(1); sound.powerUp(); } break; }
         const g = GEAR[e.gear];
         ui.popup(!e.gear ? `🪙 +${e.gold} GOLD! TREASURE!` : e.gear === 'arrows' ? '+20 ARROWS!' : `${g.icon} ${g.name.toUpperCase()}!`, side);
         if (ok) sound.powerReady();

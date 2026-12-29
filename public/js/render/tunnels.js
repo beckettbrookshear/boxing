@@ -500,6 +500,7 @@ export class TunnelArt {
     this.w.heroes.forEach((h, i) => {
       const j = this.w.jets[i], car = h.inJet && j && j.alive && j.under;
       const l = this.near[i];
+      if (!l) return;   // (a friend playing online: no light of their own)
       l.intensity = h.under || car ? 9 : 0;
       if (l.intensity) l.position.set(car ? j.x : h.x, FLOOR_Y + TUNNEL_H - 0.6, car ? j.z : h.z);
     });

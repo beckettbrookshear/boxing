@@ -61,6 +61,10 @@ export const GOODS = {
   steel:     { name: 'Steel Beams', one: 'Steel Beam', icon: '🔩', price: 30, metal: true },
   goldbar:   { name: 'Gold Bars', one: 'Gold Bar', icon: '🥇', price: 65, metal: true },
   wire:      { name: 'Copper Wire', one: 'Copper Wire', icon: '➰', price: 16, metal: true },
+  // Bars you smelt yourself at the Smithy (game/smith.js)
+  copperbar: { name: 'Copper Bars', one: 'Copper Bar', icon: '🟧', price: 12, metal: true },
+  ironbar:   { name: 'Iron Bars', one: 'Iron Bar', icon: '⬜', price: 11, metal: true },
+  silverbar: { name: 'Silver Bars', one: 'Silver Bar', icon: '⚪', price: 24, metal: true },
   // Groceries (the grocery stores in town: game/heist.js)
   apple:      { name: 'Apples', one: 'Apple', icon: '🍎', price: 3, food: true, shop: true },
   banana:     { name: 'Bananas', one: 'Banana', icon: '🍌', price: 3, food: true, shop: true },

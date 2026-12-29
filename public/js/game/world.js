@@ -28,6 +28,7 @@ import { Heist } from './heist.js';
 import { updateHunger, regenMul, feed, PICKUP_FILL, SLEEP_COST, HUNGER_MAX } from './hunger.js';
 import { takeOff, startGlide, updateGlide, CHEST_FIREWORKS } from './elytra.js';
 import { rules, applyAddons } from './addons.js';
+import { Smithy } from './smith.js';
 import { Orbs, updatePowers, hasPower, POWERS, TIER_NAME, SPEED_MUL, STRENGTH_MUL, STRENGTH_PUSH } from './orbs.js';
 import { MOBS as DUNGEON_MOBS, MELEE as DUNGEON_MELEE, RANGED as DUNGEON_RANGED } from './dungeon.js';
 import { mapOf } from './maps.js';
@@ -739,15 +740,7 @@ export class World {
     this.heroes = [];
     this.jets = [];
     for (let i = 0; i < n; i++) {
-      this.heroes.push({
-        id: this.nextId++, kind: 'hero', slot: n > 1 ? i : null, index: i, name: n > 1 ? `P${i + 1}` : 'YOU', color: [0x2f7de0, 0x30b050][i],
-        x: SPAWN.x + i * 2, z: SPAWN.z + i, y: LAND_Y, r: HERO_R, face: -Math.PI / 2,
-        hp: HERO_HP, maxHp: HERO_HP, alive: true, deadT: 0,
-        melee: 'fists', ranged: 'sniper', arrows: 0,
-        attackCD: 0, swingT: 0, combo: 0, shootCD: 0, shootT: 0,
-        rollT: 0, rollCD: 0, rollDir: 0, hurtT: 0, safeT: 0, calmT: 99, hunger: HUNGER_MAX,
-        moving: false, walk: 0, kills: 0, dmgDealt: 0, inJet: false, inRocket: false, cameraMode: 'first', pitch: 0, aim: 0, rocketDeck: 0, rocketX: 0, rocketZ: 0, use: null,
-      });
+      this.heroes.push(this.newHero(i, n));
       this.jets.push(this.newJet(i));
     }
     // "The current player": per-player code runs with these pointing at that
@@ -755,6 +748,7 @@ export class World {
     this.hero = this.heroes[0];
     this.jet = this.jets[0];
     this.garage = this.findGarage();
+    this.smith = new Smithy(this);   // smelt ore and forge custom weapons (game/smith.js)
     this.orbs = new Orbs(this);   // powers, won in the power dungeons (game/orbs.js)
   }
 
@@ -793,7 +787,50 @@ export class World {
   }
 
   on(fn) { this.listeners.push(fn); }
-  emit(type, data = {}) { const e = { type, ...data }; for (const fn of this.listeners) fn(e, this); }
+  // e.actor: the player whose turn it was when this happened (online play
+  // sends a friend's events to their own screen: net.js)
+  emit(type, data = {}) { const e = { type, ...data }; if (this.acting && !e.actor) e.actor = this.acting; for (const fn of this.listeners) fn(e, this); }
+
+  // A new player: by the home, with fists and a sniper rifle. n: how many on this screen.
+  newHero(i, n) {
+    return {
+      id: this.nextId++, kind: 'hero', slot: n > 1 ? i : null, index: i, name: n > 1 ? `P${i + 1}` : 'YOU', color: [0x2f7de0, 0x30b050][i],
+      x: SPAWN.x + i * 2, z: SPAWN.z + i, y: LAND_Y, r: HERO_R, face: -Math.PI / 2,
+      hp: HERO_HP, maxHp: HERO_HP, alive: true, deadT: 0,
+      melee: 'fists', ranged: 'sniper', arrows: 0,
+      attackCD: 0, swingT: 0, combo: 0, shootCD: 0, shootT: 0,
+      rollT: 0, rollCD: 0, rollDir: 0, hurtT: 0, safeT: 0, calmT: 99, hunger: HUNGER_MAX,
+      moving: false, walk: 0, kills: 0, dmgDealt: 0, inJet: false, inRocket: false, cameraMode: 'first', pitch: 0, aim: 0, rocketDeck: 0, rocketX: 0, rocketZ: 0, use: null,
+    };
+  }
+
+  // ---------------------------------------------------------------- online play (net.js)
+  // The players on this screen. Friends playing online (h.remote) come after them.
+  get locals() { return this.heroes.filter((h) => !h.remote); }
+  // A friend joins over the network: a new hero by the home, with their own vehicle.
+  // Their controls come from the network (h.netIn, set by net.js).
+  addRemoteHero(nid, name, color) {
+    const i = this.heroes.length;
+    const h = Object.assign(this.newHero(i, 1), {
+      slot: null, name, color, remote: true, nid, netIn: {}, safeT: 3,
+      x: SPAWN.x + (i % 4) * 1.6 - 2, z: SPAWN.z + 1 + Math.floor(i / 4),
+    });
+    this.heroes.push(h);
+    this.crafts[i] = 'jet';
+    this.jets.push(this.newJet(i));
+    return h;
+  }
+  // A friend left: take their hero and vehicle out (everyone after them moves up one)
+  removeRemoteHero(h) {
+    const i = this.heroes.indexOf(h);
+    if (i < 0 || !h.remote) return;
+    this.heroes.splice(i, 1);
+    this.jets.splice(i, 1);
+    this.crafts.splice(i, 1);
+    this.heroes.forEach((x, k) => { x.index = k; this.jets[k].index = k; });
+    this.hero = this.heroes[0];
+    this.jet = this.jets[0];
+  }
 
   // ---------------------------------------------------------------- setup
   // Each player's jet parks on Home Island's runway (P2's a little further along).
@@ -1055,8 +1092,10 @@ export class World {
     if (!this.demo) applyAddons(this);   // add-ons that are on (game/addons.js)
     // Each player in turn, with this.hero / this.jet pointing at theirs
     this.heroes.forEach((hero, i) => {
+      if (hero.away) { hero.safeT = Math.max(hero.safeT, 0.5); return; }   // online: the host is off in a mini-game
       this.hero = hero;
       this.jet = this.jets[i];
+      this.acting = hero;
       const s = this.demo ? {} : this.controls(hero);
       if (!this.demo) updateHunger(this, hero, s, dt);   // the food meter (game/hunger.js)
       if (!this.demo) updatePowers(this, hero, dt);       // power-orb timers (game/orbs.js)
@@ -1072,6 +1111,7 @@ export class World {
         this.jet.deadT += dt;
         if (this.jet.deadT > RESPAWN_TIME) { this.jets[i] = this.jet = this.newJet(i); this.emit('jetBack', { hero }); }
       }
+      this.acting = null;
     });
     this.hero = this.heroes[0];
     this.jet = this.jets[0];
@@ -1095,6 +1135,7 @@ export class World {
     if (this.war) this.war.update(dt);
     this.ranch.update(dt);
     this.mines.update(dt);
+    if (!this.demo) this.smith.update(dt);
   }
 
   // First person: the right stick, arrow keys or mouse turn you and tilt your
@@ -1139,6 +1180,8 @@ export class World {
   }
 
   controls(h) {
+    if (h.remote) return h.netIn || {};   // a friend playing online (net.js)
+    if (h.idle) return {};               // online host in a menu: the world keeps going without you
     if (!this.input) return {};
     return h.slot == null ? this.input.state : this.input.players[h.slot] || {};
   }
@@ -1256,6 +1299,8 @@ export class World {
     if (this.citizen) this.citizen.use(h);
     const boat = this.boats.useNear(h);
     if (boat) h.use = boat;
+    const smithUse = this.smith.useNear(h);
+    if (smithUse) h.use = smithUse;
     // The deep drill's lift: down the shaft it bored
     const rig = this.ranch.things.find((t) => RANCH_BUILDS[t.type].deep && !t.under && (t.depth || 0) > 4 && Math.max(Math.abs(h.x - t.x), Math.abs(h.z - t.z)) < t.w / 2 + 1.4);
     if (rig) h.use = { kind: 'lift', rig, x: rig.x, z: rig.z, label: `🛗 Ride the lift down the shaft (${Math.round(rig.depth)} m deep)` };
@@ -1282,6 +1327,7 @@ export class World {
       else if (h.use.kind === 'heist') this.heist.act(h, h.use);
       else if (h.use.kind === 'campDungeon') this.emit('mission', { kind: 'dungeon', level: h.use.level, camp: h.use.camp });
       else if (h.use.kind === 'powerDungeon') this.emit('mission', { kind: 'dungeon', level: h.use.vault.level, power: h.use.vault.kind });
+      else if (h.use.kind === 'smith') this.emit('smithOpen', { hero: h });
       else if (h.use.kind === 'tower') this.climbUp(h, h.use.tower);
       else if (h.use.kind === 'lift') this.rideLift(h, h.use.rig);
       else if (h.use.kind === 'talk') this.talk(h.use.npc);
@@ -1350,6 +1396,7 @@ export class World {
       if (d > w.reach) continue;
       if (w.arc < Math.PI * 2 && Math.abs(wrap(Math.atan2(dz, dx) - h.aim)) > w.arc / 2 + 0.2) continue;
       this.hurtMob(m, dmg, h, w.push * (big ? 1.5 : 1) * (strong ? STRENGTH_MUL : 1) + (strong ? STRENGTH_PUSH : 0));
+      this.smith.onHit(h, m, dmg);   // a custom weapon's magic
       hit++;
     }
     hit += this.mines.swing(h, w.reach, big, h.fistMode ? 'fists' : h.melee);   // ore rocks (game/mine.js)
@@ -2531,7 +2578,7 @@ export class World {
     // Back from a dungeon with everything you had down there: the weapons you
     // ended up holding, your ammo, and the gems you found (as gold).
     if (info.loadout) {
-      this.heroes.forEach((h, i) => {
+      this.locals.forEach((h, i) => {
         const l = info.loadout[i];
         if (!l) return;
         if (MELEE[l.melee]) h.melee = l.melee;
@@ -2543,7 +2590,7 @@ export class World {
     // Back from a power dungeon: out by its gate, with the power if you won it
     if (info.power) {
       const v = this.orbs.vaultOf(info.power) || { x: SPAWN.x, z: SPAWN.z };
-      this.heroes.forEach((h, i) => { h.x = v.x + i * 1.5; h.z = v.z + 2.5; h.face = Math.PI / 2; h.alive = true; h.hp = h.maxHp; h.safeT = 3; h.inJet = false; });
+      this.locals.forEach((h, i) => { h.x = v.x + i * 1.5; h.z = v.z + 2.5; h.face = Math.PI / 2; h.alive = true; h.hp = h.maxHp; h.safeT = 3; h.inJet = false; });
       if (won) this.orbs.unlock(info.power, this.heroes[0]);
       else this.emit('missionLost', { kind, power: info.power });
       return;
@@ -2551,13 +2598,13 @@ export class World {
     // Back from the dungeon under a camp: bring out its object and the army is beaten
     if (info.camp) {
       const d = campDoor(info.camp);
-      this.heroes.forEach((h, i) => { h.x = d.x + i * 1.5; h.z = d.z + 2; h.face = Math.PI / 2; h.alive = true; h.hp = h.maxHp; h.safeT = 3; h.inJet = false; });
+      this.locals.forEach((h, i) => { h.x = d.x + i * 1.5; h.z = d.z + 2; h.face = Math.PI / 2; h.alive = true; h.hp = h.maxHp; h.safeT = 3; h.inJet = false; });
       if (won) this.liberateCamp(info.camp, info.relic);
       else this.emit('missionLost', { kind, camp: info.camp });
       return;
     }
     const l = LANDMARKS.find((x) => x.kind === kind);
-    this.heroes.forEach((h, i) => {
+    this.locals.forEach((h, i) => {
       if (l) { h.x = l.door.x + i * 1.5; h.z = l.door.z + 1; h.face = Math.PI / 2; }
       h.alive = true; h.hp = h.maxHp; h.safeT = 2; h.inJet = false;
     });

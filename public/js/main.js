@@ -28,6 +28,10 @@ import { loadSave, writeSave } from './savestore.js';
 import { ArmyGame, GUNS, GUN_IDS } from './game/army.js';
 import { ArmyScene } from './render/army.js';
 import { ArmyUI } from './armyui.js';
+import { BedsGame } from './game/beds.js';
+import { BedsScene } from './render/beds.js';
+import { BedsUI } from './bedsui.js';
+import { NetHost, NetClient, HOST_ONLY, FX, whoseEvent } from './net.js';
 
 // Four games in one: Boxing (the fighting game), Airplanes (a dogfight),
 // Dungeon (a dungeon crawl, 1 player or 2 players together) and Army
@@ -96,6 +100,7 @@ if (!['crew', 'boss'].includes(settings.foes)) settings.foes = 'crew';
 if (![1, 2].includes(settings.dgPlayers)) settings.dgPlayers = 1;
 // Mega Mix: 1 player, or 2 players together (split screen).
 if (![1, 2].includes(settings.worldPlayers)) settings.worldPlayers = 1;
+if (typeof settings.netName !== 'string' || !settings.netName.trim()) settings.netName = 'Player';   // your name in online games (net.js)
 // Mega Mix: what each player starts with ('jet' or 'quad').
 for (const k of ['worldCraft', 'worldCraft2']) if (!WORLD_CRAFTS.includes(settings[k])) settings[k] = 'jet';
 settings.worldMap = mapOf(settings.worldMap);   // which ready-made Mega Mix world (game/maps.js)
@@ -103,6 +108,8 @@ settings.worldMap = mapOf(settings.worldMap);   // which ready-made Mega Mix wor
 if (!GUNS[settings.armyGun]) settings.armyGun = 'classic';
 // Army: 1 sniper, or 2 snipers playing together (split screen).
 if (![1, 2].includes(settings.armyPlayers)) settings.armyPlayers = 1;
+// Sky Beds: 1 player, or 2 players together on the blue team (split screen).
+if (![1, 2].includes(settings.bedsPlayers)) settings.bedsPlayers = 1;
 const saveSettings = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 // Mega Mix add-ons (game/addons.js): which are on, and your own ones
 loadAddons(settings.addons, (a) => { settings.addons = a; saveSettings(); });
@@ -133,7 +140,7 @@ if (!RENDERERS[settings.graphics] || (settings.graphicsRev || 0) < 2) {
 // world / wscene: the Mega Mix world. mission: while a Mega Mix landmark's game
 // is being played, which one ('boxing' / 'air' / 'dungeon' / 'army'); its end
 // goes back to the world instead of that game's menus.
-const app = { screen: 'title', menu: 'pick', match: null, mode: '1vCPU', cams: { 1: 'fight', 2: 'side' }, resultT: 0, air: null, sky: null, dungeon: null, dscene: null, army: null, ascene: null, world: null, wscene: null, mission: null };
+const app = { screen: 'title', menu: 'pick', match: null, mode: '1vCPU', cams: { 1: 'fight', 2: 'side' }, resultT: 0, air: null, sky: null, dungeon: null, dscene: null, army: null, ascene: null, beds: null, bscene: null, world: null, wscene: null, mission: null };
 Object.defineProperty(app, 'camMode', {
   get() { return this.cams[app.mode === '1vCPU' ? 1 : 2]; },
   set(v) { this.cams[app.mode === '1vCPU' ? 1 : 2] = v; },
@@ -184,6 +191,11 @@ function createRenderer() {
     if (app.ascene) app.ascene.dispose();
     app.ascene = new ArmyScene(renderer, app.army);
     if (!app.army.demo) armyUI.start(app.army, app.ascene);
+  }
+  if (app.beds) {
+    if (app.bscene) app.bscene.dispose();
+    app.bscene = new BedsScene(renderer, app.beds);
+    if (!app.beds.demo) bedsUI.start(app.beds, app.bscene);
   }
   if (app.world && app.wscene) {
     app.wscene.dispose();
@@ -448,6 +460,7 @@ function startAir() {
   sound.unlock();
   ui.clearBanner();
   setArmy(null);
+  setBeds(null);
   app.mode = app.mission ? missionMode() : settings.mode;
   const { names, pilots } = airPilots();
   app.airNames = names;
@@ -486,6 +499,7 @@ function startDungeon() {
   ui.clearBanner();
   setAir(null);
   setArmy(null);
+  setBeds(null);
   app.match = null;
   const players = app.mission ? app.world.heroes.length : settings.dgPlayers;
   app.mode = players === 2 ? '1v1' : '1vCPU'; // who plays on what (input slots)
@@ -551,20 +565,61 @@ function armyDemo() {
   setArmy(new ArmyGame({ demo: true, gun: settings.armyGun }));
 }
 
+// ================================================================== SKY BEDS
+// Four teams on floating islands, a bed each (game/beds.js).
+const bedsUI = new BedsUI({
+  ui, sound, input,
+  actions: {
+    pause: () => { if (app.screen === 'beds') goto('bedsPause'); },
+    resume: () => goto('beds'), retry: () => startBeds(), quit: () => toMenu('beds'),
+    closeShop: () => goto('beds'),
+  },
+});
+function setBeds(game) {
+  if (app.bscene) app.bscene.dispose();
+  app.beds = game;
+  app.bscene = game ? new BedsScene(renderer, game) : null;
+}
+
+function startBeds() {
+  sound.unlock();
+  ui.clearBanner();
+  setAir(null);
+  setDungeon(null);
+  setArmy(null);
+  if (app.world && !app.world.demo) setWorld(null);
+  app.match = null;
+  const players = settings.bedsPlayers;
+  app.mode = players === 2 ? '1v1' : '1vCPU';   // who plays on what (input slots)
+  const game = new BedsGame({ input, players });
+  game.on((e, g) => {
+    bedsUI.onEvent(e, g);
+    if (e.type === 'shopOpen' && app.screen === 'beds') { bedsUI.openShop(e.person); goto('bedsShop'); }
+  });
+  setBeds(game);
+  bedsUI.start(game, app.bscene);
+  app.resultT = 3;
+  goto('beds');
+  ui.flash('🛏️ SKY BEDS', players === 2 ? 'Protect your bed together and break the others!' : 'Protect your bed and break the others!', 2400, 'fight');
+}
+
+// Background for the Sky Beds menu: four CPU teams battling
+function bedsDemo() { setBeds(new BedsGame({ demo: true })); }
+
 // ================================================================== MEGA MIX
 // One big world of islands. Its four landmarks start the real games above as
 // missions; when a mission ends you're back in the world (with a trophy if you won).
 // Cheat commands in Mega Mix (worldcmd.js): / or Enter opens the box
 const commands = new Commands({ getWorld: () => app.world });
 window.addEventListener('keydown', (e) => {
-  if (app.screen !== 'world' || !app.world || app.world.demo || commands.isOpen || e.repeat) return;
+  if (app.screen !== 'world' || !app.world || app.world.demo || commands.isOpen || e.repeat || (app.net && app.net.isClient)) return;
   if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
   const cmdCtrl = e.metaKey && e.ctrlKey;   // Command + Control (Mac), pressed together in either order
   if (cmdCtrl || e.key === '/' || (e.key === 'Enter' && settings.worldPlayers !== 2)) { e.preventDefault(); commands.open('/'); }
 });
 const worldUI = new WorldUI({
   ui, sound, input,
-  actions: { resume: () => goto('world'), commands: () => { goto('world'); commands.open(); }, addons: () => { worldUI.openAddons(); goto('worldTrade'); }, closeTrade: () => { if (app.screen === 'worldTrade') goto('world'); }, quit: () => { setWorld(null); toMenu('world'); } },
+  actions: { resume: () => goto('world'), commands: () => { goto('world'); commands.open(); }, addons: () => { worldUI.openAddons(); goto('worldTrade'); }, weapons: () => { worldUI.smith.open(app.world.locals[0], 'rack'); goto('worldTrade'); }, closeTrade: () => { if (app.screen === 'worldTrade') goto('world'); }, quit: () => { setWorld(null); toMenu('world'); } },
 });
 
 // A mission from a 2-player Mega Mix starts that game with both players on
@@ -577,6 +632,7 @@ function setWorldScene(on) {
 }
 function setWorld(world) {
   if (app.world && app.world !== world) saveWorld();   // quitting (or replacing) a game saves it
+  if (app.net && app.net.w !== world) stopNet();       // ...and ends an online game
   app.world = world;
   setWorldScene(!!world);
 }
@@ -587,7 +643,7 @@ function setWorld(world) {
 // you quit or close the window. "Continue Adventure" picks it back up. Each
 // map (game/maps.js) has its own save.
 const SAVE_EVERY = 15;
-const SAVE_SOON = new Set(['chest', 'questStart', 'questDone', 'liberated', 'trophy', 'warWon', 'zoneSecured', 'swapCraft', 'landed', 'getOut', 'trade', 'boatOut', 'build', 'powerUnlocked']);
+const SAVE_SOON = new Set(['chest', 'questStart', 'questDone', 'liberated', 'trophy', 'warWon', 'zoneSecured', 'swapCraft', 'landed', 'getOut', 'trade', 'boatOut', 'build', 'powerUnlocked', 'smelted', 'forged']);
 const worldSaves = {};   // map id -> its saved game
 const mapSave = () => worldSaves[settings.worldMap] || null;   // the save for the map picked on the menu
 for (const id of MAP_IDS) loadSave(saveSlotFor(id)).then((s) => { worldSaves[id] = s; if (app.screen === 'title' && app.menu === 'world') syncTitleItems(); });
@@ -642,9 +698,11 @@ function startWorld(opts = {}) {
   setAir(null);
   setDungeon(null);
   setArmy(null);
+  setBeds(null);
   app.match = null;
-  app.mode = settings.worldPlayers === 2 ? '1v1' : '1vCPU';   // who plays on what (input slots)
-  const world = new World({ input, players: settings.worldPlayers, crafts: [settings.worldCraft, settings.worldCraft2], map: settings.worldMap });
+  const players = opts.host ? 1 : settings.worldPlayers;   // (online: one player on this screen, friends on theirs)
+  app.mode = players === 2 ? '1v1' : '1vCPU';   // who plays on what (input slots)
+  const world = new World({ input, players, crafts: [settings.worldCraft, settings.worldCraft2], map: settings.worldMap });
   world.war = new WarZones(world);   // the battles all over the countryside
   world.citizen = new Citizen(world);   // peacetime once the war is won: businesses and jobs
   // Continue a saved game, or start over (the old save is kept as a backup)
@@ -662,9 +720,13 @@ function startWorld(opts = {}) {
   app.saveT = 2;
   world.on((e, w) => {
     if (SAVE_SOON.has(e.type)) app.saveT = Math.min(app.saveT, 1);
+    // Online: a friend's doings show on their screen, not here (net.js), and
+    // nothing pops up over a mini-game you're playing meanwhile
+    if (app.net && app.net.isHost && ((whoseEvent(e) || {}).remote || app.mission)) return;
     worldUI.onEvent(e, w);
     if (e.type === 'mission') startMission(e.kind, e);
     if (e.type === 'tradeOpen' && app.screen === 'world') { worldUI.openTrade(e.npc, e.hero); goto('worldTrade'); }
+    if (e.type === 'smithOpen' && app.screen === 'world') { worldUI.smith.open(e.hero); goto('worldTrade'); }
     if (e.type === 'buildOpen' && app.screen === 'world') { worldUI.openBuild(e.hero); goto('worldTrade'); }
     if (e.type === 'warpOpen' && app.screen === 'world') { worldUI.openWarp(e.hero, e.from); goto('worldTrade'); }
     if (e.type === 'powersOpen' && app.screen === 'world') { worldUI.openPowers(e.hero); goto('worldTrade'); }
@@ -672,9 +734,11 @@ function startWorld(opts = {}) {
     if (e.type === 'teleportMapOpen' && (app.screen === 'world' || app.screen === 'worldTrade')) { worldUI.openTeleportMap(e.hero); if (app.screen === 'world') goto('worldTrade'); }
   });
   setWorld(world);
+  if (opts.host) startHosting(world);
   worldUI.start(world, app.wscene);
   if (opts.skipWar) devSkipWar();
   goto('world');
+  if (opts.host) return;   // (startHosting says how friends join)
   if (world.testMode) ui.flash('🧪 TEST MODE', 'Infinite everything · this game won\'t be saved', 2600, 'fight');
   else if (opts.save) ui.flash('🌍 WELCOME BACK', describe(opts.save), 2600, 'fight');
   else if (world.map !== 'classic') ui.flash(`${MAPS[world.map].icon} ${MAPS[world.map].name.toUpperCase()}`, 'Win the 4 trophies: 🥊 ✈️ ⚔️ 🎯', 2600, 'fight');
@@ -689,6 +753,118 @@ function pickMap(dir) {
   saveSettings();
   syncTitleItems();
   if (app.screen === 'title' && app.menu === 'world') worldDemo();
+}
+
+// ------------------------------------------------------------------ online (net.js)
+// Host: this computer runs the game and friends join it from their browsers,
+// over Tailscale (a private network for you and your friends) or the home Wi-Fi.
+// Join: this screen shows a friend's game and sends them your controls.
+const netBadge = document.createElement('div');
+netBadge.id = 'net-badge';
+netBadge.className = 'hidden';
+netBadge.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);top:8px;z-index:30;padding:4px 12px;border-radius:12px;background:rgba(10,20,40,0.72);color:#fff;font:600 13px system-ui,sans-serif;pointer-events:none;text-align:center;max-width:90vw';
+document.body.appendChild(netBadge);
+let netBadgeText = '';
+function showNetBadge(text) {
+  if (text === netBadgeText) return;
+  netBadgeText = text;
+  netBadge.innerHTML = text;
+  netBadge.classList.toggle('hidden', !text);
+}
+
+// Where friends open the game: this computer's Tailscale (or home network) address
+function joinLink(info) {
+  const ip = info.tailscale || info.lan;
+  return ip ? `http://${ip}:${info.port}/${info.key ? `?key=${encodeURIComponent(info.key)}` : ''}` : '';
+}
+
+function startHosting(world) {
+  world.heroes[0].name = settings.netName;
+  app.net = new NetHost(world, {
+    onChange: (c = {}) => {
+      if (c.joined) { ui.popup(`🌐 ${c.joined.name.toUpperCase()} JOINED THE GAME!`, 0); sound.bell(1); }
+      if (c.left) ui.popup(`🌐 ${c.left.name.toUpperCase()} LEFT`, 0, 'counter');
+    },
+  });
+  app.netInfo = null;
+  fetch('api/netinfo', { cache: 'no-store' }).then((r) => r.json()).then((info) => {
+    app.netInfo = info;
+    const link = joinLink(info);
+    ui.flash('🌐 ONLINE GAME', link ? `Friends open ${link} and pick 🌍 Mega Mix → 🌐 Join` : 'Friends open this game\'s address and pick 🌍 Mega Mix → 🌐 Join', 6000, 'fight');
+  }).catch(() => ui.flash('🌐 ONLINE GAME', 'Friends pick 🌍 Mega Mix → 🌐 Join', 4000, 'fight'));
+}
+
+function stopNet() {
+  const net = app.net;
+  app.net = null;
+  if (net) net.close();
+  showNetBadge('');
+}
+
+function joinGame() {
+  sound.unlock();
+  stopNet();
+  ui.flash('🌐 JOINING...', 'Looking for your friend\'s game', 2500);
+  const net = new NetClient(settings.netName, {
+    makeWorld: (map) => new World({ players: 1, map }),
+    onWelcome: (w) => {
+      if (app.net !== net) return;
+      ui.clearBanner();
+      setAir(null); setDungeon(null); setArmy(null); setBeds(null);
+      app.match = null;
+      app.mode = '1vCPU';
+      setWorld(w);
+      worldUI.start(w, app.wscene);
+      goto('world');
+      ui.flash('🌐 YOU\'RE IN!', `${net.name}, in ${net.hostName || 'your friend'}'s world`, 2600, 'fight');
+    },
+    onEvent: (e, mine) => {
+      const w = app.world;
+      if (app.net !== net || !w || w !== net.w) return;
+      try {
+        if (mine && HOST_ONLY.has(e.type)) { ui.popup('🔒 ONLY THE HOST CAN DO THAT IN AN ONLINE GAME (FOR NOW)', 0, 'counter'); return; }
+        const who = whoseEvent(e);
+        if (mine || !who) worldUI.onEvent(e, w);
+        if (app.wscene && (mine || !who || FX.has(e.type))) app.wscene.effect(e);
+      } catch (err) { console.warn('online event', e.type, err); }
+    },
+    onStatus: (st) => {
+      if (app.net !== net) return;
+      const playing = !!net.w && app.world === net.w;
+      if (st === 'nohost') ui.flash('🌐 NO GAME TO JOIN', 'Ask your friend to pick 🌐 Host an online game first (on their computer)', 4000);
+      else if (st === 'hostgone') ui.flash('🌐 GAME OVER', `${net.hostName || 'Your friend'} stopped hosting`, 3500);
+      else if (st === 'closed') ui.flash('🌐 DISCONNECTED', 'Lost the connection to your friend\'s game', 3500);
+      else return;
+      stopNet();
+      if (playing) { setWorld(null); toMenu('world'); }
+    },
+  });
+  app.net = net;
+}
+
+// Each frame: hosting keeps the world going for your friends even while you're
+// in a menu or a mini-game; joining sends your controls and moves everyone.
+function netFrame(s, dt) {
+  const net = app.net;
+  if (!net) return;
+  if (net.isHost) {
+    const w = net.w, me = w.heroes[0], inWorld = app.screen === 'world';
+    me.idle = !inWorld && !app.mission;
+    me.away = !!app.mission;
+    net.busy = !inWorld;
+    if (!inWorld && app.world === w) { net.beforeUpdate(); w.update(dt); }
+    net.update(dt);
+    const link = app.netInfo ? joinLink(app.netInfo) : '';
+    const names = [...net.friends.values()].map((f) => esc(f.name)).join(', ');
+    showNetBadge(app.screen.startsWith('world') || app.mission
+      ? `🌐 ${net.status === 'open' ? `Online · ${net.count ? `with ${names}` : 'waiting for friends'}` : net.status === 'closed' ? 'Offline: the game server stopped' : 'Starting...'}${link && !net.count ? ` · join at <b>${esc(link)}</b>` : ''}`
+      : '');
+  } else if (net.w && app.world === net.w) {
+    if (app.screen !== 'world') net.frame({}, dt);   // (in my pause menu: standing still)
+    showNetBadge(app.screen.startsWith('world')
+      ? `🌐 In ${esc(net.hostName || 'your friend')}'s world${net.stale ? ' · ⚠️ waiting for the host...' : net.busy ? ` · ${esc(net.hostName || 'the host')} is in a menu or a mini-game` : ''}`
+      : '');
+  }
 }
 
 // info: extra details from the world (a camp dungeon has `level` and `camp`)
@@ -717,6 +893,7 @@ function endMission(won) {
   setAir(null);
   setDungeon(null);
   setArmy(null);
+  setBeds(null);
   app.match = null;
   app.mode = app.world.heroes.length > 1 ? '1v1' : '1vCPU';
   setWorldScene(true);
@@ -818,6 +995,11 @@ const MENUS = {
       { label: () => `🗺️ Map: ${MAPS[settings.worldMap].icon} ${MAPS[settings.worldMap].name} <small>${MAPS[settings.worldMap].blurb}</small>`,
         action: () => pickMap(1), left: () => pickMap(-1), right: () => pickMap(1) },
       { label: () => `🧩 Add-ons <small>(${onCount() ? `${onCount()} on` : 'change the rules and the look of your world'})</small>`, action: () => openMenu('addons') },
+      // Online with friends anywhere (net.js): one of you hosts, the others join
+      { label: () => `🌐 Host an online game <small>(${mapSave() ? 'your saved adventure' : 'a new adventure'}: friends join from their own computer)</small>`, action: () => startWorld({ save: mapSave(), host: true }) },
+      { label: '🌐 Join a friend\'s game <small>(open your friend\'s link first)</small>', action: () => joinGame() },
+      { label: () => `🏷️ Your online name: <b>${esc(settings.netName)}</b> <small>(change it)</small>`,
+        action: () => editText('Your name', 12, () => settings.netName, (v) => { settings.netName = v || 'Player'; saveSettings(); }, () => syncTitleItems()) },
       // Local only (see LOCAL_DEV): start with the war already won
       { show: () => LOCAL_DEV, label: '🛠️ Dev: Skip the war → peacetime <small>(only on this computer / home network; F9 in game)</small>', action: () => startWorld({ skipWar: true }) },
       { label: () => (settings.worldPlayers === 2 ? 'Players: 2 (together, split screen)' : 'Players: 1'),
@@ -841,6 +1023,7 @@ const MENUS = {
       { label: '✈️ Airplanes', action: () => openMenu('air') },
       { label: '⚔️ Dungeon', action: () => openMenu('dungeon') },
       { label: '🎯 Army', action: () => openMenu('army') },
+      { label: '🛏️ Sky Beds', action: () => openMenu('beds') },
       { label: '🌍 Mega Mix', action: () => openMenu('world') },
       { label: 'Controls', action: () => goto('controls') },
       // Embedded views (like VS Code's Simple Browser) don't allow fullscreen.
@@ -904,6 +1087,17 @@ const MENUS = {
       backItem,
     ],
   },
+  beds: {
+    heading: '🛏️ SKY BEDS',
+    items: [
+      { label: 'Start Game', action: startBeds },
+      { label: () => `Players: ${settings.bedsPlayers === 2 ? '2 (together on Blue, split screen)' : '1'}`,
+        left: () => { settings.bedsPlayers = 3 - settings.bedsPlayers; saveSettings(); },
+        right: () => { settings.bedsPlayers = 3 - settings.bedsPlayers; saveSettings(); } },
+      { label: '<small>Four teams on floating islands, one bed each · collect iron, gold and gems · buy blocks to build bridges · break the other beds · knock people into the clouds · last team flying wins</small>' },
+      backItem,
+    ],
+  },
   army: {
     heading: '🎯 ARMY',
     items: [
@@ -942,12 +1136,14 @@ function openMenu(which) {
   if (which !== 'air' && was === 'air') setAir(null);
   if (which !== 'dungeon' && was === 'dungeon') setDungeon(null);
   if (which !== 'army' && was === 'army') setArmy(null);
+  if (which !== 'beds' && was === 'beds') setBeds(null);
   const mega = (m) => m === 'world' || m === 'addons';   // both show the world behind them
   if (!mega(which) && mega(was)) setWorld(null);
   syncTier();
   if (which === 'air' && !app.air) airDemo();
   if (which === 'dungeon' && !app.dungeon) dungeonDemo();
   if (which === 'army' && !app.army) armyDemo();
+  if (which === 'beds' && !app.beds) bedsDemo();
   if (which === 'world' && !app.world) worldDemo();
 }
 
@@ -1043,7 +1239,7 @@ function updateCreateInfo() {
 
 // Text entry uses a real text box, so the Xbox and phones show their on-screen keyboard.
 let editDone = null;
-function editText(label, max, get, set) {
+function editText(label, max, get, set, after = () => { changed(); createMenu.render(); }) {
   const box = $('text-edit'), inp = $('text-input');
   $('text-label').textContent = label;
   inp.maxLength = max;
@@ -1055,9 +1251,9 @@ function editText(label, max, get, set) {
     app.editing = false;
     editDone = null;
     box.classList.add('hidden');
-    if (save) { set(inp.value.trim().slice(0, max)); changed(); }
+    if (save) set(inp.value.trim().slice(0, max));
     inp.blur();
-    createMenu.render();
+    after(save);
   };
   inp.onkeydown = (e) => {
     if (e.key === 'Enter') { e.preventDefault(); editDone && editDone(true); }
@@ -1101,11 +1297,13 @@ function goto(screen) {
     air: 'none', airPause: 'air-pause', airResult: 'air-result', airDesign: 'air-design',
     dungeon: 'none', dungeonPause: 'dg-pause', dungeonResult: 'dg-result',
     army: 'none', armyPause: 'ar-pause', armyResult: 'ar-result',
+    beds: 'none', bedsPause: 'bd-pause', bedsResult: 'bd-result', bedsShop: 'bd-shop',
     world: 'none', worldPause: 'wd-pause', worldTrade: 'wd-trade' }[screen]);
   ui.showHud(screen === 'fight' || screen === 'paused');
   airUI.show(screen);
   dungeonUI.show(screen);
   armyUI.show(screen);
+  bedsUI.show(screen);
   worldUI.show(screen);
   if (screen === 'airDesign') { ui.clearBanner(); airDesigner.open(); }
   if (screen === 'create') {
@@ -1113,6 +1311,8 @@ function goto(screen) {
     setAir(null);
     setDungeon(null);
     setArmy(null);
+    setBeds(null);
+  setBeds(null);
     startPreview();
     createMenu.index = 0;
     createMenu.render();
@@ -1132,6 +1332,7 @@ function startFight() {
   setAir(null);
   setDungeon(null);
   setArmy(null);
+  setBeds(null);
   app.mode = app.mission ? missionMode() : settings.mode;
   app.match = makeMatch(false);
   app.resultT = 0;
@@ -1151,6 +1352,7 @@ function toMenu(which = 'pick') {
   setAir(null);
   setDungeon(null);
   setArmy(null);
+  setBeds(null);
   app.match = makeMatch(true);
   goto('title');
   openMenu(which);
@@ -1216,7 +1418,7 @@ function frame(now) {
   const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
   last = now;
   // Mega Mix is first person: the arrows / right stick / mouse look around
-  input.fpLook = app.screen === 'world';
+  input.fpLook = app.screen === 'world' || app.screen === 'beds';
   if (!input.fpLook && document.pointerLockElement) document.exitPointerLock();
   const s = input.poll(dt);
   if (s.anyPress) sound.unlock();
@@ -1229,6 +1431,7 @@ function frame(now) {
   if (app.world && !app.world.demo && app.screen === 'world' && (app.saveT -= dt) <= 0) { app.saveT = SAVE_EVERY; saveWorld(); }
 
   const m = app.match;
+  netFrame(s, dt);
   switch (app.screen) {
     case 'title':
       titleMenu.handle(s);
@@ -1242,6 +1445,9 @@ function frame(now) {
         app.army.update(dt);
         // Start the demo battle over when it's decided or has gone on a while
         if (app.army.over || app.army.time > 240) armyDemo();
+      } else if (app.beds) {
+        app.beds.update(dt);
+        if (app.beds.over || app.beds.time > 240) bedsDemo();
       } else if (app.world) {
         app.world.update(dt);
       } else if (m) {
@@ -1251,7 +1457,7 @@ function frame(now) {
       break;
     case 'controls':
       if (s.back || s.confirm) goto('title');
-      if (app.air) app.air.update(dt); else if (app.dungeon) app.dungeon.update(dt); else if (app.army) app.army.update(dt); else if (app.world) app.world.update(dt); else m.update(dt);
+      if (app.air) app.air.update(dt); else if (app.dungeon) app.dungeon.update(dt); else if (app.army) app.army.update(dt); else if (app.beds) app.beds.update(dt); else if (app.world) app.world.update(dt); else m.update(dt);
       break;
     case 'create':
       if (app.editing) {
@@ -1349,8 +1555,31 @@ function frame(now) {
       armyUI.resultMenu.handle(s);
       if (app.army) app.army.update(dt);
       break;
+    case 'beds':
+      if (s.pause || s.disconnected) { goto('bedsPause'); break; }
+      app.beds.update(dt);
+      if (app.beds.over) {
+        app.resultT -= dt;
+        if (app.resultT <= 0) { bedsUI.showResult(app.beds); goto('bedsResult'); }
+      }
+      break;
+    case 'bedsPause':
+      if (s.pause) { goto('beds'); break; }
+      bedsUI.pauseMenu.handle(s);
+      break;
+    case 'bedsShop':
+      // Shopping: the game waits
+      if (s.pause || s.upper) { goto('beds'); break; }
+      bedsUI.shopMenu.handle(s);
+      break;
+    case 'bedsResult':
+      bedsUI.resultMenu.handle(s);
+      if (app.beds) app.beds.update(dt);
+      break;
     case 'world':
       if (s.pause || s.disconnected) { goto('worldPause'); break; }
+      if (app.net && app.net.isClient) { app.net.frame(s, dt); break; }   // a friend's game: they run it (net.js)
+      if (app.net) app.net.beforeUpdate();
       app.world.update(dt);
       break;
     case 'worldPause':
@@ -1361,6 +1590,7 @@ function frame(now) {
       // Trading with a townsperson: the world waits (worldui.js tradeMenu)
       if (s.pause) { worldUI.closeTrade(); break; }
       if (worldUI.tpMap) worldUI.handleTeleportMap(s, dt);   // picking a spot to teleport to
+      else if (worldUI.smith.game) worldUI.smith.handle(s, dt);   // smelting or hammering (smithui.js)
       else worldUI.tradeMenu.handle(s);
       break;
   }
@@ -1382,6 +1612,11 @@ function frame(now) {
   if (app.ascene) {
     app.ascene.render(app.screen === 'armyPause' ? 0 : dt);
     if (app.screen === 'army' || app.screen === 'armyPause') armyUI.update(app.screen === 'armyPause' ? 0 : dt);
+    return;
+  }
+  if (app.bscene) {
+    app.bscene.render(app.screen === 'bedsPause' || app.screen === 'bedsShop' ? 0 : dt);
+    if (app.screen === 'beds' || app.screen === 'bedsPause' || app.screen === 'bedsShop') bedsUI.update(app.screen === 'beds' ? dt : 0);
     return;
   }
   if (app.wscene) {
@@ -1439,7 +1674,7 @@ if (auto === 'army' || auto === 'army2') {
   if (air) startAir(); else startFight();
 }
 // Dev hook for automated tests: index.html?debug exposes the app state.
-if (new URLSearchParams(location.search).has('debug')) window.dbg = { app, startMission, endMission, goto, startWorld, settings, openMenu, pickMap };
+if (new URLSearchParams(location.search).has('debug')) window.dbg = { app, startMission, endMission, goto, startWorld, settings, openMenu, pickMap, startBeds, joinGame };
 requestAnimationFrame(frame);
 
 // Offline / installable app support (needs https or localhost)

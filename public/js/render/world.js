@@ -29,6 +29,7 @@ import { ISLANDS, LANDMARKS, TREES, HOUSES, WELLS, LAKES, RIVERS, WILDWOODS, MAZ
 import { LEVELS } from '../game/dungeon.js';
 import { POWERS } from '../game/orbs.js';
 import { poseElytra } from './elytra.js';
+import { SmithScene } from './smith.js';
 import { rules } from '../game/addons.js';
 import { Sky, Environment, PALETTE, waterNormalTexture, waterMaterial, treeGeometries, hillGeometry, smoothHumanoid, smoothEyes, firstPersonArms, GEAR as LOOK } from './cozy.js';
 
@@ -58,7 +59,8 @@ export class WorldScene {
     this.scene.fog = new THREE.Fog(SKY, 220, 760);
     this.farCull = new FarCull(this.scene);   // skip what the fog hides (render/farcull.js)
     // One camera per player: with 2 players the screen splits left / right.
-    this.views = world.heroes.map((hero) => ({
+    // (Friends playing online have no camera here: net.js)
+    this.views = world.locals.map((hero) => ({
       hero, camera: new THREE.PerspectiveCamera(50, 1, 0.12, 1500),
       camPos: v(hero.x, 14, hero.z + 16), camLook: v(hero.x, 2, hero.z), shake: 0, rect: { x: 0, y: 0, w: 1, h: 1 },
     }));
@@ -117,7 +119,7 @@ export class WorldScene {
     this.bulletMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.15, 0.15, 3), new THREE.MeshBasicMaterial({ color: 0xffe080 }), 120);
     this.bulletMesh.frustumCulled = false;
     this.scene.add(this.bulletMesh);
-    world.on((e) => this.effect(e));
+    world.on((e) => { if (!this.disposed) this.effect(e); });   // (online, the world can keep going after this scene is gone)
     // The war zones' battles (render/warzones.js), bombs, and sniper shots
     this.planeCraft = CRAFTS.plane;
     this.warArt = world.war ? new WarZoneArt(this) : null;
@@ -165,6 +167,7 @@ export class WorldScene {
   }
 
   dispose() {
+    this.disposed = true;
     if (this.env) this.env.dispose();
     if (this.oldToneMapping != null) this.gl.toneMapping = this.oldToneMapping;
     if (this.look) this.look.dispose();
@@ -1158,7 +1161,7 @@ export class WorldScene {
   // game's models; the helicopter and car are built here.
   buildJet(i) {
     const kind = this.w.jets[i].craft;
-    const color = [0x2a6ae0, 0x2a9a4a][i];
+    const color = [0x2a6ae0, 0x2a9a4a][i] ?? ((this.w.heroes[i] || {}).color || 0xd04040);   // (a friend online: their own color)
     if (kind === 'dragon') {
       const parts = this.buildDragon(i);
       parts.kind = kind;
@@ -2319,10 +2322,57 @@ export class WorldScene {
     }
   }
 
+  // Online play (net.js): friends come and go, each with their own vehicle.
+  // Build (or take away) their vehicles' models, and float their names above them.
+  syncPlayers() {
+    const w = this.w;
+    while (this.jetParts.length < w.jets.length) {
+      const i = this.jetParts.length;
+      // (no real headlight for a friend's car: adding a light would rebuild every material)
+      if (!this.headSpots[i]) this.headSpots[i] = { intensity: 0, position: new THREE.Vector3(), target: { position: new THREE.Vector3() } };
+      if (!this.markers[i]) { const m = this.markers[0].clone(); m.visible = false; this.scene.add(m); this.markers[i] = m; }
+      this.jetParts.push(this.buildJet(i));
+    }
+    while (this.jetParts.length > w.jets.length) {
+      const old = this.jetParts.pop();
+      this.scene.remove(old.root);
+      if (old.room) this.scene.remove(old.room);
+      if (old.tag) this.scene.remove(old.tag);
+    }
+    this.nameTags = this.nameTags || new Map();
+    const seen = new Set();
+    for (const h of w.heroes) {
+      if (!h.remote && !w.online) continue;
+      if (this.views.some((v) => v.hero === h)) continue;
+      seen.add(h.id);
+      let tag = this.nameTags.get(h.id);
+      if (!tag || tag.userData.name !== h.name) {
+        if (tag) { this.scene.remove(tag); tag.material.map.dispose(); tag.material.dispose(); }
+        const col = '#' + (h.color >>> 0).toString(16).padStart(6, '0');
+        tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: canvasTexture(256, 64, (c) => {
+          c.font = 'bold 40px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+          c.lineWidth = 8; c.strokeStyle = 'rgba(0,0,0,0.7)'; c.strokeText(h.name, 128, 34);
+          c.fillStyle = col; c.fillText(h.name, 128, 34);
+        }), transparent: true, depthWrite: false, depthTest: false }));
+        tag.scale.set(2.4, 0.6, 1);
+        tag.renderOrder = 10;
+        tag.userData.name = h.name;
+        this.scene.add(tag);
+        this.nameTags.set(h.id, tag);
+      }
+      const j = w.jets[h.index], fig = this.figures.get(h.id);
+      tag.visible = h.alive || h.inJet;
+      if (h.inJet && j) tag.position.set(j.x, j.y + 4, j.z);
+      else if (fig) tag.position.set(fig.root.position.x, fig.root.position.y + 2.5, fig.root.position.z);
+    }
+    for (const [id, tag] of this.nameTags) if (!seen.has(id)) { this.scene.remove(tag); tag.material.map.dispose(); tag.material.dispose(); this.nameTags.delete(id); }
+  }
+
   render(dt) {
     this.time += dt;
     this.dg.time = this.time;
     const w = this.w, t = this.time;
+    if (this.jetParts.length !== w.jets.length || w.online) this.syncPlayers();
     this.layout();
     if (this.peace !== !!w.warWon) this.setPeace(!!w.warWon);   // the land heals when the war is won
     this.updateWasteland(dt);
@@ -2349,7 +2399,7 @@ export class WorldScene {
         if (e.glide) {
           fig.shadow.position.y = groundAt(e.x, e.z).h + 0.03;
           const at = { x: e.x, y: LAND_Y + e.elev + 0.3, z: e.z };
-          if (dt > 0 && e.glide.boostT > 0) this.dg.burst(at, Math.random() < 0.5 ? 0xffc040 : 0xff6a30, 3, { speed: 1.5, up: 0.5, size: 0.14, life: 0.6, grav: 2 });
+          if (dt > 0 && e.glide.boostT > 0) this.dg.burst(at, Math.random() < 0.5 ? 0xffc040 : 0xff6a30, 3, { speed: 1.5, up: 0.5, size: 0.07, life: 0.6, grav: 2 });
           else if (dt > 0 && e.glide.speed > 22 && Math.random() < 0.3) this.dg.burst(at, 0xffffff, 1, { speed: 0.5, up: 0.3, size: 0.07, life: 0.7, grav: 0 });
         }
       }
@@ -2361,6 +2411,7 @@ export class WorldScene {
     }
 
     this.updateBoats(t);
+    if (!w.demo) (this.smithScene || (this.smithScene = new SmithScene(this))).update(t, dt);   // furnace and anvil (render/smith.js)
     // Chests
     w.chests.forEach((c, i) => {
       const cm = this.chestMeshes[i];

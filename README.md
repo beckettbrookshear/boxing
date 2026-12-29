@@ -4,6 +4,9 @@ Three 3D arcade games in one, built to be played with an **Xbox controller**:
 
 - **🥊 Boxing:** a fighting game with power moves and your own custom fighter.
 - **✈️ Airplanes:** a dogfight over the sea with machine guns, homing missiles and barrel rolls.
+- **🛏️ Sky Beds:** four teams on floating islands, one bed each. Collect iron, gold and gems,
+  buy blocks to bridge across the sky, break the other beds and knock people into the clouds.
+  1 player, or 2 together, against 3 CPU teams.
 - **⚔️ Dungeon:** a top-down dungeon crawl through one level of monster-filled rooms to a boss,
   for 1 player or 2 players together.
 
@@ -352,9 +355,47 @@ war zones. Skirmishes continue to receive reinforcements while players are nearb
   |---|---|
   | 🌳 Countryside | Fields, lakes and rivers on a big island in the sea |
   | ☁️ Sky Islands | The same land floating high above a sea of clouds. The sea, lakes and rivers are open sky, so the rivers split the land into floating islands joined by bridges |
+- **🌐 Online with friends:** play together from different houses, even across the country. One
+  person hosts and the others join from a web browser on their own computer.
+  1. Everyone installs [Tailscale](https://tailscale.com) (free), a private network for you and
+     your friends. A grown-up signs in and adds the friends: either sign in to the same Tailscale
+     account, or use **Share** on the host's computer in the Tailscale admin page.
+  2. The host opens the game (the Mac app, or `python3 server.py`) and picks **🌍 Mega Mix →
+     🌐 Host an online game**. The game shows a link like `http://100.x.y.z:8080/?key=...`.
+  3. Friends open that link in Chrome, Edge or Safari, set **🏷️ Your online name**, and pick
+     **🌍 Mega Mix → 🌐 Join a friend's game**.
+
+  The host's computer runs the game, and everyone sees each other with their names above their
+  heads. Friends can walk, fight, fly or drive their own vehicle, and help with monsters. The world
+  keeps going for friends while the host is in a menu or a mini-game. Only the host can trade,
+  build, or start the mini-games for now, and friends don't see the war-zone battles, boats or
+  tunnels yet. Only invite people you know: anyone with the link can join while you host. The code
+  is in `public/js/net.js`; `server.py` (`/net`) passes the messages along.
+
+  To try it out on one computer as if the players were far apart, start the server with a pretend
+  delay: `NET_LAG_MS=45 NET_JITTER_MS=15 python3 server.py` (45 ms each way, plus up to 15 ms more
+  at random), then open the game in two or more browser windows.
 - **On foot:** use the arrow keys or WASD to walk. Double-click the game to look around with the
   mouse; double-click again to get the regular cursor back. Press **C** to switch between first-
   and third-person views.
+- **🪽 Elytra (glider wings):** there's a pair in the chest just outside your home, and every town's
+  Boatwright sells them, plus the 🎆 fireworks that push you along. **Space** (LT / RT on a
+  controller; **M** for the right half of a shared keyboard) takes off, and in the air sets off
+  another firework. Steer by looking (mouse, right stick, arrows) or with the left stick / WASD:
+  down is fast, up is slow. **C / View** switches the camera. Glide down gently to land; a steep dive
+  or hitting a wall hurts, roofs and treetops bounce you, and water washes you back to shore. You can
+  also jump off a sniper tower. The flying uses Minecraft's own sums (`public/js/game/elytra.js`).
+- **⚒️ Smithy:** the furnace and anvil near your front door (a Forge or Smelter you build works too).
+  Press **Y / I** there. **Smelt ore** yourself in a mini-game: hold the button to pump the fire and
+  keep the needle in the green, then pour to the line; three stars doubles your bars. **Forge custom
+  weapons** from the bars: pick the type, metal, magic (fire, ice, lightning, life), handle color and
+  name, then hammer in time for a stronger weapon. Swap between them there, or from the pause menu
+  under 🗡️ My weapons. The rules are in `public/js/game/smith.js` and `game/forged.js`.
+- **🧩 Add-ons:** packs that change the rules or the look of your world, on every map: Elytra Pack,
+  Moon Gravity, Giant Monsters, Gold Rush, Endless Night, texture packs and more. Switch them on from
+  the Mega Mix menu, the pause menu, or with `/addon giant monsters`. **Make your own:** pick *Get an
+  example* in the add-ons menu, change the numbers in the `.json` file, then *Add your own*. Every
+  rule and its limits are listed in `RULES` and `LOOK` in `public/js/game/addons.js`.
 - **Start With:** on the Mega Mix menu, pick the vehicle each player starts with:
   | Vehicle | How it moves |
   |---|---|
@@ -442,7 +483,8 @@ The world's rules are in `public/js/game/world.js` (vehicles: `CRAFT`), drawn by
 ## Project layout
 
 ```
-server.py                 Static web server (Python stdlib); also /healthz for hosting
+server.py                 Static web server (Python stdlib); also /healthz for hosting,
+                          and /net, which passes messages between online players
 Dockerfile                Container for deploying to any server
 public/
   index.html, css/        Page, HUD and menus (sized for TVs, with title-safe margins)
@@ -451,6 +493,7 @@ public/
   js/main.js              Game picker, menus, modes, roster
   js/input.js             Xbox controller + keyboard, rumble
   js/audio.js             Synthesized sound effects (no audio files yet)
+  js/net.js               Mega Mix online: the host sends the world, friends send their controls
   js/game/                PURE GAME LOGIC: fighter.js, match.js (teams too), controllers.js (AI),
                           powers.js, air.js (Airplanes), dungeon.js (Dungeon)
   js/render/              Boxing graphics tiers (blocky.js, smooth.js, hd.js), sky.js (Airplanes),

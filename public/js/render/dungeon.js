@@ -3,6 +3,7 @@
 // weapons, arrows, loot and effects. A fixed camera looks down at an angle and
 // follows the heroes (both of them in 2-player mode). Renders through the active
 // graphics tier's WebGLRenderer into its own scene, like render/sky.js.
+import { FORGED, EFFECTS, METALS, HANDLES } from '../game/forged.js';
 import * as THREE from '../../vendor/three.module.js';
 import { MAP_W, MAP_H } from '../game/dungeon.js';
 
@@ -555,7 +556,12 @@ export class DungeonScene {
   weaponMesh(id) {
     const grp = new THREE.Group();
     const L = (c) => new THREE.MeshLambertMaterial({ color: c });
-    const steel = L(0xd8dde6), wood = L(0x7a4a22), gold = L(0xd8a020), darkSteel = L(0x7a808c);
+    // A custom weapon (game/forged.js): its type's shape in its own metal, handle and magic glow
+    const own = FORGED[id];
+    if (own) id = own.type;
+    const magic = own && EFFECTS[own.effect].color, blade = own && METALS[own.metal].blade;
+    const steel = L(own ? blade : 0xd8dde6), wood = L(own ? HANDLES[own.handle] : 0x7a4a22), gold = L(magic || 0xd8a020), darkSteel = L(own ? blade : 0x7a808c);
+    if (magic) for (const m of [gold, steel, darkSteel]) { m.emissive.setHex(magic); m.emissiveIntensity = m === gold ? 0.9 : 0.3; }
     const b = (w, h, d, m, x, y, z) => { const p = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); p.position.set(x, y, z); grp.add(p); return p; };
     switch (id) {
       case 'sword':
@@ -1085,7 +1091,7 @@ export class DungeonScene {
       const w = this.weaponMesh(melee);
       w.rotation.x = -0.7;
       fig.hand.add(w);
-      if (melee === 'daggers') { const w2 = this.weaponMesh('daggers'); w2.rotation.x = -0.7; fig.offHand.add(w2); }
+      if (melee === 'daggers' || (FORGED[melee] && FORGED[melee].type === 'daggers')) { const w2 = this.weaponMesh(melee); w2.rotation.x = -0.7; fig.offHand.add(w2); }
       fig.weaponId = melee;
       if (fig.bowHeld) fig.bowHeld = null; // offHand was cleared
     }

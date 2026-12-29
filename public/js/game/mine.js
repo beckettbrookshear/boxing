@@ -25,6 +25,7 @@ export const ORES = {
 export const TUNNEL_W = 4, TUNNEL_D = 9.5, TUNNEL_H = 3.2, WALL = 1.6;
 const ROCK_R = 0.6;
 const REGROW = [75, 120];             // seconds before a broken rock is back
+import { FORGED } from './forged.js';
 const HEAVY = new Set(['hammer', 'axe']);   // these break rock faster
 
 function seeded(seed) {
@@ -98,7 +99,7 @@ export class Mines {
       if (d < bd) { bd = d; best = r; }
     }
     if (!best) return 0;
-    const dmg = 1 + (big ? 1 : 0) + (HEAVY.has(weapon) ? 1 : 0);
+    const dmg = 1 + (big ? 1 : 0) + (HEAVY.has(FORGED[weapon] ? FORGED[weapon].type : weapon) ? 1 : 0);
     best.hp = Math.max(0, best.hp - dmg);
     best.shakeT = 0.25;
     this.w.emit('mineHit', { hero: h, rock: best, broke: best.hp <= 0 });
